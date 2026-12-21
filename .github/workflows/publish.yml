@@ -7,7 +7,7 @@ on:
 
 permissions:
   contents: read
-  id-token: write # needed for npm provenance
+  id-token: write # lets npm trusted publishing authenticate this workflow
 
 jobs:
   publish:
@@ -19,6 +19,9 @@ jobs:
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
+
+      - name: Upgrade npm (trusted publishing needs npm 11.5.1 or later)
+        run: npm install -g npm@latest
 
       - name: Check tag matches package.json version
         run: |
@@ -41,6 +44,6 @@ jobs:
         run: yarn run build
 
       - name: Publish
-        run: npm publish --provenance --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        # Authenticates via npm trusted publishing (OIDC); no token needed.
+        # Provenance is generated automatically.
+        run: npm publish --access public
