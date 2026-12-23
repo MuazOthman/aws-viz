@@ -29,14 +29,28 @@ export function extractInnerText(html?: string): string {
   let text = '';
   let breaks = 0;
   let hasPendingSpace = false;
+  let preDepth = 0;
+
+  const append = (part: string) => {
+    if (text !== '') text += breaks > 0 ? '\n'.repeat(breaks) : hasPendingSpace ? ' ' : '';
+    text += part;
+    breaks = 0;
+    hasPendingSpace = false;
+  };
 
   for (const [token, rawElement, tagName] of (html ?? '').matchAll(TOKENS)) {
     if (rawElement || token.startsWith('<!--')) continue;
 
     if (tagName) {
       const tag = tagName.toLowerCase();
+      if (tag === 'pre') preDepth = Math.max(0, preDepth + (token.startsWith('</') ? -1 : 1));
       if (tag === 'br') breaks++;
       else breaks = Math.max(breaks, BLOCK_BREAKS[tag] ?? 0);
+      continue;
+    }
+
+    if (preDepth > 0) {
+      append(decodeHTML(token));
       continue;
     }
 
@@ -47,10 +61,7 @@ export function extractInnerText(html?: string): string {
         hasPendingSpace = true;
         continue;
       }
-      if (text !== '') text += breaks > 0 ? '\n'.repeat(breaks) : hasPendingSpace ? ' ' : '';
-      text += part;
-      breaks = 0;
-      hasPendingSpace = false;
+      append(part);
     }
   }
   return text;

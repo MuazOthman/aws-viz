@@ -12,6 +12,7 @@ describe('extractInnerText', () => {
     ['block elements', 'a<div>b</div><div>c</div>', 'a\nb\nc'],
     ['paragraphs', '<p>a</p><p>b</p>', 'a\n\nb'],
     ['collapsible whitespace', '  a \n  b  ', 'a b'],
+    ['preformatted text', 'x <pre>a=1\n  b=2</pre> y  z', 'x\n\na=1\n  b=2\n\ny z'],
     ['non-breaking spaces', 'a&nbsp;&nbsp;b', 'a\u00a0\u00a0b'],
     ['entities', '&lt;x&gt; &amp; &quot;y&quot; &#39;z&#x27; &copy;', `<x> & "y" 'z' ©`],
     ['doubly escaped entities, decoding once', '&amp;lt;b&amp;gt;', '&lt;b&gt;'],

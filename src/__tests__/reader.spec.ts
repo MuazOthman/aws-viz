@@ -4,6 +4,7 @@ import * as path from 'path';
 import { AWSViz } from '..';
 import { Reader } from '../diagram';
 import { Application } from '../diagram/model';
+import { parseSimpleFilters } from '../sam-generator/parseSimpleFilters';
 
 const SAMPLES_DIR = path.join(__dirname, '..', '..', 'Sample Files');
 const readerOptions = { runtimeColorMapping: { '76608A': 'nodejs12.x' } };
@@ -77,6 +78,29 @@ describe('Reader', () => {
         { name: 'GetItems', type: 'Function', properties: { runtime: undefined }, outgoing: ['read -> Items'] },
         { name: 'Items', type: 'Table', properties: {}, outgoing: [] },
       ]);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps the lines of a preformatted edge label as separate event filters', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'aws-viz-'));
+    const file = path.join(tmp, 'pre.drawio');
+    fs.writeFileSync(
+      file,
+      `<mxfile><diagram id="d" name="Page-1"><mxGraphModel><root>
+        <mxCell id="0"/><mxCell id="1" parent="0"/>
+        <mxCell id="a" value="Bus" style="shape=mxgraph.aws4.eventbridge_custom_event_bus_resource;" vertex="1" parent="1"/>
+        <mxCell id="b" value="Handler" style="shape=mxgraph.aws4.lambda_function;" vertex="1" parent="1"/>
+        <mxCell id="e" edge="1" source="a" target="b" parent="1"/>
+        <mxCell id="l" value="&lt;pre&gt;source=aws.s3&#10;detail-type=Object Created&lt;/pre&gt;" style="edgeLabel;" vertex="1" parent="e"/>
+      </root></mxGraphModel></diagram></mxfile>`,
+    );
+    try {
+      const app = new Reader().read(file);
+      app.compile();
+      const label = app.getComponentByName('Bus').outboundConnections[0].label;
+      expect(parseSimpleFilters(label)).toEqual({ source: ['aws.s3'], 'detail-type': ['Object Created'] });
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
