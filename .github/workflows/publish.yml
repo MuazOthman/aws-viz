@@ -1,3 +1,15 @@
+# Stages the package for publishing to npm when a version tag is pushed.
+#
+# To release, create a GitHub release (or push a tag) named vX.Y.Z. The tag is the
+# only source of the version: it is written into package.json here, at build time.
+# The version committed in package.json is a placeholder and never needs updating.
+#
+# The version is staged, not live: a maintainer then publishes it with
+# `npm stage list` and `npm stage approve <stage-id>` (asks for 2FA).
+#
+# Authentication uses npm trusted publishing (OIDC), so there is no token to store.
+# The trusted publisher configured on npm must name this repository and this file
+# (publish.yml); renaming the file breaks it.
 name: Publish to npm
 
 on:
@@ -5,46 +17,56 @@ on:
     tags:
       - 'v*'
 
-permissions:
-  contents: read
-  id-token: write # lets npm trusted publishing authenticate this workflow
+permissions: {}
+
+env:
+  # Trusted publishing and `npm stage` need a newer npm than Node.js 22 includes.
+  NPM_VERSION: 12.2.3
 
 jobs:
-  publish:
+  package:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Set the version from the tag
+        run: |
+          # No pre-release suffix: npm would need a separate dist-tag for those.
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME is not in the form vX.Y.Z"
+            exit 1
+          fi
+          npm version "${BASH_REMATCH[1]}" --no-git-tag-version --allow-same-version
+      - run: yarn install --frozen-lockfile
+      - run: yarn lint
+      - run: yarn test
+      - run: yarn build
+      - name: Pack
+        run: mv "$(npm pack --silent)" package.tgz
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package
+          path: package.tgz
+          if-no-files-found: error
 
-      - uses: actions/setup-node@v4
+  # Separate job, so that dependency code never runs with permission to publish.
+  publish:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
-
-      - name: Upgrade npm (trusted publishing and `npm stage` need a recent npm)
-        run: npm install -g npm@latest
-
-      - name: Check tag matches package.json version
-        run: |
-          PKG_VERSION="v$(node -p "require('./package.json').version")"
-          if [ "$PKG_VERSION" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match package.json version $PKG_VERSION"
-            exit 1
-          fi
-
-      - name: Install dependencies
-        run: yarn install --frozen-lockfile
-
-      - name: Lint
-        run: yarn run lint
-
-      - name: Run tests
-        run: yarn run test
-
-      - name: Build
-        run: yarn run build
-
-      - name: Stage for publishing
-        # Authenticates via npm trusted publishing (OIDC); no token needed.
-        # The version is staged, not live: a maintainer publishes it with
-        # `npm stage list` then `npm stage approve <stage-id>` (asks for 2FA).
-        run: npm stage publish --access public
+          package-manager-cache: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: package
+      - run: npm install -g "npm@$NPM_VERSION"
+      - run: npm stage publish ./package.tgz --access public
