@@ -2,7 +2,7 @@ import { Application, Component } from '../model';
 import * as fs from 'fs';
 import { XMLParser } from 'fast-xml-parser';
 import pako from 'pako';
-import { convert as extractInnerText } from 'html-to-text';
+import { extractInnerText } from './extractInnerText';
 
 const parser = new XMLParser({ ignoreAttributes: false });
 
