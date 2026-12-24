@@ -12,6 +12,8 @@ export interface ShapeRef {
   pageId: string;
   cellId: string;
   pageName?: string;
+  /** Position of the page in its file, starting at 0. */
+  pageIndex?: number;
   bounds?: Rect;
 }
 

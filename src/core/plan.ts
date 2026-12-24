@@ -3,6 +3,7 @@ import type { Config } from './config';
 import { Diagnostics } from './diagnostics';
 import { emitHandlers, PROJECT_FILES } from './emit/handlers';
 import { emitSam } from './emit/sam';
+import { applyEnvironments, configFor } from './environments';
 import type { Catalog } from './kinds/registry';
 import { FUNCTION, languageOf } from './kinds/aws/helpers';
 import { allGenerated, emptyLock, LOCK_FILE_NAME, LockFile, parseLock, serialiseLock } from './lock';
@@ -171,6 +172,22 @@ export function plan(input: PlanInput): Plan {
   const parsed: ParsedDiagram[] = input.diagrams.map((d) => parseDrawio(d.text, d.file, diagnostics));
   const model = buildModel(lock ? { diagrams: parsed, config, catalog, lock, diagnostics } : { diagrams: parsed, config, catalog, diagnostics });
   const sam = emitSam(model, config, catalog, diagnostics);
+  const environments = Object.keys(config.environments);
+  if (environments.length > 0) {
+    // Each environment is built separately; the values that differ become lookups in one template.
+    const quiet = new Diagnostics({ ...config.rules });
+    const perEnvironment: Record<string, Record<string, unknown>> = {};
+    for (const environment of environments) {
+      const envDiagnostics = new Diagnostics(config.rules);
+      const envConfig = configFor(config, environment);
+      const envModel = buildModel({ diagrams: parsed, config: envConfig, catalog, diagnostics: envDiagnostics, environment, ...(lock ? { lock } : {}) });
+      perEnvironment[environment] = emitSam(envModel, envConfig, catalog, quiet).template;
+      // Problems that only show in one environment (a bad value, a timeout that no longer fits) still count.
+      const known = new Set(diagnostics.items.map((d) => `${d.code}|${d.message}`));
+      diagnostics.addAll(envDiagnostics.items.filter((d) => !known.has(`${d.code}|${d.message}`)).map((d) => ({ ...d, message: `${d.message} (in environment ${environment})` })));
+    }
+    applyEnvironments(sam.template, perEnvironment, diagnostics);
+  }
   const desired = flattenTemplate(sam.template);
 
   // ---- template.yaml ------------------------------------------------------------------------

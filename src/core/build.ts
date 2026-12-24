@@ -16,6 +16,8 @@ export interface BuildInput {
   catalog: Catalog;
   lock?: LockFile;
   diagnostics: Diagnostics;
+  /** Build the model as it is in one environment (see `environments` in the config). */
+  environment?: string;
 }
 
 const META_PROPERTIES = new Set(['aws-viz.kind', 'aws-viz.ignore', 'logicalId']);
@@ -34,7 +36,7 @@ interface Candidate {
 const shapeKey = (file: string, page: string, cell: string) => `${file}\u0000${page}\u0000${cell}`;
 
 function refOf(file: string, page: Page, cell: Cell): ShapeRef {
-  const ref: ShapeRef = { file, pageId: page.id, cellId: cell.id, pageName: page.name };
+  const ref: ShapeRef = { file, pageId: page.id, cellId: cell.id, pageName: page.name, pageIndex: page.index };
   if (cell.bounds) ref.bounds = cell.bounds;
   return ref;
 }
@@ -148,12 +150,18 @@ export function buildModel(input: BuildInput): AppModel {
           continue;
         }
         if (kind.container) {
+          const checked = validateSettings(kind.settings, Object.fromEntries(Object.entries(cell.properties).filter(([k]) => !META_PROPERTIES.has(k) && !k.startsWith('x-'))));
+          for (const p of checked.problems) {
+            diagnostics.add({ code: 'AVZ203', message: `${kind.title} '${cell.label}': ${p.message}`, ...(p.hint ? { hint: p.hint } : {}), shapes: [ref] });
+          }
+          const settings: Record<string, unknown> = { ...checked.values };
+          for (const [k, spec] of Object.entries(kind.settings)) if (spec.type !== 'map' && spec.default !== undefined && !(k in settings)) settings[k] = spec.default;
           containerCells.set(key, {
             id: `g_${shortHash(key)}`,
             kind: kind.kind,
-            label: cell.label,
-            logicalId: toLogicalId(cell.label) || `${kind.suffix}${shortHash(key, 4)}`,
-            settings: Object.fromEntries(Object.entries(cell.properties).filter(([k]) => !META_PROPERTIES.has(k))),
+            label: cell.label.replace(/[\r\n]+/g, ' ').trim(),
+            logicalId: toLogicalId(cell.label) || kind.suffix,
+            settings,
             shapes: [ref],
           });
           continue;
@@ -418,6 +426,21 @@ export function buildModel(input: BuildInput): AppModel {
       }
       layer(inherited, 'container', false, '');
     }
+    // Values for one environment override everything else for the resources they name.
+    const environment = input.environment ? config.environments[input.environment] : undefined;
+    if (environment) {
+      for (const [name, values] of Object.entries(environment.resources ?? {})) {
+        if (name !== r.logicalId && normaliseLabel(name) !== normaliseLabel(r.label)) continue;
+        const checked = validateSettings(c.kind.settings, flatten(values));
+        for (const p of checked.problems) diagnostics.add({ code: 'AVZ203', message: `aws-viz.config.json, environment ${input.environment}, ${name}: ${p.message}`, ...(p.hint ? { hint: p.hint } : {}), shapes: r.shapes });
+        for (const [k, v] of Object.entries(checked.values)) {
+          r.settings[k] = v;
+          r.settingSources[k] = 'environment';
+        }
+      }
+      const envDefaults = environment.defaults?.[r.kind];
+      if (envDefaults) layer(flatten(envDefaults), 'config', true, `aws-viz.config.json, environment ${input.environment}, defaults for ${r.kind}`);
+    }
     const configured = config.defaults[r.kind];
     if (configured) layer(flatten(configured), 'config', true, `aws-viz.config.json, defaults for ${r.kind}`);
     for (const [k, spec] of Object.entries(c.kind.settings)) {
@@ -542,6 +565,7 @@ export function buildModel(input: BuildInput): AppModel {
   for (const r of model.resources) full.kindOf(r).infer?.(r, full);
   for (const c of model.connections) rules.get(c.id)?.resolve?.(c, full);
   for (const r of model.resources) full.kindOf(r).validate?.(r, full);
+  for (const c of model.containers) catalog.kind(c.kind)?.validateContainer?.(c, full);
 
   model.diagnostics = diagnostics.items;
   return model;

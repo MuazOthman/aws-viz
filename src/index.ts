@@ -25,6 +25,11 @@ export { applyEdits } from './core/yaml/edit';
 export { applyDiagramEdits } from './core/diagram-edit';
 export { diffModels, formatModelDiff } from './core/diff';
 
+export { renderSvg, measureSvg, renderMermaid, renderHtmlReport, changeSetFromModels, listPages } from './core/render';
+export type { RenderOptions, MermaidOptions, HtmlReportInput, PageRef } from './core/render';
+export { review, REVIEW_RULES, formatReview, permissionDiff, formatPermissionDiff, permissionDiffMarkdown } from './core/review';
+export type { PermissionDiff } from './core/review';
+
 // ---- File access ----------------------------------------------------------------------------
 export { planProject, loadConfig, findDiagrams, ProjectError } from './node/project';
 export { applyPlan, ApplyError } from './node/apply';

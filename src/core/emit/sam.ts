@@ -55,6 +55,7 @@ export function emitSam(model: AppModel, config: Config, catalog: Catalog, diagn
     const rule = catalog.rule(ctx.resource(c.from).kind, ctx.resource(c.to).kind);
     rule?.emit?.sam?.(c, ctx);
   }
+  for (const c of model.containers) catalog.kind(c.kind)?.emitContainer?.sam?.(c, ctx);
   if (!isPlainObject(t.template['Resources'])) t.merge(['Resources'], {});
   return { template: t.template, owners: t.owners };
 }

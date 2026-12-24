@@ -97,6 +97,10 @@ export interface KindDefinition {
   /** Checks that need the whole model. */
   validate?(r: Resource, ctx: ModelContext): void;
   emit?: { sam?(r: Resource, ctx: EmitContext): void };
+  /** For container kinds: what the container itself creates, after its contents have been emitted. */
+  emitContainer?: { sam?(c: Container, ctx: EmitContext): void };
+  /** For container kinds: checks that need the whole model. */
+  validateContainer?(c: Container, ctx: ModelContext): void;
   /** Set when functions can use this kind from code. */
   sdk?: SdkSpec;
   docs: { summary: string };

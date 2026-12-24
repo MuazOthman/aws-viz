@@ -1,5 +1,7 @@
 import type { Command } from '../command';
 import { coreCommands } from './core';
+import { commands as renderCommands } from './render';
+import { commands as reviewCommands } from './review';
 
 /** Every command of the CLI. A new command is a file in this folder, added to this list. */
-export const commands: Command[] = [...coreCommands];
+export const commands: Command[] = [...coreCommands, ...reviewCommands, ...renderCommands];
