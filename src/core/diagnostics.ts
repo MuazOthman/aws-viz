@@ -53,6 +53,7 @@ export const CODES: Record<string, { severity: Severity; meaning: string }> = {
   AVZ410: { severity: 'warning', meaning: 'Existing handlers use AWS SDK v2, which current runtimes do not include' },
   AVZ411: { severity: 'error', meaning: 'Configuration file is not valid' },
   AVZ412: { severity: 'error', meaning: 'Plugin could not be loaded' },
+  AVZ413: { severity: 'warning', meaning: 'Part of the diagram is not supported by the chosen target' },
   AVZ501: { severity: 'warning', meaning: 'Permission uses a wildcard' },
   AVZ502: { severity: 'warning', meaning: 'Bucket is public' },
   AVZ503: { severity: 'info', meaning: "API route has no authoriser and isn't marked public" },

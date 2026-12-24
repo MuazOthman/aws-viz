@@ -92,6 +92,10 @@ export interface KindDefinition {
   virtual?: boolean;
   refSub?(r: Resource): string;
   arnSub?(r: Resource): string;
+  /** For a resource marked `external`: what a reference to it is, as an Fn::Sub string. */
+  externalRef?(external: string, r: Resource): string;
+  /** For a resource marked `external` by name: its ARN, as an Fn::Sub string. */
+  externalArn?(external: string, r: Resource): string;
   /** Fills in settings that depend on the rest of the diagram. */
   infer?(r: Resource, ctx: ModelContext): void;
   /** Checks that need the whole model. */

@@ -2,7 +2,9 @@ import { buildModel } from './build';
 import type { Config } from './config';
 import { Diagnostics } from './diagnostics';
 import { emitHandlers, PROJECT_FILES } from './emit/handlers';
+import { emitCdk } from './emit/cdk';
 import { emitSam } from './emit/sam';
+import { emitTerraform } from './emit/terraform';
 import { splitStacks } from './emit/stacks';
 import { applyEnvironments, configFor } from './environments';
 import type { Catalog } from './kinds/registry';
@@ -430,8 +432,9 @@ export function plan(input: PlanInput): Plan {
     files.push(change);
   };
 
-  if (!templateBroken && newTemplate !== undefined) put(config.template, newTemplate, 'shared', templateText);
-  for (const [file, f] of Object.entries(stackFiles)) if (!templateBroken && f.next !== undefined) put(file, f.next, 'shared', f.text);
+  const writesTemplate = config.target === 'sam';
+  if (writesTemplate && !templateBroken && newTemplate !== undefined) put(config.template, newTemplate, 'shared', templateText);
+  for (const [file, f] of Object.entries(stackFiles)) if (writesTemplate && !templateBroken && f.next !== undefined) put(file, f.next, 'shared', f.text);
   // A nested stack that is no longer drawn loses its template file.
   for (const file of Object.keys(lock?.stacks ?? {})) {
     if (file in split.children || input.noRemove) continue;
@@ -444,6 +447,26 @@ export function plan(input: PlanInput): Plan {
   else if (input.noRemove && lock?.stacks) newLock.stacks = lock.stacks;
 
   const handlers = emitHandlers(model, config, catalog);
+  // Other targets replace the SAM template with their own files. The template is still built above,
+  // because the plan (resources, permissions, conflicts) is worked out from it.
+  if (config.target === 'cdk') {
+    // Keeping the HTTP API as an OpenAPI body means a project that was deployed with SAM keeps its API address.
+    const cdk = emitCdk(model, config, catalog, diagnostics, { httpApi: templateText !== undefined ? 'openapi' : 'routes' });
+    Object.assign(handlers.generated, cdk.generated);
+    Object.assign(handlers.scaffolds, cdk.scaffolds);
+    Object.assign(handlers.dependencies, cdk.dependencies);
+    Object.assign(handlers.devDependencies, cdk.devDependencies);
+    delete handlers.scripts['build'];
+    Object.assign(handlers.scripts, cdk.scripts);
+  } else if (config.target === 'terraform') {
+    const terraform = emitTerraform(model, config, catalog, diagnostics);
+    Object.assign(handlers.generated, terraform.generated);
+    Object.assign(handlers.scaffolds, terraform.scaffolds);
+    delete handlers.scripts['build'];
+  }
+  if (config.target !== 'sam' && model.containers.some((c) => c.kind === 'stack')) {
+    diagnostics.add({ code: 'AVZ413', severity: 'warning', message: `Stack boxes are only used by the SAM target; with target '${config.target}' everything goes into one stack.`, shapes: model.containers.filter((c) => c.kind === 'stack').flatMap((c) => c.shapes) });
+  }
   for (const path of Object.keys(handlers.generated).sort()) {
     const content = handlers.generated[path];
     put(path, content, 'aws-viz', read(path));

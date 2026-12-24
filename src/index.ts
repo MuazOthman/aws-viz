@@ -44,6 +44,9 @@ export type { DriftReport } from './core/drift';
 export { buildPrComment, decideCheck, annotations, formatAnnotations, COMMENT_MARKER } from './core/report';
 export { pipelineTemplate, OIDC_TRUST_POLICY, PIPELINE_EXPLANATION, emitAlarms, alarmResources } from './core/ops';
 
+export { emitCdk, checkSwitch } from './core/emit/cdk';
+export { emitTerraform } from './core/emit/terraform';
+
 // ---- File access ----------------------------------------------------------------------------
 export { planProject, loadConfig, findDiagrams, ProjectError } from './node/project';
 export { applyPlan, ApplyError } from './node/apply';

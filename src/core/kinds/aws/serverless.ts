@@ -287,6 +287,13 @@ const queue = defineKind({
     alarm: { type: 'map', doc: 'Alarm thresholds, or off, when alarms are turned on in the config. Function: alarm.errors, alarm.throttles, alarm.duration (20s or 80%). Queue: alarm.age (10m), alarm.dlq (messages).', example: 'alarm.errors=5' },
   },
   refSub: (r) => `\${${r.logicalId}}`,
+  externalRef(external) {
+    // The reference to a queue is its URL, which is built from the account, region and name.
+    const arn = /^arn:[^:]*:sqs:([^:]*):([^:]*):(.+)$/.exec(external);
+    if (/^https?:/.test(external)) return external;
+    return arn ? `https://sqs.${arn[1]}.\${AWS::URLSuffix}/${arn[2]}/${arn[3]}` : `https://sqs.\${AWS::Region}.\${AWS::URLSuffix}/\${AWS::AccountId}/${external}`;
+  },
+  externalArn: (external) => (external.startsWith('arn:') ? external : `arn:\${AWS::Partition}:sqs:\${AWS::Region}:\${AWS::AccountId}:${external}`),
   infer(r, ctx) {
     // A consumer's timeout must fit inside the visibility timeout, or Lambda refuses the trigger.
     if ('visibility' in r.settings) return;
@@ -491,6 +498,12 @@ function routeName(routeKey: string): string {
   const clean = cleanString(routeKey);
   return clean.charAt(0).toUpperCase() + clean.slice(1);
 }
+/**
+ * The stage of every WebSocket API. Functions use the name, not a reference to the stage resource:
+ * a function that handles a route and also sends to the API would otherwise depend on itself.
+ */
+export const WEBSOCKET_STAGE = 'Production';
+
 export function isWebSocket(r: Resource): boolean {
   return r.settings['apiType'] === 'websocket';
 }
@@ -573,7 +586,7 @@ const endpoint = defineKind({
       });
       ctx.t.resource(r.id, `${api}Stage`, {
         Type: 'AWS::ApiGatewayV2::Stage',
-        Properties: { StageName: 'Production', DeploymentId: { Ref: deployment }, ApiId: { Ref: api } },
+        Properties: { StageName: WEBSOCKET_STAGE, DeploymentId: { Ref: deployment }, ApiId: { Ref: api } },
       });
       ctx.t.merge(['Outputs', `${api}URL`], { Value: { 'Fn::Sub': `wss://\${${api}}.execute-api.\${AWS::Region}.amazonaws.com/\${${api}Stage}` } });
       for (const c of targets) {
@@ -665,13 +678,13 @@ const rules: ConnectionRule[] = [
         ctx.diag('AVZ301', `'${fn.label}' points at the HTTP endpoint '${api.label}', but a function can only send to a WebSocket API.`, [c], `If the endpoint calls the function, draw the arrow from '${api.label}' to '${fn.label}'.`);
         return;
       }
-      grant(c, fn, api, ['execute-api:ManageConnections'], [`arn:\${AWS::Partition}:execute-api:\${AWS::Region}:\${AWS::AccountId}:\${${api.logicalId}}/\${${api.logicalId}Stage}/*/@connections/*`]);
+      grant(c, fn, api, ['execute-api:ManageConnections'], [`arn:\${AWS::Partition}:execute-api:\${AWS::Region}:\${AWS::AccountId}:\${${api.logicalId}}/${WEBSOCKET_STAGE}/*/@connections/*`]);
     },
     emit: {
       sam(c, ctx) {
         const api = ctx.resource(c.to);
         if (!isWebSocket(api)) return;
-        setEnv(ctx, ctx.resource(c.from), `${api.logicalId}Endpoint`, { 'Fn::Sub': `https://\${${api.logicalId}}.execute-api.\${AWS::Region}.\${AWS::URLSuffix}/\${${api.logicalId}Stage}` });
+        setEnv(ctx, ctx.resource(c.from), `${api.logicalId}Endpoint`, { 'Fn::Sub': `https://\${${api.logicalId}}.execute-api.\${AWS::Region}.\${AWS::URLSuffix}/${WEBSOCKET_STAGE}` });
       },
     },
   }),
@@ -801,7 +814,11 @@ const rules: ConnectionRule[] = [
       partial: { type: 'boolean', doc: 'The function reports which records failed.' },
     },
     defaultDoc: 'Stream', creates: 'Stream and trigger with failure handling',
-    resolve: (c, ctx) => void namedQueue(ctx, c, c.options['dlq']),
+    resolve(c, ctx) {
+      // Lambda writes details of failed batches with the function's own role.
+      const dlq = namedQueue(ctx, c, c.options['dlq']);
+      if (dlq) grant(c, ctx.resource(c.to), dlq, ['sqs:SendMessage'], [ctx.arnSub(dlq)]);
+    },
     emit: {
       sam(c, ctx) {
         const t = ctx.resource(c.from);

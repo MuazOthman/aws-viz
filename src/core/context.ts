@@ -56,12 +56,14 @@ export function createContext(model: AppModel, config: Config, catalog: Catalog,
     container: (id) => (id === undefined ? undefined : model.containers.find((c) => c.id === id)),
     refSub(r) {
       const e = external(r);
+      if (e !== undefined && kindOf(r).externalRef) return kindOf(r).externalRef!(e, r);
       if (e !== undefined) return e.startsWith('arn:') ? e.slice(Math.max(e.lastIndexOf(':'), e.lastIndexOf('/')) + 1) : e;
       return kindOf(r).refSub?.(r) ?? `\${${r.logicalId}}`;
     },
     arnSub(r) {
       const e = external(r);
       if (e !== undefined && e.startsWith('arn:')) return e;
+      if (e !== undefined && kindOf(r).externalArn) return kindOf(r).externalArn!(e, r);
       return kindOf(r).arnSub?.(r) ?? `\${${r.logicalId}.Arn}`;
     },
     diag(code, message, on, hint, fix) {

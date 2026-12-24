@@ -15,7 +15,9 @@
     "docs": "node scripts/generate-docs.js",
     "prices": "node scripts/update-prices.js",
     "build:site": "node playground/build.mjs",
-    "test:site": "node playground/build.mjs && node playground/test.mjs"
+    "test:site": "node playground/build.mjs && node playground/test.mjs",
+    "check:cdk": "node scripts/check-cdk.js",
+    "check:terraform": "node scripts/check-terraform.js"
   },
   "repository": "https://github.com/MuazOthman/aws-viz.git",
   "author": "Muaz Othman <muazweb@gmail.com>",
