@@ -372,8 +372,9 @@ function pythonFor(ctx: ModelContext, fn: Resource, config: Config, out: Handler
   const sample = triggers[0]?.sample ?? 'invoke';
   out.scaffolds[`events/${fn.logicalId}.json`] = JSON.stringify(typeof sample === 'string' ? SAMPLE_EVENTS[sample] : sample, null, 2) + '\n';
   out.scaffolds[`${dir}/test_handler.py`] =
-    `import json\nimport pathlib\nimport sys\n\nsys.path.insert(0, str(pathlib.Path(__file__).parent))\n\nimport handler  # noqa: E402\n\nEVENT = pathlib.Path(__file__).parents[${dir.split('/').length - 1}] / "events" / "${fn.logicalId}.json"\n\n\n` +
-    `def test_handles_a_sample_event() -> None:\n    result = handler.handler(json.loads(EVENT.read_text()), None)\n    assert result is ${ret ? 'not None' : 'None'}\n`;
+    `import importlib.util\nimport json\nimport os\nimport pathlib\nimport sys\n\nHERE = pathlib.Path(__file__).parent\nEVENT = HERE.parents[${dir.split('/').length - 1}] / "events" / "${fn.logicalId}.json"\n\n\n` +
+    `def load_handler():\n    """Loads this folder's handler the way Lambda does: with the folder first on the path."""\n    os.environ.setdefault("AWS_DEFAULT_REGION", "us-east-1")\n    for name in ("handler", "aws_viz_generated"):\n        sys.modules.pop(name, None)\n    sys.path.insert(0, str(HERE))\n    try:\n        spec = importlib.util.spec_from_file_location("handler", HERE / "handler.py")\n        module = importlib.util.module_from_spec(spec)\n        spec.loader.exec_module(module)\n        return module\n    finally:\n        sys.path.remove(str(HERE))\n\n\n` +
+    `def test_handles_a_sample_event() -> None:\n    result = load_handler().handler(json.loads(EVENT.read_text()), None)\n    assert result is ${ret ? 'not None' : 'None'}\n`;
 }
 
 /** Works out every handler file for the model. Pure: returns contents, writes nothing. */
@@ -392,6 +393,10 @@ export function emitHandlers(model: AppModel, config: Config, catalog: Catalog):
     out.generated[`${generatedDir(config)}/runtime.ts`] = RUNTIME;
     Object.assign(out.devDependencies, { '@types/aws-lambda': '^8.10.150', '@types/node': '^22.0.0', esbuild: '^0.25.0', typescript: '^5.6.0', vitest: '^3.0.0' });
     Object.assign(out.scripts, { typecheck: 'tsc --noEmit', test: 'vitest run', build: 'sam build' });
+  }
+  if (Object.keys(out.scaffolds).some((p) => p.endsWith('test_handler.py'))) {
+    // Every handler folder has a test_handler.py, so pytest must not import them by bare module name.
+    out.scaffolds['pytest.ini'] = '[pytest]\naddopts = --import-mode=importlib\ntestpaths = src\n';
   }
   return out;
 }

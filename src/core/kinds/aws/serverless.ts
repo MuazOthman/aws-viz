@@ -583,7 +583,6 @@ const endpoint = defineKind({
         // Only this API may invoke the function.
         ctx.t.resource(r.id, `${api}${name}Permission`, {
           Type: 'AWS::Lambda::Permission',
-          DependsOn: [api],
           Properties: {
             Action: 'lambda:InvokeFunction',
             FunctionName: { Ref: fn.logicalId },

@@ -46,6 +46,8 @@ const xml = new XMLParser({
   attributeNamePrefix: '@_',
   parseAttributeValue: false,
   parseTagValue: false,
+  // Decodes numeric references such as &#10; (a line break in a label), which draw.io writes in attributes.
+  htmlEntities: true,
   isArray: (name) => ARRAYS.has(name),
 });
 

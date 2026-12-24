@@ -462,7 +462,7 @@ export function plan(input: PlanInput): Plan {
     const previous = lock?.files[path];
     if (existing === undefined) {
       // Tests and sample events are offered once; a handler is recreated if it is missing, because the build needs it.
-      const optional = /(\.test\.ts|test_handler\.py|requirements\.txt)$/.test(path) || path.startsWith('events/');
+      const optional = /(\.test\.ts|test_handler\.py|requirements\.txt|pytest\.ini)$/.test(path) || path.startsWith('events/');
       if (optional && previous) {
         newLock.files[path] = previous;
         continue;
@@ -481,6 +481,9 @@ export function plan(input: PlanInput): Plan {
     if (input.scaffoldProject !== false && config.build !== 'webpack') {
       for (const [path, content] of Object.entries(PROJECT_FILES)) if (read(path) === undefined) put(path, content, 'user', undefined);
     }
+  }
+  if (!hasTypescript && input.scaffoldProject !== false && model.resources.some((r) => r.kind === FUNCTION) && read('.gitignore') === undefined) {
+    put('.gitignore', PROJECT_FILES['.gitignore'], 'user', undefined);
   }
 
   // ---- lock file ----------------------------------------------------------------------------
