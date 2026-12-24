@@ -1,57 +1,32 @@
 module.exports = {
+  root: true,
   extends: ['plugin:@typescript-eslint/recommended', 'plugin:prettier/recommended'],
   parser: '@typescript-eslint/parser',
-  parserOptions: {
-    ecmaVersion: 2019,
-    project: './tsconfig.json',
-    sourceType: 'module',
-  },
+  parserOptions: { ecmaVersion: 2022, sourceType: 'module' },
   rules: {
-    '@typescript-eslint/ban-ts-ignore': 'off',
-    // '@typescript-eslint/no-unused-vars': ['error'],
-    '@typescript-eslint/no-empty-interface': ['error'],
-    '@typescript-eslint/no-unused-expressions': ['error'],
-    '@typescript-eslint/no-use-before-define': ['error'],
-    '@typescript-eslint/no-useless-constructor': ['error'],
-    '@typescript-eslint/return-await': ['error'],
-    '@typescript-eslint/await-thenable': ['error'],
-    '@typescript-eslint/no-explicit-any': ['off'],
-    // '@typescript-eslint/no-unnecessary-condition': ['warn'],
-    '@typescript-eslint/prefer-as-const': ['warn'],
-    '@typescript-eslint/prefer-namespace-keyword': ['warn'],
-    '@typescript-eslint/prefer-readonly': ['warn'],
-    '@typescript-eslint/promise-function-async': ['error'],
-    '@typescript-eslint/naming-convention': [
-      'warn',
-      // {
-      //   selector: 'variableLike',
-      //   format: ['camelCase'],
-      // },
-      // {
-      //   selector: 'variable',
-      //   modifiers: ['const'],
-      //   format: ['UPPER_CASE', 'PascalCase'],
-      // },
-      {
-        selector: 'variable',
-        types: ['boolean'],
-        format: ['PascalCase'],
-        prefix: ['is', 'should', 'has', 'can', 'did', 'will', 'are', 'starts', 'was', 'does'],
-      },
-      {
-        selector: 'interface',
-        format: ['PascalCase'],
-        custom: {
-          regex: '^I[A-Z]',
-          match: true,
-        },
-      },
-      {
-        selector: 'memberLike',
-        modifiers: ['private'],
-        format: ['camelCase'],
-        leadingUnderscore: 'require',
-      },
-    ],
+    'prettier/prettier': 'off',
+    '@typescript-eslint/no-explicit-any': 'error',
+    '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
+    '@typescript-eslint/no-non-null-assertion': 'off',
   },
+  overrides: [
+    {
+      // The engine is pure: it runs in Node.js, in VS Code and in a browser.
+      files: ['src/core/**/*.ts'],
+      rules: {
+        'no-restricted-imports': [
+          'error',
+          {
+            paths: ['fs', 'path', 'os', 'child_process', 'crypto', 'http', 'https', 'net', 'url', 'util', 'stream', 'zlib', 'readline'].flatMap((name) => [
+              { name, message: 'src/core must stay free of Node.js APIs. Put file and process access in src/node.' },
+              { name: `node:${name}`, message: 'src/core must stay free of Node.js APIs. Put file and process access in src/node.' },
+            ]),
+            patterns: [{ group: ['**/node/*', '**/cli/*'], message: 'src/core must not depend on src/node or src/cli.' }],
+          },
+        ],
+        'no-restricted-globals': ['error', 'process', 'Buffer', '__dirname', '__filename', 'require'],
+      },
+    },
+    { files: ['src/**/*.spec.ts', 'src/__tests__/**'], rules: { '@typescript-eslint/no-explicit-any': 'off' } },
+  ],
 };

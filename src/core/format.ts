@@ -1,0 +1,130 @@
+import { countBySeverity, formatDiagnostics } from './diagnostics';
+import type { Catalog } from './kinds/registry';
+import { AppModel, ChangeSet, Grant, ResourceChange, ValueChange } from './model';
+import { pathOf } from './util';
+
+const SYMBOL: Record<string, string> = { add: '+', update: '~', relabel: '=', remove: '-', replace: '!' };
+
+const KIND_WORDS: Record<string, string> = {
+  'aws.lambda.function': 'function',
+  'aws.dynamodb.table': 'table',
+  'aws.s3.bucket': 'bucket',
+  'aws.sqs.queue': 'queue',
+  'aws.sns.topic': 'topic',
+  'aws.events.bus': 'event bus',
+  'aws.events.schedule': 'schedule',
+  'aws.apigateway.endpoint': 'endpoint',
+  client: 'client',
+};
+
+export function kindWord(kind: string, catalog?: Catalog): string {
+  return KIND_WORDS[kind] ?? catalog?.kind(kind)?.title.toLowerCase() ?? kind;
+}
+
+function short(v: unknown): string {
+  if (v === undefined) return '(none)';
+  const s = typeof v === 'string' ? v : JSON.stringify(v);
+  return s.length > 60 ? `${s.slice(0, 57)}...` : s;
+}
+
+function describeDetail(d: ValueChange): string {
+  const path = pathOf(d.path);
+  const name = path.slice(path[0] === 'Resources' ? 2 : 0).filter((p) => p !== 'Properties').join('.');
+  if (d.note === 'list item added') return `+ ${name}: ${short(d.after)}`;
+  if (d.note === 'list item removed') return `- ${name}: ${short(d.before)}`;
+  if (d.before === undefined) return `+ ${name}: ${short(d.after)}`;
+  if (d.after === undefined) return `- ${name}`;
+  return `${name} ${short(d.before)} → ${short(d.after)}${d.note ? ` (${d.note})` : ''}`;
+}
+
+function describeResource(r: ResourceChange): string[] {
+  switch (r.op) {
+    case 'add':
+      return ['new'];
+    case 'relabel':
+      return [r.note ?? 'label changed; deployed name unchanged'];
+    case 'remove':
+      if (r.note) return [r.note];
+      if (r.kind === 'aws.lambda.function') return ['removed; your handler file is kept'];
+      if (!r.stateful || r.dataLoss === 'none') return ['removed'];
+      return r.dataLoss === 'orphaned'
+        ? ['REMOVED. The deployed resource is kept but no longer managed.', `Confirm with --allow-remove ${r.logicalId}`]
+        : ['REMOVED. Its data is deleted on the next deployment.', `Confirm with --allow-remove ${r.logicalId}`];
+    case 'replace':
+      return [`REPLACED: ${r.note ?? 'a new resource takes its place'}`, ...(r.stateful ? [`Confirm with --allow-remove ${r.logicalId}`] : [])];
+    case 'update': {
+      const lines = r.details.filter((d) => !/\/Policies$/.test(d.path)).map(describeDetail);
+      const policies = r.details.filter((d) => /\/Policies$/.test(d.path)).length;
+      if (policies > 0) lines.push(`${policies} permission change${policies === 1 ? '' : 's'} (below)`);
+      return lines.length > 0 ? lines : [r.note ?? 'changed'];
+    }
+  }
+}
+
+function target(g: Grant, model: AppModel): string {
+  const byId = new Map(model.resources.map((r) => [r.id, r]));
+  if (g.target && byId.has(g.target)) return `${byId.get(g.target)!.logicalId}${g.scope ? `/${g.scope}` : ''}`;
+  const names = [...new Set(g.resources.map((r) => /\$\{([A-Za-z0-9]+)/.exec(r)?.[1] ?? r))];
+  return names.join(', ');
+}
+
+function shortActions(actions: string[]): string {
+  // "dynamodb:PutItem, UpdateItem": the service prefix is shown once.
+  const out: string[] = [];
+  let last = '';
+  for (const a of actions) {
+    const [service, name] = a.includes(':') ? [a.slice(0, a.indexOf(':')), a.slice(a.indexOf(':') + 1)] : ['', a];
+    out.push(service === last || service === '' ? name : a);
+    last = service;
+  }
+  return out.join(', ');
+}
+
+/** The plan as text, the way `aws-viz plan` prints it. */
+export function formatChangeSet(cs: ChangeSet, model: AppModel, options: { verbose?: boolean } = {}): string {
+  const lines: string[] = [];
+  const diagrams = cs.summary.diagrams.join(', ') || 'diagram';
+  lines.push(`${diagrams}: ${cs.summary.resources} resource${cs.summary.resources === 1 ? '' : 's'}, ${cs.summary.connections} connection${cs.summary.connections === 1 ? '' : 's'}`, '');
+  const nameWidth = Math.max(14, ...cs.resources.map((r) => r.logicalId.length)) + 2;
+  for (const r of cs.resources) {
+    const symbol = r.op === 'remove' && r.stateful && r.dataLoss !== 'none' ? '!' : SYMBOL[r.op];
+    const text = describeResource(r);
+    const head = `  ${symbol} ${r.logicalId.padEnd(nameWidth)}${kindWord(r.kind).padEnd(11)} `;
+    lines.push(head + text[0]);
+    for (const extra of text.slice(1)) lines.push(' '.repeat(head.length) + extra);
+  }
+  if (cs.resources.length === 0) lines.push('  No resource changes.');
+  const byId = new Map(model.resources.map((r) => [r.id, r.logicalId]));
+  const principal = (g: Grant) => byId.get(g.principal) ?? g.principal;
+  if (cs.permissions.added.length + cs.permissions.removed.length > 0) {
+    lines.push('', '  Permissions');
+    const width = Math.max(...[...cs.permissions.added, ...cs.permissions.removed].map((g) => principal(g).length));
+    const row = (sign: string, g: Grant) => `  ${sign} ${principal(g).padEnd(width)}  ${shortActions(g.actions)}${target(g, model) ? `   on ${target(g, model)}` : ''}`;
+    for (const g of cs.permissions.added) lines.push(row('+', g));
+    for (const g of cs.permissions.removed) lines.push(row('-', g));
+  }
+  if (cs.conflicts.length > 0) {
+    lines.push('', `  ${cs.conflicts.length} conflict${cs.conflicts.length === 1 ? '' : 's'}: you and the diagram changed the same value`);
+    for (const c of cs.conflicts) {
+      lines.push(`    ${c.path}`, `      yours: ${short(c.current)}   diagram: ${short(c.desired)}   before: ${short(c.base)}`, `      --keep-mine ${c.path}   or   --accept-diagram ${c.path}`);
+    }
+  }
+  const created = cs.files.filter((f) => f.op === 'create').length;
+  const edited = cs.files.filter((f) => f.op === 'edit').length;
+  const deleted = cs.files.filter((f) => f.op === 'delete').length;
+  const parts = [created ? `${created} new` : '', edited ? `${edited} edited` : '', deleted ? `${deleted} deleted` : ''].filter(Boolean);
+  lines.push('', `  Files: ${parts.length > 0 ? parts.join(', ') : 'no changes'}`);
+  if (options.verbose) for (const f of cs.files) lines.push(`    ${f.op.padEnd(6)} ${f.path}`);
+  const shown = cs.diagnostics.filter((d) => d.code !== 'AVZ402');
+  if (shown.length > 0) lines.push(formatDiagnostics(shown));
+  if (options.verbose && model.unused.length > 0) {
+    lines.push(`  ${model.unused.length} shape${model.unused.length === 1 ? '' : 's'} or arrow${model.unused.length === 1 ? '' : 's'} not used`);
+    for (const u of model.unused) lines.push(`    ${u.what}${u.detail ? `: ${u.detail}` : ''} (page "${u.shape.pageName ?? u.shape.pageId}", shape "${u.shape.cellId}")`);
+  }
+  return lines.join('\n') + '\n';
+}
+
+export function summariseDiagnostics(cs: ChangeSet): string {
+  const c = countBySeverity(cs.diagnostics);
+  return `${c.error} error${c.error === 1 ? '' : 's'}, ${c.warning} warning${c.warning === 1 ? '' : 's'}, ${c.info} note${c.info === 1 ? '' : 's'}`;
+}

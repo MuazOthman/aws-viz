@@ -1,45 +1,63 @@
-import * as Diagram from './diagram';
-import * as SAMGenerator from './sam-generator';
-import * as TSGenerator from './typescript-generator';
+import * as legacy from './legacy';
+import { parseSimpleFilters } from './core/labels';
 
-export { Diagram, SAMGenerator, TSGenerator };
+// ---- The engine (pure: usable in Node.js and in a browser) -----------------------------------
+export * from './core/model';
+export { buildModel } from './core/build';
+export { parseDrawio, extractDrawioFromPng, LIMITS } from './core/parser/drawio';
+export type { Cell, Page, ParsedDiagram } from './core/parser/drawio';
+export { Diagnostics, CODES, formatDiagnostics, formatDiagnostic, diagnosticsToJson, sortDiagnostics } from './core/diagnostics';
+export { normaliseConfig, upgradeConfig, defaultConfig, DEFAULT_RUNTIME } from './core/config';
+export type { Config } from './core/config';
+export { Catalog, defaultCatalog, defineKind, defineConnection, definePlugin, builtInPlugins } from './core/kinds';
+export type { KindDefinition, ConnectionRule, Plugin, ReviewRule, ModelContext, EmitContext } from './core/kinds';
+export { plan } from './core/plan';
+export type { Plan, PlanInput } from './core/plan';
+export { formatChangeSet } from './core/format';
+export { parseLock, serialiseLock, LOCK_FILE_NAME } from './core/lock';
+export type { LockFile } from './core/lock';
+export { emitSam } from './core/emit/sam';
+export { emitHandlers } from './core/emit/handlers';
+export { parseLabel } from './core/labels';
+export { toLogicalId } from './core/names';
+export { readYaml, emitYaml } from './core/yaml/cfn';
+export { applyEdits } from './core/yaml/edit';
 
-export type AWSVizOptions = {
-  readerOptions?: Diagram.ReaderOptions;
-  codeGeneratorOptions?: SAMGenerator.CodeGeneratorOptions;
-  afterAppCompiled?: (scenario: string, app: Diagram.Model.Application) => void;
+// ---- File access ----------------------------------------------------------------------------
+export { planProject, loadConfig, findDiagrams, ProjectError } from './node/project';
+export { applyPlan, ApplyError } from './node/apply';
+
+/** Version of the engine's programmatic interface. Present from 0.1; absent in 0.0.x. */
+export const ENGINE_API = 1;
+
+// ---- aws-viz 0.0.x API ----------------------------------------------------------------------
+export { AWSViz } from './legacy';
+export type { AWSVizOptions } from './legacy';
+
+/** The 0.0.x `Diagram` namespace: the reader and its model. */
+export const Diagram = {
+  Reader: legacy.Reader,
+  Model: { Application: legacy.Application, Component: legacy.Component, Connection: legacy.Connection },
 };
-
-export class AWSViz {
-  private readonly _options: AWSVizOptions;
-
-  constructor(options?: AWSVizOptions) {
-    this._options = options ?? {};
-    this._reader = new Diagram.Reader(this._options.readerOptions);
+// eslint-disable-next-line @typescript-eslint/no-namespace, @typescript-eslint/no-redeclare
+export namespace Diagram {
+  export type Reader = legacy.Reader;
+  export type ReaderOptions = legacy.ReaderOptions;
+  // eslint-disable-next-line @typescript-eslint/no-namespace
+  export namespace Model {
+    export type Application = legacy.Application;
+    export type Component = legacy.Component;
+    export type Connection = legacy.Connection;
+    export type ComponentType = legacy.ComponentType;
   }
+}
 
-  private readonly _reader: Diagram.Reader;
-
-  public listFilesToBeUpdated(file: string, workspaceRoot: string): string[] {
-    const app = this._reader.read(file);
-    app.compile();
-    if (this._options.afterAppCompiled) {
-      this._options.afterAppCompiled('listFilesToBeUpdated', app);
-    }
-    const typescriptGenerator = new TSGenerator.CodeGenerator(workspaceRoot);
-    const samGenerator = new SAMGenerator.DefaultCodeGenerator(workspaceRoot, this._options.codeGeneratorOptions);
-    return [...samGenerator.getFilesToBeUpdated(), ...typescriptGenerator.getFilesToBeUpdated(app)];
-  }
-
-  public updateWorkspace(file: string, workspaceRoot: string): void {
-    const app = this._reader.read(file);
-    app.compile();
-    if (this._options.afterAppCompiled) {
-      this._options.afterAppCompiled('updateWorkspace', app);
-    }
-    const typescriptGenerator = new TSGenerator.CodeGenerator(workspaceRoot);
-    const samGenerator = new SAMGenerator.DefaultCodeGenerator(workspaceRoot, this._options.codeGeneratorOptions);
-    samGenerator.update(app);
-    typescriptGenerator.update(app);
-  }
+/**
+ * The 0.0.x `SAMGenerator` namespace. Its generator classes are gone: subclassing `CodeGenerator` is
+ * replaced by plugins (see docs/migration.md). The option type and the helpers remain.
+ */
+export const SAMGenerator = { parseSimpleFilters };
+// eslint-disable-next-line @typescript-eslint/no-namespace, @typescript-eslint/no-redeclare
+export namespace SAMGenerator {
+  export type CodeGeneratorOptions = legacy.CodeGeneratorOptions;
 }

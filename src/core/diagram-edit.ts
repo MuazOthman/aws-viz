@@ -1,0 +1,127 @@
+import { Diagnostics } from './diagnostics';
+import { DiagramEdit } from './model';
+import { inflatePage, parseDrawio } from './parser/drawio';
+
+/**
+ * Applies edits to the text of a draw.io file. Only the attributes concerned are changed; the rest of
+ * the file is left as it is. Compressed pages are stored uncompressed afterwards, which draw.io reads.
+ */
+export class DiagramEditError extends Error {}
+
+const escAttr = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/\n/g, '&#10;');
+const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+function setAttr(tag: string, name: string, value: string): string {
+  const re = new RegExp(`(\\s)${escRe(name)}="[^"]*"`);
+  if (re.test(tag)) return tag.replace(re, (_m, space: string) => `${space}${name}="${escAttr(value)}"`);
+  return tag.replace(/\s*(\/?)>$/, (_m, slash: string) => ` ${name}="${escAttr(value)}"${slash ? ' /' : ''}>`);
+}
+function getAttr(tag: string, name: string): string | undefined {
+  return new RegExp(`\\s${escRe(name)}="([^"]*)"`).exec(tag)?.[1];
+}
+function removeAttr(tag: string, name: string): string {
+  return tag.replace(new RegExp(`\\s${escRe(name)}="[^"]*"`), '');
+}
+
+function decompress(text: string): string {
+  return text.replace(/(<diagram\b[^>]*>)([^<]+)(<\/diagram>)/g, (whole, open: string, body: string, close: string) => {
+    if (body.trim() === '') return whole;
+    try {
+      return `${open}${inflatePage(body.trim())}${close}`;
+    } catch {
+      throw new DiagramEditError('A compressed page could not be read, so the diagram was not changed.');
+    }
+  });
+}
+
+interface Located {
+  /** Range of the page in the text. */
+  pageStart: number;
+  pageEnd: number;
+  /** The opening tag that carries the id. */
+  tagStart: number;
+  tagEnd: number;
+  tag: string;
+  wrapper: boolean;
+}
+
+function locate(text: string, pageId: string, cellId: string): Located {
+  let pageStart = 0;
+  let pageEnd = text.length;
+  const pages = [...text.matchAll(/<diagram\b[^>]*>/g)];
+  if (pages.length > 0) {
+    const index = pages.findIndex((m, i) => (getAttr(m[0], 'id') ?? `page-${i + 1}`) === pageId);
+    if (index < 0) throw new DiagramEditError(`Page '${pageId}' is not in the diagram.`);
+    pageStart = pages[index].index!;
+    const close = text.indexOf('</diagram>', pageStart);
+    pageEnd = close < 0 ? text.length : close;
+  }
+  const re = new RegExp(`<(mxCell|object|UserObject)\\b[^>]*\\sid="${escRe(escAttr(cellId))}"[^>]*>`, 'g');
+  re.lastIndex = pageStart;
+  const m = re.exec(text);
+  if (!m || m.index >= pageEnd) throw new DiagramEditError(`Shape '${cellId}' is not on page '${pageId}'.`);
+  return { pageStart, pageEnd, tagStart: m.index, tagEnd: m.index + m[0].length, tag: m[0], wrapper: m[1] !== 'mxCell' };
+}
+
+export function applyDiagramEdits(source: string, edits: DiagramEdit[], file = 'diagram.drawio'): string {
+  let text = decompress(source);
+  for (const edit of edits) {
+    if (!edit.shape) throw new DiagramEditError(`The edit '${edit.op}' needs a shape.`);
+    const at = locate(text, edit.shape.pageId, edit.shape.cellId);
+    const replaceTag = (tag: string) => {
+      text = text.slice(0, at.tagStart) + tag + text.slice(at.tagEnd);
+    };
+    switch (edit.op) {
+      case 'setLabel':
+        replaceTag(setAttr(at.tag, at.wrapper ? 'label' : 'value', edit.value ?? ''));
+        break;
+      case 'setProperty': {
+        if (!edit.key || !/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(edit.key)) throw new DiagramEditError(`'${edit.key}' can't be used as a property name.`);
+        if (at.wrapper) {
+          replaceTag(edit.value === undefined ? removeAttr(at.tag, edit.key) : setAttr(at.tag, edit.key, edit.value));
+          break;
+        }
+        if (edit.value === undefined) break;
+        // A plain cell has no properties: wrap it in <object>, as draw.io does.
+        const selfClosing = /\/>$/.test(at.tag);
+        const end = selfClosing ? at.tagEnd : text.indexOf('</mxCell>', at.tagEnd) + '</mxCell>'.length;
+        if (!selfClosing && end < '</mxCell>'.length) throw new DiagramEditError('The diagram is damaged near a shape.');
+        const label = getAttr(at.tag, 'value') ?? '';
+        const inner = removeAttr(removeAttr(at.tag, 'id'), 'value') + text.slice(at.tagEnd, end);
+        const id = getAttr(at.tag, 'id') ?? '';
+        text = `${text.slice(0, at.tagStart)}<object label="${label}" id="${id}" ${edit.key}="${escAttr(edit.value)}">${inner}</object>${text.slice(end)}`;
+        break;
+      }
+      case 'setParent': {
+        const parentId = edit.value ?? '1';
+        const parsed = parseDrawio(text, file, new Diagnostics());
+        const page = parsed.pages.find((p) => p.id === edit.shape!.pageId);
+        const cell = page?.cells.find((c) => c.id === edit.shape!.cellId);
+        const parent = page?.cells.find((c) => c.id === parentId);
+        // The cell tag is the wrapper's first child when there is a wrapper.
+        let cellStart = at.tagStart;
+        let cellTag = at.tag;
+        if (at.wrapper) {
+          const m = /<mxCell\b[^>]*>/g;
+          m.lastIndex = at.tagEnd;
+          const found = m.exec(text);
+          if (!found) throw new DiagramEditError('The diagram is damaged near a shape.');
+          cellStart = found.index;
+          cellTag = found[0];
+        }
+        const cellEnd = cellStart + cellTag.length;
+        let rest = text.slice(cellEnd);
+        if (cell?.bounds) {
+          const x = cell.bounds.x - (parent?.bounds?.x ?? 0);
+          const y = cell.bounds.y - (parent?.bounds?.y ?? 0);
+          rest = rest.replace(/<mxGeometry\b[^>]*>/, (g) => setAttr(setAttr(g, 'x', String(x)), 'y', String(y)));
+        }
+        text = text.slice(0, cellStart) + setAttr(cellTag, 'parent', parentId) + rest;
+        break;
+      }
+      default:
+        throw new DiagramEditError(`The edit '${edit.op}' is not supported yet.`);
+    }
+  }
+  return text;
+}

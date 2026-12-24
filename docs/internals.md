@@ -1,0 +1,77 @@
+# How aws-viz is built
+
+This is the map for anyone changing aws-viz. User documentation is in the other files of this folder.
+
+## Pipeline
+
+```
+.drawio text ─ parseDrawio ─▶ cells ─ buildModel ─▶ AppModel ─ emitSam ─▶ wanted template ─┐
+                                 ▲                                        emitHandlers ────┤
+                       lock file ┘                                                         ▼
+existing files ──────────────────────────────────────────────▶ plan() ─▶ Plan (ChangeSet + writes)
+                                                                              │
+                                                              node/apply.ts ◀─┘  (the only writer)
+```
+
+Everything under `src/core` is pure: text and data in, data out. It must not import `fs`, `path`,
+`child_process` or anything else that only exists in Node.js (a lint rule enforces this), because the
+same code runs in VS Code, in a browser and in tests. File access lives in `src/node`; the command line
+in `src/cli`.
+
+## Folders
+
+| Folder | What is there |
+|---|---|
+| `src/core/model.ts` | `AppModel`, `Resource`, `Connection`, `Grant`, `ShapeRef`, `Diagnostic`, `ChangeSet` |
+| `src/core/parser` | `parseDrawio(text, file, diagnostics)`: XML, compression, `<object>` wrappers, HTML labels |
+| `src/core/kinds` | The catalog. `registry.ts` has `defineKind`, `defineConnection`, `Catalog`. `aws/*.ts` are the services |
+| `src/core/build.ts` | `buildModel`: recognise shapes, match the lock file, name things, read settings and arrows |
+| `src/core/context.ts` | `createContext(model, config, catalog, diagnostics)`: lookups used by definitions, emitters and rules |
+| `src/core/emit` | `sam.ts` (template as data), `handlers.ts` (TypeScript and Python files), `template.ts` (`TemplateBuilder`) |
+| `src/core/yaml` | `cfn.ts` reads and writes YAML with CloudFormation tags. `edit.ts` edits text by position |
+| `src/core/merge.ts` | The three-way comparison between the lock file, the template on disk and the wanted template |
+| `src/core/plan.ts` | `plan(input)`: everything above, returning a `Plan` |
+| `src/core/format.ts`, `diff.ts` | Text for plans; comparing two models |
+| `src/core/diagram-edit.ts` | `applyDiagramEdits(text, edits)`: change a label, property or parent in a `.drawio` file |
+| `src/node` | `planProject(options)` reads a folder and plans it; `applyPlan(root, plan)` writes safely |
+| `src/cli` | `main.ts` and one file per group of commands in `commands/` |
+| `src/legacy.ts` | The 0.0.x API (`AWSViz`, `Diagram.Reader`) on top of the new engine |
+| `src/testing.ts` | `drawio({ shapes, edges })` builds a diagram; `memoryProject(files)` plans without a disk |
+
+## The model in one paragraph
+
+A `Resource` has a stable `id` (kept in the lock file), a `kind` such as `aws.sqs.queue`, the `label`
+the diagram shows, the `logicalId` the template uses, validated `settings`, and the `shapes` it came
+from. A `Connection` joins two resources, with an `intent`, validated `options`, free `filters`
+(event patterns and subscription filters) and `grants`: the exact IAM actions the arrow implies, with
+resources written as `Fn::Sub` strings such as `${Orders.Arn}`. Every output reads permissions from
+`grants`, so all outputs agree.
+
+## Adding a service
+
+Add a file in `src/core/kinds/aws/`, export a `Plugin` (`{ name, kinds, rules }`), and add it to
+`builtInPlugins` in `src/core/kinds/index.ts`. Use `aws/serverless.ts` as the example.
+
+- `defineKind` declares the shapes (matched exactly), the settings schema (`src/core/settings.ts`), whether
+  the kind is stateful, how it is referenced (`refSub`, `arnSub`), and `emit.sam(resource, ctx)`.
+- `defineConnection` declares one arrow: its verbs, options, what unknown `key=value` pairs mean,
+  `resolve` (computes `grants` and diagnostics while the model is built) and `emit.sam(connection, ctx)`.
+- Emitters call `ctx.t` (`TemplateBuilder`): `ctx.t.resource(ownerId, logicalId, body)`,
+  `ctx.t.merge(path, value)`, `ctx.t.push(path, item)`. They never write YAML.
+- To let functions use the kind from code, set `sdk` on the kind. To describe what a function receives
+  from an arrow, set `trigger` on the rule. The handler generator reads both.
+- Report problems with `ctx.diag(code, message, [resourcesOrConnections], hint?, fix?)`. Add the code to
+  `CODES` in `src/core/diagnostics.ts`.
+
+## Rules that must hold
+
+- **Same input, same output.** No dates, random values or iteration over unsorted data in the engine.
+- **Never silent.** A shape or arrow that is not used gets a diagnostic or an entry in `model.unused`.
+- **Emitters only read the model.** Anything two outputs must agree on is computed in `resolve`/`infer`.
+- **Only `node/apply.ts` writes project files**, and only from a `Plan`.
+
+## Tests
+
+`yarn test` runs everything in `src/**/*.spec.ts` with jest (transpile only). `yarn typecheck` checks
+types. `yarn check:output` runs `cfn-lint` and the SAM transform over every sample. Prefer behaviour
+tests ("this arrow creates this subscription") built with `drawio()` and `memoryProject()` over snapshots.

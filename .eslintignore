@@ -1,4 +1,6 @@
-dist
 node_modules
-tsconfig.json
+dist
 .eslintrc.js
+jest.config.js
+scripts
+.scratch

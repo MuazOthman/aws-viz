@@ -1,0 +1,916 @@
+import { RUNTIME_END_OF_LIFE } from '../../config';
+import { Connection, Resource } from '../../model';
+import { cleanString } from '../../names';
+import { parseHttpRoute } from '../../labels';
+import { clone, isPlainObject, shortHash } from '../../util';
+import { ConnectionRule, defineConnection, defineKind, EmitContext, KindDefinition, ModelContext, Plugin } from '../registry';
+import {
+  BUCKET, BUS, CLIENT, ENDPOINT, FUNCTION, QUEUE, SCHEDULE, TABLE, TOPIC,
+  eventKey, eventPattern, grant, languageOf, namedQueue, runtimeOf, setEnv, setEvent, tagsOf, timeoutOf, words,
+} from './helpers';
+
+/** The date runtime retirement is judged against. Fixed per release so the same input gives the same output. */
+export const RUNTIME_REFERENCE_DATE = '2026-12-24';
+
+// ============================================================================================
+// Kinds
+
+const lambdaFunction = defineKind({
+  kind: FUNCTION,
+  title: 'Lambda function',
+  suffix: 'Function',
+  stateful: false,
+  legacyType: 'Function',
+  cfnTypes: ['AWS::Serverless::Function', 'AWS::Lambda::Function'],
+  shapes: ['mxgraph.aws4.lambda_function', { resIcon: 'mxgraph.aws4.lambda' }],
+  settings: {
+    runtime: { type: 'string', pattern: '^[a-z]+[a-z0-9.]*$', doc: 'Lambda runtime.', example: 'nodejs24.x' },
+    memory: { type: 'number', integer: true, min: 128, max: 10240, doc: 'Memory in MB.', example: '1024' },
+    timeout: { type: 'duration', min: 1, max: 900, doc: 'Longest run time.', example: '60' },
+    concurrency: { type: 'number', integer: true, min: 0, doc: 'Reserved concurrency.', example: '10' },
+    architecture: { type: 'string', enum: ['x86_64', 'arm64'], doc: 'Processor architecture.', example: 'arm64' },
+    env: { type: 'map', doc: 'Environment variables, written as env.NAME=value.', example: 'env.LOG_LEVEL=debug' },
+  },
+  validate(r, ctx) {
+    const runtime = runtimeOf(r, ctx.config);
+    const end = RUNTIME_END_OF_LIFE[runtime];
+    if (end === undefined) return;
+    const soon = new Date(new Date(RUNTIME_REFERENCE_DATE).getTime() + 365 * 86400000).toISOString().slice(0, 10);
+    if (end <= RUNTIME_REFERENCE_DATE) {
+      ctx.diag('AVZ210', `'${r.label}' uses ${runtime}, which Lambda retired on ${end}. New functions can't be created on it.`, [r], "Set the property 'runtime' on the shape, or defaults in aws-viz.config.json, to a current runtime.");
+    } else if (end <= soon) {
+      ctx.diag('AVZ210', `'${r.label}' uses ${runtime}, which Lambda retires on ${end}.`, [r]);
+    }
+  },
+  emit: {
+    sam(r, ctx) {
+      const s = r.settings;
+      const src = r.settingSources;
+      const own = (k: string) => k in s && src[k] !== 'config' && src[k] !== 'default';
+      const props: Record<string, unknown> = {};
+      const body: Record<string, unknown> = { Type: 'AWS::Serverless::Function' };
+      const language = languageOf(r, ctx.config);
+      const dir = `${ctx.config.handlers.directory}/${r.logicalId}`;
+      if (language === 'python') {
+        props['CodeUri'] = `${dir}/`;
+        props['Handler'] = 'handler.handler';
+      } else if (ctx.config.build === 'webpack') {
+        props['CodeUri'] = `build/${r.logicalId}`;
+        props['Handler'] = `${r.logicalId}.Handler`;
+      } else if (language === 'typescript') {
+        props['CodeUri'] = './';
+        props['Handler'] = `${dir}/${r.logicalId}.Handler`;
+        body['Metadata'] = {
+          BuildMethod: 'esbuild',
+          BuildProperties: { Minify: false, Target: 'es2022', Sourcemap: true, EntryPoints: [`${dir}/${r.logicalId}.ts`] },
+        };
+      } else {
+        props['CodeUri'] = `${dir}/`;
+        props['Handler'] = 'handler.handler';
+      }
+      if (own('runtime')) props['Runtime'] = s['runtime'];
+      if (own('memory')) props['MemorySize'] = s['memory'];
+      if (own('timeout')) props['Timeout'] = s['timeout'];
+      if (own('concurrency')) props['ReservedConcurrentExecutions'] = s['concurrency'];
+      if (own('architecture')) props['Architectures'] = [s['architecture']];
+      if (typeof s['description'] === 'string') props['Description'] = s['description'];
+      if (isPlainObject(s['tags'])) props['Tags'] = Object.fromEntries(Object.entries(s['tags']).map(([k, v]) => [k, String(v)]));
+      if (isPlainObject(s['env']) && src['env'] !== 'config') {
+        props['Environment'] = { Variables: Object.fromEntries(Object.entries(s['env']).map(([k, v]) => [k, String(v)])) };
+      }
+      body['Properties'] = props;
+      ctx.t.resource(r.id, r.logicalId, body);
+      if (ctx.config.lambdaInsightsLayerVersion !== false || ctx.config.legacy.lambdaXRayTracingLayer !== undefined) {
+        ctx.t.push(['Resources', r.logicalId, 'Properties', 'Policies'], 'CloudWatchLambdaInsightsExecutionRolePolicy');
+      }
+      // One policy per permission, so each can be added and removed on its own.
+      for (const c of ctx.model.connections) {
+        for (const g of c.grants) {
+          if (g.principal !== r.id) continue;
+          const statement: Record<string, unknown> = { Effect: 'Allow', Action: g.actions, Resource: g.resources.map((x) => ctx.sub(x)) };
+          if (g.conditions) statement['Condition'] = g.conditions;
+          ctx.t.push(['Resources', r.logicalId, 'Properties', 'Policies'], { Statement: [statement] });
+        }
+      }
+    },
+  },
+  docs: { summary: 'Runs your code in response to events.' },
+  since: '0.1',
+});
+
+function keySpec(text: string): { name: string; type: string } {
+  const m = /^([^:]+)(?::([SNB]))?$/i.exec(text.trim());
+  return m ? { name: m[1].trim(), type: (m[2] ?? 'S').toUpperCase() } : { name: text.trim(), type: 'S' };
+}
+
+const table = defineKind({
+  kind: TABLE,
+  title: 'DynamoDB table',
+  suffix: 'Table',
+  stateful: true,
+  legacyType: 'Table',
+  cfnTypes: ['AWS::DynamoDB::Table', 'AWS::Serverless::SimpleTable'],
+  shapes: ['mxgraph.aws4.table', { resIcon: 'mxgraph.aws4.dynamodb' }],
+  settings: {
+    partitionKey: { type: 'string', default: 'PK', doc: 'Partition key, optionally with a type: name:S, name:N or name:B.', example: 'userId' },
+    sortKey: { type: 'string', default: 'SK', doc: "Sort key, optionally with a type. Use 'none' for a table without one.", example: 'createdAt:N' },
+    ttl: { type: 'string', doc: 'Attribute that holds the expiry time.', example: 'expiresAt' },
+    index: { type: 'map', doc: 'Global secondary indexes, written as index.name=partitionKey or index.name=partitionKey,sortKey.', example: 'index.byEmail=email' },
+    billing: { type: 'string', enum: ['on-demand', 'provisioned'], default: 'on-demand', doc: 'Billing mode.' },
+    readCapacity: { type: 'number', integer: true, min: 1, doc: 'Read capacity units, with billing=provisioned.' },
+    writeCapacity: { type: 'number', integer: true, min: 1, doc: 'Write capacity units, with billing=provisioned.' },
+    pitr: { type: 'boolean', doc: 'Point-in-time recovery.' },
+    streamView: { type: 'string', enum: ['NEW_AND_OLD_IMAGES', 'NEW_IMAGE', 'OLD_IMAGE', 'KEYS_ONLY'], default: 'NEW_AND_OLD_IMAGES', doc: 'What the stream carries, when something consumes it.' },
+  },
+  emit: {
+    sam(r, ctx) {
+      if (r.settings['external']) return;
+      const s = r.settings;
+      // A new object for every table: tables never share properties.
+      const legacy = ctx.config.legacy.defaultTableProperties;
+      const props: Record<string, unknown> = legacy ? clone(legacy) : {};
+      const keysFromShape = r.settingSources['partitionKey'] === 'shape' || r.settingSources['sortKey'] === 'shape';
+      const attributes = new Map<string, string>();
+      if (!legacy || keysFromShape) {
+        const pk = keySpec(String(s['partitionKey']));
+        const keySchema = [{ AttributeName: pk.name, KeyType: 'HASH' }];
+        attributes.set(pk.name, pk.type);
+        if (String(s['sortKey']).toLowerCase() !== 'none') {
+          const sk = keySpec(String(s['sortKey']));
+          attributes.set(sk.name, sk.type);
+          keySchema.push({ AttributeName: sk.name, KeyType: 'RANGE' });
+        }
+        props['KeySchema'] = keySchema;
+      } else {
+        for (const a of (props['AttributeDefinitions'] as Array<{ AttributeName: string; AttributeType: string }> | undefined) ?? []) {
+          attributes.set(a.AttributeName, a.AttributeType);
+        }
+      }
+      if (isPlainObject(s['index'])) {
+        props['GlobalSecondaryIndexes'] = Object.keys(s['index']).sort().map((name) => {
+          const [hash, range] = String((s['index'] as Record<string, unknown>)[name]).split(',').map(keySpec);
+          attributes.set(hash.name, attributes.get(hash.name) ?? hash.type);
+          const schema = [{ AttributeName: hash.name, KeyType: 'HASH' }];
+          if (range) {
+            attributes.set(range.name, attributes.get(range.name) ?? range.type);
+            schema.push({ AttributeName: range.name, KeyType: 'RANGE' });
+          }
+          const gsi: Record<string, unknown> = { IndexName: name, KeySchema: schema, Projection: { ProjectionType: 'ALL' } };
+          if (s['billing'] === 'provisioned') gsi['ProvisionedThroughput'] = { ReadCapacityUnits: s['readCapacity'] ?? 5, WriteCapacityUnits: s['writeCapacity'] ?? 5 };
+          return gsi;
+        });
+      }
+      props['AttributeDefinitions'] = [...attributes].map(([AttributeName, AttributeType]) => ({ AttributeName, AttributeType }));
+      if (!legacy || r.settingSources['billing'] === 'shape') {
+        if (s['billing'] === 'provisioned') {
+          props['BillingMode'] = 'PROVISIONED';
+          props['ProvisionedThroughput'] = { ReadCapacityUnits: s['readCapacity'] ?? 5, WriteCapacityUnits: s['writeCapacity'] ?? 5 };
+        } else props['BillingMode'] = 'PAY_PER_REQUEST';
+      }
+      if (!legacy) props['SSESpecification'] = { SSEEnabled: true };
+      if (typeof s['ttl'] === 'string') props['TimeToLiveSpecification'] = { AttributeName: s['ttl'], Enabled: true };
+      if (s['pitr'] === true) props['PointInTimeRecoverySpecification'] = { PointInTimeRecoveryEnabled: true };
+      // A stream only where something consumes it.
+      if (ctx.outgoing(r).some((c) => c.intent === 'stream')) props['StreamSpecification'] = { StreamViewType: s['streamView'] };
+      const tags = tagsOf(r);
+      if (tags) props['Tags'] = tags;
+      ctx.t.resource(r.id, r.logicalId, { Type: 'AWS::DynamoDB::Table', DeletionPolicy: 'Retain', UpdateReplacePolicy: 'Retain', Properties: props });
+    },
+  },
+  docs: { summary: 'Stores items by key.' },
+  since: '0.1',
+});
+
+const bucket = defineKind({
+  kind: BUCKET,
+  title: 'S3 bucket',
+  suffix: 'Bucket',
+  stateful: true,
+  legacyType: 'Bucket',
+  cfnTypes: ['AWS::S3::Bucket'],
+  shapes: ['mxgraph.aws4.bucket', 'mxgraph.aws4.bucket_with_objects', { resIcon: 'mxgraph.aws4.s3' }],
+  settings: {
+    versioning: { type: 'boolean', doc: 'Keep earlier versions of objects.' },
+    expireAfter: { type: 'duration', min: 86400, doc: 'Delete objects after this long.', example: '90d' },
+    public: { type: 'boolean', doc: 'false blocks all public access explicitly. true is reported by the review.' },
+  },
+  refSub: (r) => `\${${r.logicalId}}`,
+  arnSub: (r) => `\${${r.logicalId}.Arn}`,
+  emit: {
+    sam(r, ctx) {
+      if (r.settings['external']) return;
+      const s = r.settings;
+      const props: Record<string, unknown> = {};
+      if (s['versioning'] === true) props['VersioningConfiguration'] = { Status: 'Enabled' };
+      if (typeof s['expireAfter'] === 'number') {
+        props['LifecycleConfiguration'] = { Rules: [{ Id: 'Expire', Status: 'Enabled', ExpirationInDays: Math.ceil(s['expireAfter'] / 86400) }] };
+      }
+      if (s['public'] === false) {
+        props['PublicAccessBlockConfiguration'] = { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true };
+      }
+      if (ctx.incoming(r).some((c) => ctx.resource(c.from).kind === CLIENT)) {
+        props['CorsConfiguration'] = { CorsRules: [{ AllowedHeaders: ['*'], AllowedMethods: ['PUT'], AllowedOrigins: [{ Ref: 'AllowedDomain' }] }] };
+        ctx.t.merge(['Parameters', 'AllowedDomain'], { Type: 'String', Description: 'The domain to allow connections from', Default: '*' });
+      }
+      if (ctx.outgoing(r).some((c) => c.options['via'] === 'eventbridge')) {
+        props['NotificationConfiguration'] = { EventBridgeConfiguration: { EventBridgeEnabled: true } };
+      }
+      const tags = tagsOf(r);
+      if (tags) props['Tags'] = tags;
+      const body: Record<string, unknown> = { Type: 'AWS::S3::Bucket', DeletionPolicy: 'Retain', UpdateReplacePolicy: 'Retain' };
+      if (Object.keys(props).length > 0) body['Properties'] = props;
+      ctx.t.resource(r.id, r.logicalId, body);
+    },
+  },
+  docs: { summary: 'Stores files.' },
+  since: '0.1',
+});
+
+/** Statements for a queue's policy, collected from every arrow that delivers to it. */
+function queuePolicyStatements(q: Resource, ctx: ModelContext): Array<Record<string, unknown>> {
+  const statements: Array<Record<string, unknown>> = [];
+  const allow = (service: string, sourceArn: string) => {
+    const st = {
+      Effect: 'Allow',
+      Principal: { Service: service },
+      Action: 'sqs:SendMessage',
+      Resource: { 'Fn::GetAtt': [q.logicalId, 'Arn'] },
+      Condition: { ArnEquals: { 'aws:SourceArn': sourceArn.includes('${') ? subValue(sourceArn) : sourceArn } },
+    };
+    if (!statements.some((x) => JSON.stringify(x) === JSON.stringify(st))) statements.push(st);
+  };
+  for (const c of ctx.incoming(q)) {
+    const from = ctx.resource(c.from);
+    if (from.kind === TOPIC) allow('sns.amazonaws.com', ctx.arnSub(from));
+    if (from.kind === BUCKET) allow('s3.amazonaws.com', ctx.arnSub(from));
+  }
+  // Rules that use this queue as their dead-letter queue.
+  for (const c of ctx.model.connections) {
+    if (typeof c.options['dlq'] !== 'string') continue;
+    const target = ctx.byName(c.options['dlq']);
+    if (target?.id !== q.id) continue;
+    const from = ctx.resource(c.from);
+    if (from.kind === BUS) allow('events.amazonaws.com', `arn:\${AWS::Partition}:events:\${AWS::Region}:\${AWS::AccountId}:rule/*`);
+  }
+  return statements;
+}
+
+function subValue(text: string): unknown {
+  const ref = /^\$\{([A-Za-z0-9]+)\}$/.exec(text);
+  if (ref) return { Ref: ref[1] };
+  const att = /^\$\{([A-Za-z0-9]+)\.([A-Za-z0-9.]+)\}$/.exec(text);
+  if (att) return { 'Fn::GetAtt': [att[1], att[2]] };
+  return { 'Fn::Sub': text };
+}
+
+const queue = defineKind({
+  kind: QUEUE,
+  title: 'SQS queue',
+  suffix: 'Queue',
+  stateful: true,
+  legacyType: 'Queue',
+  cfnTypes: ['AWS::SQS::Queue'],
+  shapes: ['mxgraph.aws4.queue', { resIcon: 'mxgraph.aws4.sqs' }],
+  settings: {
+    fifo: { type: 'boolean', doc: 'First-in-first-out queue.' },
+    visibility: { type: 'duration', min: 0, max: 43200, doc: 'Visibility timeout.', example: '180' },
+    dlq: { type: 'booleanOrName', doc: 'true creates a dead-letter queue; a name uses that queue.', example: 'true' },
+    maxReceives: { type: 'number', integer: true, min: 1, max: 1000, default: 5, doc: 'Deliveries before a message goes to the dead-letter queue.' },
+    retention: { type: 'duration', min: 60, max: 1209600, doc: 'How long messages are kept.', example: '14d' },
+  },
+  refSub: (r) => `\${${r.logicalId}}`,
+  infer(r, ctx) {
+    // A consumer's timeout must fit inside the visibility timeout, or Lambda refuses the trigger.
+    if ('visibility' in r.settings) return;
+    const longest = Math.max(0, ...ctx.outgoing(r).filter((c) => ctx.resource(c.to).kind === FUNCTION).map((c) => timeoutOf(ctx.resource(c.to))));
+    if (longest > 30) {
+      r.settings['visibility'] = Math.min(43200, longest * 6);
+      r.settingSources['visibility'] = 'inferred';
+    }
+  },
+  validate(r, ctx) {
+    const consumers = ctx.outgoing(r).filter((c) => ctx.resource(c.to).kind === FUNCTION);
+    const visibility = typeof r.settings['visibility'] === 'number' ? r.settings['visibility'] : 30;
+    for (const c of consumers) {
+      const fn = ctx.resource(c.to);
+      if (timeoutOf(fn) > visibility) {
+        ctx.diag('AVZ313', `Queue '${r.label}' has a visibility timeout of ${visibility}s, shorter than the ${timeoutOf(fn)}s timeout of '${fn.label}'. Lambda will refuse this trigger.`, [r, c], 'Raise visibility on the queue to at least the function timeout; six times is recommended.');
+      }
+    }
+    const isDlq = ctx.model.resources.some((x) => x.settings['dlq'] === r.label || x.settings['dlq'] === r.logicalId) || ctx.model.connections.some((c) => c.options['dlq'] === r.label || c.options['dlq'] === r.logicalId);
+    const dlq = r.settings['dlq'];
+    if (consumers.length > 0 && !isDlq && (dlq === undefined || dlq === false) && !r.settings['external']) {
+      ctx.diag('AVZ312', `'${r.label}' has no dead-letter queue.`, [r], "Set the property dlq=true on the queue, so messages that keep failing are kept instead of blocking or disappearing.", {
+        title: `Add a dead-letter queue to '${r.label}'`,
+        edits: r.shapes.slice(0, 1).map((shape) => ({ op: 'setProperty' as const, shape, key: 'dlq', value: 'true' })),
+      });
+    }
+    if (typeof dlq === 'string' && !(ctx.byName(dlq)?.kind === QUEUE)) {
+      ctx.diag('AVZ310', `dlq=${dlq} on '${r.label}' names a queue that is not in the diagram.`, [r]);
+    }
+  },
+  emit: {
+    sam(r, ctx) {
+      if (r.settings['external']) return;
+      const s = r.settings;
+      const props: Record<string, unknown> = {};
+      if (s['fifo'] === true) {
+        props['FifoQueue'] = true;
+        props['ContentBasedDeduplication'] = true;
+      }
+      if (typeof s['visibility'] === 'number') props['VisibilityTimeout'] = s['visibility'];
+      if (typeof s['retention'] === 'number') props['MessageRetentionPeriod'] = s['retention'];
+      if (s['dlq'] === true) {
+        const dlqId = `${r.logicalId}DLQ`;
+        const dlqProps: Record<string, unknown> = { MessageRetentionPeriod: 1209600 };
+        if (s['fifo'] === true) dlqProps['FifoQueue'] = true;
+        ctx.t.resource(r.id, dlqId, { Type: 'AWS::SQS::Queue', Properties: dlqProps });
+        props['RedrivePolicy'] = { deadLetterTargetArn: { 'Fn::GetAtt': [dlqId, 'Arn'] }, maxReceiveCount: s['maxReceives'] };
+      } else if (typeof s['dlq'] === 'string') {
+        const target = ctx.byName(s['dlq']);
+        if (target?.kind === QUEUE) props['RedrivePolicy'] = { deadLetterTargetArn: ctx.arn(target), maxReceiveCount: s['maxReceives'] };
+      }
+      const tags = tagsOf(r);
+      if (tags) props['Tags'] = tags;
+      const body: Record<string, unknown> = { Type: 'AWS::SQS::Queue' };
+      if (Object.keys(props).length > 0) body['Properties'] = props;
+      ctx.t.resource(r.id, r.logicalId, body);
+      const statements = queuePolicyStatements(r, ctx);
+      if (statements.length > 0) {
+        ctx.t.resource(r.id, `${r.logicalId}Policy`, {
+          Type: 'AWS::SQS::QueuePolicy',
+          Properties: { Queues: [{ Ref: r.logicalId }], PolicyDocument: { Version: '2012-10-17', Statement: statements } },
+        });
+      }
+    },
+  },
+  docs: { summary: 'Buffers work between producers and consumers.' },
+  since: '0.1',
+});
+
+const topic = defineKind({
+  kind: TOPIC,
+  title: 'SNS topic',
+  suffix: 'Topic',
+  stateful: false,
+  legacyType: 'Topic',
+  cfnTypes: ['AWS::SNS::Topic'],
+  shapes: ['mxgraph.aws4.topic', { resIcon: 'mxgraph.aws4.sns' }],
+  settings: {
+    fifo: { type: 'boolean', doc: 'First-in-first-out topic.' },
+  },
+  refSub: (r) => `\${${r.logicalId}}`,
+  arnSub: (r) => `\${${r.logicalId}}`,
+  validate(r, ctx) {
+    // SNS allows one subscription per topic and endpoint.
+    const byTarget = new Map<string, Connection[]>();
+    for (const c of ctx.outgoing(r)) (byTarget.get(c.to) ?? byTarget.set(c.to, []).get(c.to)!).push(c);
+    for (const [to, list] of byTarget) {
+      if (list.length > 1 && combineFilters(list) === undefined) {
+        ctx.diag('AVZ307', `'${r.label}' has ${list.length} arrows to '${ctx.resource(to).label}' whose filters can't be combined into one subscription.`, list, 'SNS allows one subscription per topic and target. Filters can be combined when they use the same attributes and differ in one of them.');
+      }
+    }
+  },
+  emit: {
+    sam(r, ctx) {
+      if (r.settings['external']) return;
+      const props: Record<string, unknown> = {};
+      if (r.settings['fifo'] === true) {
+        props['FifoTopic'] = true;
+        props['ContentBasedDeduplication'] = true;
+      }
+      const tags = tagsOf(r);
+      if (tags) props['Tags'] = tags;
+      const body: Record<string, unknown> = { Type: 'AWS::SNS::Topic' };
+      if (Object.keys(props).length > 0) body['Properties'] = props;
+      ctx.t.resource(r.id, r.logicalId, body);
+    },
+  },
+  docs: { summary: 'Sends each message to every subscriber.' },
+  since: '0.1',
+});
+
+/**
+ * Combines the filters of several arrows between one topic and one target into one filter policy.
+ * Possible when they use the same attributes and differ in at most one. Returns undefined otherwise.
+ */
+export function combineFilters(list: Connection[]): Record<string, string[]> | undefined {
+  if (list.length === 1) return list[0].filters;
+  const keys = Object.keys(list[0].filters).sort();
+  if (keys.length === 0) return undefined;
+  const differing = new Set<string>();
+  for (const c of list) {
+    const k = Object.keys(c.filters).sort();
+    if (k.join('\u0000') !== keys.join('\u0000')) return undefined;
+    for (const key of keys) {
+      if ([...c.filters[key]].sort().join('\u0000') !== [...list[0].filters[key]].sort().join('\u0000')) differing.add(key);
+    }
+  }
+  if (differing.size > 1) return undefined;
+  const out: Record<string, string[]> = {};
+  for (const key of keys) out[key] = [...new Set(list.flatMap((c) => c.filters[key]))].sort();
+  return out;
+}
+
+/** The arrow that carries the subscription when several arrows are combined: the first by ID. */
+function isPrimary(c: Connection, ctx: ModelContext): boolean {
+  return ctx.model.connections.filter((x) => x.from === c.from && x.to === c.to).map((x) => x.id).sort()[0] === c.id;
+}
+function siblingsOf(c: Connection, ctx: ModelContext): Connection[] {
+  return ctx.model.connections.filter((x) => x.from === c.from && x.to === c.to);
+}
+
+const bus = defineKind({
+  kind: BUS,
+  title: 'EventBridge event bus',
+  suffix: 'Bus',
+  stateful: false,
+  legacyType: 'EventBus',
+  cfnTypes: ['AWS::Events::EventBus'],
+  shapes: ['mxgraph.aws4.eventbridge_custom_event_bus_resource', 'mxgraph.aws4.eventbridge_default_event_bus_resource', { resIcon: 'mxgraph.aws4.eventbridge' }],
+  settings: {},
+  refSub: (r) => `\${${r.logicalId}}`,
+  arnSub: (r) =>
+    typeof r.settings['external'] === 'string'
+      ? `arn:\${AWS::Partition}:events:\${AWS::Region}:\${AWS::AccountId}:event-bus/${r.settings['external']}`
+      : `\${${r.logicalId}.Arn}`,
+  infer(r) {
+    if (r.label.toLowerCase() === 'default' && !('external' in r.settings)) {
+      r.settings['external'] = 'default';
+      r.settingSources['external'] = 'inferred';
+    }
+  },
+  emit: {
+    sam(r, ctx) {
+      if (r.settings['external']) return;
+      ctx.t.resource(r.id, r.logicalId, { Type: 'AWS::Events::EventBus', Properties: { Name: { 'Fn::Sub': `\${EnvironmentName}-${r.logicalId}` } } });
+    },
+  },
+  docs: { summary: 'Routes events to targets by pattern.' },
+  since: '0.1',
+});
+
+const schedule = defineKind({
+  kind: SCHEDULE,
+  title: 'Schedule',
+  suffix: 'Schedule',
+  stateful: false,
+  virtual: true,
+  legacyType: 'Schedule',
+  shapes: ['mxgraph.aws4.event_time_based', { resIcon: 'mxgraph.aws4.eventbridge_scheduler' }],
+  settings: {
+    expression: { type: 'string', pattern: '^(rate|cron|at)\\(.+\\)$', doc: 'When to run.', example: 'rate(5 minutes)' },
+    timezone: { type: 'string', doc: 'Time zone for cron expressions.', example: 'Asia/Dubai' },
+  },
+  nameOf: (label) => cleanString(label),
+  validate(r, ctx) {
+    if (!('expression' in r.settings) && ctx.outgoing(r).length > 0) {
+      ctx.diag('AVZ308', `Schedule '${r.label}' has no expression, so the template gets a parameter '${r.logicalId}Expression' that defaults to rate(1 day).`, [r], "Set the property expression on the shape, for example expression=rate(5 minutes).");
+    }
+  },
+  docs: { summary: 'Starts something at a fixed rate or time.' },
+  since: '0.1',
+});
+
+function routeHash(api: Resource, ctx: ModelContext): string {
+  const routes = ctx.outgoing(api).filter((c) => ctx.resource(c.to).kind === FUNCTION).map((c) => `${routeKeyOf(c)}>${ctx.resource(c.to).logicalId}`).sort();
+  return shortHash(routes.join('|'), 8).toUpperCase();
+}
+function routeKeyOf(c: Connection): string {
+  return words(c)[0] ?? '$default';
+}
+function routeName(routeKey: string): string {
+  const clean = cleanString(routeKey);
+  return clean.charAt(0).toUpperCase() + clean.slice(1);
+}
+export function isWebSocket(r: Resource): boolean {
+  return r.settings['apiType'] === 'websocket';
+}
+
+const endpoint = defineKind({
+  kind: ENDPOINT,
+  title: 'API endpoint',
+  suffix: 'Api',
+  stateful: false,
+  legacyType: 'ApiEndpoint',
+  cfnTypes: ['AWS::ApiGatewayV2::Api'],
+  shapes: ['mxgraph.aws4.endpoint', { resIcon: 'mxgraph.aws4.api_gateway' }],
+  settings: {
+    apiType: { type: 'string', enum: ['http', 'websocket'], doc: 'Worked out from the diagram; set it only to override.' },
+  },
+  nameOf: (label) => cleanString(label),
+  refSub: (r) => (isWebSocket(r) ? `\${${r.logicalId}}` : '${HttpApiResource}'),
+  infer(r, ctx) {
+    if ('apiType' in r.settings) return;
+    const out = ctx.outgoing(r);
+    const sendsTo = ctx.incoming(r).some((c) => ctx.resource(c.from).kind === FUNCTION);
+    let type: string | undefined;
+    if (parseHttpRoute(r.label)) type = 'http';
+    else if (sendsTo || out.some((c) => words(c).length > 0)) type = 'websocket';
+    else if (out.length > 0) type = 'websocket';
+    if (type) {
+      r.settings['apiType'] = type;
+      r.settingSources['apiType'] = 'inferred';
+    }
+  },
+  validate(r, ctx) {
+    if (!('apiType' in r.settings)) {
+      ctx.diag('AVZ208', `API endpoint '${r.label}' is neither an HTTP route nor a WebSocket API.`, [r], "Name an HTTP endpoint with its route, such as 'GET /items'. For a WebSocket API, label its arrows with route keys such as $connect.");
+      return;
+    }
+    const targets = ctx.outgoing(r).filter((c) => ctx.resource(c.to).kind === FUNCTION);
+    if (!isWebSocket(r)) {
+      if (!parseHttpRoute(r.label)) {
+        ctx.diag('AVZ208', `HTTP endpoint '${r.label}' is not a route.`, [r], "Name it with a method and path, such as 'GET /items' or 'ANY /{proxy+}'.");
+      }
+      if (targets.length > 1) {
+        ctx.diag('AVZ208', `HTTP route '${r.label}' is connected to ${targets.length} functions, but a route has one target.`, [r, ...targets]);
+      }
+      return;
+    }
+    const seen = new Map<string, Connection>();
+    for (const c of targets) {
+      const key = routeKeyOf(c);
+      if (words(c).length === 0) ctx.diag('AVZ309', `The arrow from '${r.label}' to '${ctx.resource(c.to).label}' has no route key, so it handles $default.`, [c], 'Label the arrow with $connect, $disconnect, $default or your own route key.');
+      if (seen.has(key)) ctx.diag('AVZ208', `WebSocket API '${r.label}' has two arrows for the route '${key}'.`, [seen.get(key)!, c]);
+      seen.set(key, c);
+    }
+  },
+  emit: {
+    sam(r, ctx) {
+      if (r.settings['external']) return;
+      if (!isWebSocket(r)) {
+        if (ctx.outgoing(r).length === 0) return;
+        const props: Record<string, unknown> = {};
+        if (ctx.config.cors) {
+          props['CorsConfiguration'] = { AllowHeaders: ['*'], AllowMethods: ['GET', 'POST', 'DELETE', 'PUT', 'PATCH'], AllowOrigins: [{ Ref: 'AllowedDomain' }] };
+          ctx.t.merge(['Parameters', 'AllowedDomain'], { Type: 'String', Description: 'The domain to allow connections from', Default: '*' });
+        }
+        ctx.t.merge(['Resources', 'HttpApiResource'], { Type: 'AWS::Serverless::HttpApi', Properties: props });
+        ctx.t.merge(['Outputs', 'RootUrl'], { Description: 'Root URL for API', Value: { 'Fn::Sub': 'https://${HttpApiResource}.execute-api.${AWS::Region}.amazonaws.com' } });
+        return;
+      }
+      const api = r.logicalId;
+      const targets = ctx.outgoing(r).filter((c) => ctx.resource(c.to).kind === FUNCTION);
+      // The hash changes when routes change, so CloudFormation creates a new deployment and new routes go live.
+      const deployment = `${api}Deployment${routeHash(r, ctx)}`;
+      ctx.t.resource(r.id, api, {
+        Type: 'AWS::ApiGatewayV2::Api',
+        Properties: { ProtocolType: 'WEBSOCKET', Name: { 'Fn::Sub': `\${EnvironmentName}-${api}` }, RouteSelectionExpression: '$request.body.action' },
+      });
+      ctx.t.resource(r.id, deployment, {
+        Type: 'AWS::ApiGatewayV2::Deployment',
+        DependsOn: targets.map((c) => `${api}${routeName(routeKeyOf(c))}Route`).sort(),
+        Properties: { ApiId: { Ref: api } },
+      });
+      ctx.t.resource(r.id, `${api}Stage`, {
+        Type: 'AWS::ApiGatewayV2::Stage',
+        Properties: { StageName: 'Production', DeploymentId: { Ref: deployment }, ApiId: { Ref: api } },
+      });
+      ctx.t.merge(['Outputs', `${api}URL`], { Value: { 'Fn::Sub': `wss://\${${api}}.execute-api.\${AWS::Region}.amazonaws.com/\${${api}Stage}` } });
+      for (const c of targets) {
+        const fn = ctx.resource(c.to);
+        const key = routeKeyOf(c);
+        const name = routeName(key);
+        ctx.t.resource(r.id, `${api}${name}Route`, {
+          Type: 'AWS::ApiGatewayV2::Route',
+          Properties: { ApiId: { Ref: api }, RouteKey: key, AuthorizationType: 'NONE', OperationName: `${name}Route`, Target: { 'Fn::Join': ['/', ['integrations', { Ref: `${api}${name}Integration` }]] } },
+        });
+        ctx.t.resource(r.id, `${api}${name}Integration`, {
+          Type: 'AWS::ApiGatewayV2::Integration',
+          Properties: { ApiId: { Ref: api }, IntegrationType: 'AWS_PROXY', IntegrationUri: { 'Fn::Sub': `arn:\${AWS::Partition}:apigateway:\${AWS::Region}:lambda:path/2015-03-31/functions/\${${fn.logicalId}.Arn}/invocations` } },
+        });
+        // Only this API may invoke the function.
+        ctx.t.resource(r.id, `${api}${name}Permission`, {
+          Type: 'AWS::Lambda::Permission',
+          DependsOn: [api],
+          Properties: {
+            Action: 'lambda:InvokeFunction',
+            FunctionName: { Ref: fn.logicalId },
+            Principal: 'apigateway.amazonaws.com',
+            SourceArn: { 'Fn::Sub': `arn:\${AWS::Partition}:execute-api:\${AWS::Region}:\${AWS::AccountId}:\${${api}}/*` },
+          },
+        });
+      }
+    },
+  },
+  docs: { summary: 'An HTTP route, or a WebSocket API whose arrows are its routes.' },
+  since: '0.1',
+});
+
+const client = defineKind({
+  kind: CLIENT,
+  title: 'Client',
+  suffix: 'Client',
+  stateful: false,
+  virtual: true,
+  nameOptional: true,
+  legacyType: 'Browser',
+  shapes: ['mxgraph.aws4.client', 'mxgraph.aws4.user', 'mxgraph.aws4.users', 'mxgraph.aws4.mobile_client', 'mxgraph.aws4.traditional_server', 'mxgraph.aws4.generic_application', 'mxgraph.aws4.internet', 'mxgraph.aws4.internet_alt1', 'mxgraph.aws4.internet_alt2'],
+  settings: {},
+  docs: { summary: 'Someone or something outside the system. Documentation only.' },
+  since: '0.1',
+});
+
+// ============================================================================================
+// Connection rules
+
+const DYNAMO_READ = ['dynamodb:GetItem', 'dynamodb:BatchGetItem', 'dynamodb:Query', 'dynamodb:Scan', 'dynamodb:ConditionCheckItem'];
+const DYNAMO_WRITE = ['dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem', 'dynamodb:BatchWriteItem'];
+
+const ACCESS_VERBS = {
+  read: { intent: 'read' as const, doc: 'Read only.' },
+  write: { intent: 'write' as const, doc: 'Write only.' },
+  readwrite: { intent: 'readwrite' as const, doc: 'Read and write.' },
+};
+
+const rules: ConnectionRule[] = [
+  defineConnection({
+    from: CLIENT, to: ENDPOINT, intent: 'document', options: {}, words: 'any', since: '0.1',
+    defaultDoc: '–', creates: 'Nothing; documentation only',
+  }),
+  defineConnection({
+    from: CLIENT, to: BUCKET, intent: 'upload', options: {}, words: 'any', since: '0.1',
+    verbs: { upload: { intent: 'upload', doc: 'Browser uploads.' } },
+    defaultDoc: 'Upload', creates: 'CORS rule for browser uploads',
+  }),
+  defineConnection({
+    from: ENDPOINT, to: FUNCTION, intent: 'route', options: {}, words: 'http-route', since: '0.1',
+    defaultDoc: "Route from the endpoint's name", creates: 'HTTP route, or WebSocket route from the label',
+    emit: {
+      sam(c, ctx) {
+        const api = ctx.resource(c.from);
+        if (isWebSocket(api)) return; // Routes are created with the API.
+        const route = parseHttpRoute(api.label);
+        if (!route) return;
+        setEvent(ctx, ctx.resource(c.to), `${api.logicalId}Api`, { Type: 'HttpApi', Properties: { Path: route.path, Method: route.method, ApiId: { Ref: 'HttpApiResource' } } });
+      },
+    },
+  }),
+  defineConnection({
+    from: FUNCTION, to: ENDPOINT, intent: 'send', options: {}, since: '0.1',
+    verbs: { send: { intent: 'send', doc: 'Send messages to connected clients.' } },
+    defaultDoc: 'Send messages', creates: '`execute-api:ManageConnections`',
+    resolve(c, ctx) {
+      const api = ctx.resource(c.to);
+      const fn = ctx.resource(c.from);
+      if (!isWebSocket(api)) {
+        ctx.diag('AVZ301', `'${fn.label}' points at the HTTP endpoint '${api.label}', but a function can only send to a WebSocket API.`, [c], `If the endpoint calls the function, draw the arrow from '${api.label}' to '${fn.label}'.`);
+        return;
+      }
+      grant(c, fn, api, ['execute-api:ManageConnections'], [`arn:\${AWS::Partition}:execute-api:\${AWS::Region}:\${AWS::AccountId}:\${${api.logicalId}}/\${${api.logicalId}Stage}/*/@connections/*`]);
+    },
+    emit: {
+      sam(c, ctx) {
+        const api = ctx.resource(c.to);
+        if (!isWebSocket(api)) return;
+        setEnv(ctx, ctx.resource(c.from), `${api.logicalId}Endpoint`, { 'Fn::Sub': `https://\${${api.logicalId}}.execute-api.\${AWS::Region}.\${AWS::URLSuffix}/\${${api.logicalId}Stage}` });
+      },
+    },
+  }),
+  defineConnection({
+    from: FUNCTION, to: TABLE, intent: 'readwrite', verbs: ACCESS_VERBS, options: {}, since: '0.1',
+    defaultDoc: 'Read and write', creates: 'Exact item actions, table name variable',
+    resolve(c, ctx) {
+      const fn = ctx.resource(c.from);
+      const t = ctx.resource(c.to);
+      if (c.verb === undefined) {
+        ctx.diag('AVZ306', `'${fn.label}' gets read and write access to '${t.label}' because the arrow has no label.`, [c], "Label the arrow 'read' or 'write' to grant less.", {
+          title: 'Make this arrow read-only',
+          edits: c.shapes.slice(0, 1).map((shape) => ({ op: 'setLabel' as const, shape, value: 'read' })),
+        });
+      }
+      const actions = [...(c.intent !== 'write' ? DYNAMO_READ : []), ...(c.intent !== 'read' ? DYNAMO_WRITE : [])];
+      grant(c, fn, t, actions, [ctx.arnSub(t), `${ctx.arnSub(t)}/index/*`]);
+    },
+    emit: { sam: (c, ctx) => setEnv(ctx, ctx.resource(c.from), `${ctx.resource(c.to).logicalId}TableName`, ctx.ref(ctx.resource(c.to))) },
+  }),
+  defineConnection({
+    from: FUNCTION, to: BUCKET, intent: 'readwrite', verbs: ACCESS_VERBS, since: '0.1',
+    options: {
+      prefix: { type: 'string', doc: 'Limit access to keys that start with this.', example: 'out/' },
+      delete: { type: 'boolean', doc: 'Also allow deleting objects.' },
+      list: { type: 'boolean', doc: 'Also allow listing the bucket.' },
+    },
+    defaultDoc: 'Read and write', creates: '`s3:GetObject`, `s3:PutObject`; delete and list only if labelled',
+    resolve(c, ctx) {
+      const fn = ctx.resource(c.from);
+      const b = ctx.resource(c.to);
+      const prefix = typeof c.options['prefix'] === 'string' ? c.options['prefix'] : '';
+      const actions = [...(c.intent !== 'write' ? ['s3:GetObject'] : []), ...(c.intent !== 'read' ? ['s3:PutObject'] : []), ...(c.options['delete'] === true ? ['s3:DeleteObject'] : [])];
+      grant(c, fn, b, actions, [`${ctx.arnSub(b)}/${prefix}*`], prefix ? { scope: `${prefix}*` } : {});
+      if (c.options['list'] === true) {
+        grant(c, fn, b, ['s3:ListBucket'], [ctx.arnSub(b)], prefix ? { conditions: { StringLike: { 's3:prefix': [`${prefix}*`] } }, scope: `${prefix}*` } : {});
+      }
+    },
+    emit: { sam: (c, ctx) => setEnv(ctx, ctx.resource(c.from), `${ctx.resource(c.to).logicalId}BucketName`, ctx.ref(ctx.resource(c.to))) },
+  }),
+  defineConnection({
+    from: FUNCTION, to: QUEUE, intent: 'send', options: {}, since: '0.1',
+    verbs: { send: { intent: 'send', doc: 'Send messages.' }, write: { intent: 'send', doc: 'Send messages.' } },
+    defaultDoc: 'Send', creates: '`sqs:SendMessage`, queue URL variable',
+    resolve: (c, ctx) => grant(c, ctx.resource(c.from), ctx.resource(c.to), ['sqs:SendMessage'], [ctx.arnSub(ctx.resource(c.to))]),
+    emit: { sam: (c, ctx) => setEnv(ctx, ctx.resource(c.from), `${ctx.resource(c.to).logicalId}QueueUrl`, ctx.ref(ctx.resource(c.to))) },
+  }),
+  defineConnection({
+    from: FUNCTION, to: TOPIC, intent: 'publish', options: {}, since: '0.1',
+    verbs: { publish: { intent: 'publish', doc: 'Publish messages.' }, write: { intent: 'publish', doc: 'Publish messages.' } },
+    defaultDoc: 'Publish', creates: '`sns:Publish`, topic ARN variable',
+    resolve: (c, ctx) => grant(c, ctx.resource(c.from), ctx.resource(c.to), ['sns:Publish'], [ctx.arnSub(ctx.resource(c.to))]),
+    emit: { sam: (c, ctx) => setEnv(ctx, ctx.resource(c.from), `${ctx.resource(c.to).logicalId}TopicArn`, ctx.arn(ctx.resource(c.to))) },
+  }),
+  defineConnection({
+    from: FUNCTION, to: BUS, intent: 'publish', options: {}, since: '0.1',
+    verbs: { publish: { intent: 'publish', doc: 'Put events.' }, write: { intent: 'publish', doc: 'Put events.' } },
+    defaultDoc: 'Publish', creates: '`events:PutEvents`, bus name variable',
+    resolve: (c, ctx) => grant(c, ctx.resource(c.from), ctx.resource(c.to), ['events:PutEvents'], [ctx.arnSub(ctx.resource(c.to))]),
+    emit: { sam: (c, ctx) => setEnv(ctx, ctx.resource(c.from), `${ctx.resource(c.to).logicalId}BusName`, ctx.ref(ctx.resource(c.to))) },
+  }),
+  defineConnection({
+    from: FUNCTION, to: FUNCTION, intent: 'invoke', since: '0.1',
+    verbs: { invoke: { intent: 'invoke', doc: 'Call the function.' } },
+    options: { async: { type: 'boolean', doc: 'Call without waiting for the result.' } },
+    defaultDoc: 'Invoke, synchronous', creates: '`lambda:InvokeFunction`, function name variable',
+    resolve: (c, ctx) => grant(c, ctx.resource(c.from), ctx.resource(c.to), ['lambda:InvokeFunction'], [ctx.arnSub(ctx.resource(c.to))]),
+    emit: { sam: (c, ctx) => setEnv(ctx, ctx.resource(c.from), `${ctx.resource(c.to).logicalId}FunctionName`, ctx.ref(ctx.resource(c.to))) },
+  }),
+  defineConnection({
+    from: BUCKET, to: FUNCTION, intent: 'trigger', words: 's3-events', since: '0.1',
+    options: {
+      prefix: { type: 'string', doc: 'Only keys that start with this.', example: 'uploads/' },
+      suffix: { type: 'string', doc: 'Only keys that end with this.', example: '.jpg' },
+      via: { type: 'string', enum: ['notification', 'eventbridge'], doc: 'How events are delivered. Worked out from the diagram; set it only to override.' },
+    },
+    defaultDoc: '`s3:ObjectCreated:*`', creates: 'Notification, or EventBridge rule if there would be a cycle',
+    resolve(c, ctx) {
+      const b = ctx.resource(c.from);
+      const fn = ctx.resource(c.to);
+      const back = ctx.outgoing(fn).filter((x) => x.to === b.id);
+      if (back.length > 0 && c.options['via'] === undefined) {
+        // The function refers to the bucket and a notification would make the bucket refer to the function.
+        c.options['via'] = 'eventbridge';
+        ctx.diag('AVZ303', `Events from '${b.label}' go through EventBridge, because '${fn.label}' also uses the bucket.`, [c], 'The function receives an EventBridge event, not an S3 notification, and EventBridge may add cost.');
+      }
+      const triggerPrefix = typeof c.options['prefix'] === 'string' ? c.options['prefix'] : '';
+      for (const w of back.filter((x) => x.intent !== 'read')) {
+        const writePrefix = typeof w.options['prefix'] === 'string' ? w.options['prefix'] : '';
+        if (triggerPrefix === '' || writePrefix === '' || writePrefix.startsWith(triggerPrefix) || triggerPrefix.startsWith(writePrefix)) {
+          ctx.diag('AVZ304', `'${fn.label}' writes to '${b.label}', the bucket that triggers it, without separate prefixes. That can loop forever.`, [c, w], "Give the trigger and the write different prefixes, such as prefix=in/ and prefix=out/.");
+        }
+      }
+    },
+    emit: {
+      sam(c, ctx) {
+        const b = ctx.resource(c.from);
+        const fn = ctx.resource(c.to);
+        const events = words(c).length > 0 ? words(c) : ['s3:ObjectCreated:*'];
+        const prefix = c.options['prefix'] as string | undefined;
+        const suffix = c.options['suffix'] as string | undefined;
+        if (c.options['via'] === 'eventbridge') {
+          const types = [...new Set(events.map((e) => (e.includes('ObjectRemoved') ? 'Object Deleted' : e.includes('ObjectRestore') ? 'Object Restore Completed' : 'Object Created')))];
+          const detail: Record<string, unknown> = { bucket: { name: [ctx.ref(b)] } };
+          if (prefix && suffix) detail['object'] = { key: [{ wildcard: `${prefix}*${suffix}` }] };
+          else if (prefix) detail['object'] = { key: [{ prefix }] };
+          else if (suffix) detail['object'] = { key: [{ suffix }] };
+          setEvent(ctx, fn, eventKey(ctx, c, `${b.logicalId}Bucket`), { Type: 'EventBridgeRule', Properties: { Pattern: { source: ['aws.s3'], 'detail-type': types, detail } } });
+          return;
+        }
+        const props: Record<string, unknown> = { Bucket: { Ref: b.logicalId }, Events: events };
+        const filterRules = [...(prefix ? [{ Name: 'prefix', Value: prefix }] : []), ...(suffix ? [{ Name: 'suffix', Value: suffix }] : [])];
+        if (filterRules.length > 0) props['Filter'] = { S3Key: { Rules: filterRules } };
+        setEvent(ctx, fn, eventKey(ctx, c, `${b.logicalId}Bucket`), { Type: 'S3', Properties: props });
+      },
+    },
+  }),
+  defineConnection({
+    from: TABLE, to: FUNCTION, intent: 'stream', since: '0.1',
+    verbs: { stream: { intent: 'stream', doc: 'Receive changes from the table stream.' } },
+    options: {
+      batch: { type: 'number', integer: true, min: 1, max: 10000, default: 10, doc: 'Records per invocation.' },
+      window: { type: 'duration', min: 0, max: 300, doc: 'Longest wait to fill a batch.' },
+      start: { type: 'string', enum: ['TRIM_HORIZON', 'LATEST'], default: 'TRIM_HORIZON', doc: 'Where to start reading.' },
+      retries: { type: 'number', integer: true, min: 0, max: 10000, doc: 'Attempts before a batch is given up.' },
+      dlq: { type: 'string', doc: 'Name of a queue that receives details of failed batches.' },
+      partial: { type: 'boolean', doc: 'The function reports which records failed.' },
+    },
+    defaultDoc: 'Stream', creates: 'Stream and trigger with failure handling',
+    resolve: (c, ctx) => void namedQueue(ctx, c, c.options['dlq']),
+    emit: {
+      sam(c, ctx) {
+        const t = ctx.resource(c.from);
+        const props: Record<string, unknown> = { Stream: { 'Fn::GetAtt': [t.logicalId, 'StreamArn'] }, BatchSize: c.options['batch'], StartingPosition: c.options['start'], BisectBatchOnFunctionError: true };
+        if (typeof c.options['window'] === 'number') props['MaximumBatchingWindowInSeconds'] = c.options['window'];
+        if (typeof c.options['retries'] === 'number') props['MaximumRetryAttempts'] = c.options['retries'];
+        if (c.options['partial'] === true) props['FunctionResponseTypes'] = ['ReportBatchItemFailures'];
+        const dlq = typeof c.options['dlq'] === 'string' ? ctx.byName(c.options['dlq']) : undefined;
+        if (dlq) props['DestinationConfig'] = { OnFailure: { Destination: ctx.arn(dlq) } };
+        setEvent(ctx, ctx.resource(c.to), eventKey(ctx, c, `${t.logicalId}Stream`), { Type: 'DynamoDB', Properties: props });
+      },
+    },
+  }),
+  defineConnection({
+    from: QUEUE, to: FUNCTION, intent: 'consume', since: '0.1',
+    verbs: { consume: { intent: 'consume', doc: 'Receive messages.' } },
+    options: {
+      batch: { type: 'number', integer: true, min: 1, max: 10000, default: 10, doc: 'Messages per invocation.' },
+      window: { type: 'duration', min: 0, max: 300, doc: 'Longest wait to fill a batch.' },
+      partial: { type: 'boolean', doc: 'The function reports which messages failed.' },
+      concurrency: { type: 'number', integer: true, min: 2, max: 1000, doc: 'Most functions running at once for this queue.' },
+    },
+    defaultDoc: 'Batch of 10', creates: 'Trigger; checks visibility timeout against function timeout',
+    emit: {
+      sam(c, ctx) {
+        const q = ctx.resource(c.from);
+        const props: Record<string, unknown> = { Queue: ctx.arn(q), BatchSize: c.options['batch'] };
+        if (typeof c.options['window'] === 'number') props['MaximumBatchingWindowInSeconds'] = c.options['window'];
+        if (c.options['partial'] === true) props['FunctionResponseTypes'] = ['ReportBatchItemFailures'];
+        if (typeof c.options['concurrency'] === 'number') props['ScalingConfig'] = { MaximumConcurrency: c.options['concurrency'] };
+        setEvent(ctx, ctx.resource(c.to), eventKey(ctx, c, `${q.logicalId}Queue`), { Type: 'SQS', Properties: props });
+      },
+    },
+  }),
+  defineConnection({
+    from: TOPIC, to: FUNCTION, intent: 'subscribe', options: {}, filters: 'sns-filter', since: '0.1',
+    verbs: { subscribe: { intent: 'subscribe', doc: 'Receive messages.' } },
+    defaultDoc: 'All messages', creates: 'Subscription',
+    emit: {
+      sam(c, ctx) {
+        if (!isPrimary(c, ctx)) return;
+        const t = ctx.resource(c.from);
+        const props: Record<string, unknown> = { Topic: ctx.arn(t) };
+        const filter = combineFilters(siblingsOf(c, ctx)) ?? c.filters;
+        if (Object.keys(filter).length > 0) props['FilterPolicy'] = filter;
+        setEvent(ctx, ctx.resource(c.to), `${t.logicalId}Topic`, { Type: 'SNS', Properties: props });
+      },
+    },
+  }),
+  defineConnection({
+    from: TOPIC, to: QUEUE, intent: 'subscribe', filters: 'sns-filter', since: '0.1',
+    verbs: { subscribe: { intent: 'subscribe', doc: 'Receive messages.' } },
+    options: { raw: { type: 'boolean', doc: 'Deliver the message body without the SNS envelope.' } },
+    defaultDoc: 'All messages', creates: 'Subscription and queue policy',
+    emit: {
+      sam(c, ctx) {
+        if (!isPrimary(c, ctx)) return;
+        const t = ctx.resource(c.from);
+        const q = ctx.resource(c.to);
+        const props: Record<string, unknown> = { TopicArn: ctx.arn(t), Protocol: 'sqs', Endpoint: ctx.arn(q) };
+        const filter = combineFilters(siblingsOf(c, ctx)) ?? c.filters;
+        if (Object.keys(filter).length > 0) props['FilterPolicy'] = filter;
+        if (siblingsOf(c, ctx).some((x) => x.options['raw'] === true)) props['RawMessageDelivery'] = true;
+        ctx.t.resource(q.id, `${t.logicalId}To${q.logicalId}Subscription`, { Type: 'AWS::SNS::Subscription', Properties: props });
+      },
+    },
+  }),
+  defineConnection({
+    from: BUS, to: FUNCTION, intent: 'subscribe', filters: 'event-pattern', since: '0.1',
+    options: {
+      retries: { type: 'number', integer: true, min: 0, max: 185, doc: 'Delivery attempts after the first.' },
+      dlq: { type: 'string', doc: 'Name of a queue that receives events that could not be delivered.' },
+    },
+    defaultDoc: 'Error if there is no filter', creates: 'Rule and target',
+    resolve(c, ctx) {
+      namedQueue(ctx, c, c.options['dlq']);
+      if (Object.keys(c.filters).length === 0) {
+        ctx.diag('AVZ305', `The rule from '${ctx.resource(c.from).label}' to '${ctx.resource(c.to).label}' has no filter, so it would match nothing.`, [c], "Label the arrow with what to match, for example 'source=orders; detail-type=OrderPlaced'.");
+      }
+    },
+    emit: {
+      sam(c, ctx) {
+        const b = ctx.resource(c.from);
+        const props: Record<string, unknown> = { Pattern: eventPattern(c.filters) };
+        if (b.settings['external'] !== 'default') props['EventBusName'] = ctx.ref(b);
+        if (typeof c.options['retries'] === 'number') props['RetryPolicy'] = { MaximumRetryAttempts: c.options['retries'] };
+        const dlq = typeof c.options['dlq'] === 'string' ? ctx.byName(c.options['dlq']) : undefined;
+        if (dlq) props['DeadLetterConfig'] = { Arn: ctx.arn(dlq) };
+        setEvent(ctx, ctx.resource(c.to), eventKey(ctx, c, `${b.logicalId}Rule`), { Type: 'EventBridgeRule', Properties: props });
+      },
+    },
+  }),
+  defineConnection({
+    from: SCHEDULE, to: FUNCTION, intent: 'schedule', options: {}, since: '0.1',
+    defaultDoc: '`rate(1 day)` parameter, with a warning', creates: 'Schedule',
+    emit: {
+      sam(c, ctx) {
+        const s = ctx.resource(c.from);
+        const fn = ctx.resource(c.to);
+        const expression = s.settings['expression'];
+        if (typeof expression !== 'string') {
+          ctx.t.merge(['Parameters', `${s.logicalId}Expression`], { Type: 'String', Default: 'rate(1 day)' });
+          setEvent(ctx, fn, `${s.logicalId}TimerRule`, { Type: 'Schedule', Properties: { Schedule: { Ref: `${s.logicalId}Expression` } } });
+        } else if (typeof s.settings['timezone'] === 'string') {
+          setEvent(ctx, fn, `${s.logicalId}TimerRule`, { Type: 'ScheduleV2', Properties: { ScheduleExpression: expression, ScheduleExpressionTimezone: s.settings['timezone'] } });
+        } else {
+          setEvent(ctx, fn, `${s.logicalId}TimerRule`, { Type: 'Schedule', Properties: { Schedule: expression } });
+        }
+      },
+    },
+  }),
+];
+
+export const serverlessKinds: KindDefinition[] = [lambdaFunction, table, bucket, queue, topic, bus, schedule, endpoint, client];
+
+/** The nine kinds aws-viz has always had, and the arrows between them. */
+export const serverless: Plugin = { name: 'aws-serverless', kinds: serverlessKinds, rules };
+
+export type { EmitContext };

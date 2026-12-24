@@ -1,0 +1,88 @@
+import { Config, DEFAULT_PYTHON_RUNTIME, DEFAULT_RUNTIME } from '../../config';
+import { Connection, Grant, Resource } from '../../model';
+import type { EmitContext, ModelContext } from '../registry';
+
+export const FUNCTION = 'aws.lambda.function';
+export const TABLE = 'aws.dynamodb.table';
+export const BUCKET = 'aws.s3.bucket';
+export const QUEUE = 'aws.sqs.queue';
+export const TOPIC = 'aws.sns.topic';
+export const BUS = 'aws.events.bus';
+export const SCHEDULE = 'aws.events.schedule';
+export const ENDPOINT = 'aws.apigateway.endpoint';
+export const CLIENT = 'client';
+
+export function runtimeOf(r: Resource, config: Config): string {
+  const set = r.settings['runtime'];
+  if (typeof set === 'string' && set !== '') return set;
+  return config.handlers.language === 'python' ? DEFAULT_PYTHON_RUNTIME : DEFAULT_RUNTIME;
+}
+
+export function languageOf(r: Resource, config: Config): 'typescript' | 'python' | 'other' {
+  const runtime = runtimeOf(r, config);
+  if (runtime.startsWith('nodejs')) return 'typescript';
+  if (runtime.startsWith('python')) return 'python';
+  return 'other';
+}
+
+export const DEFAULT_TIMEOUT = 29;
+export const DEFAULT_MEMORY = 128;
+
+export function timeoutOf(r: Resource): number {
+  return typeof r.settings['timeout'] === 'number' ? r.settings['timeout'] : DEFAULT_TIMEOUT;
+}
+
+/** Adds a permission for the function at one end of the arrow. */
+export function grant(c: Connection, principal: Resource, target: Resource, actions: string[], resources: string[], extra: Partial<Grant> = {}): void {
+  c.grants.push({ principal: principal.id, actions, resources, target: target.id, ...extra });
+}
+
+export function setEnv(ctx: EmitContext, fn: Resource, name: string, value: unknown): void {
+  ctx.t.merge(['Resources', fn.logicalId, 'Properties', 'Environment', 'Variables', name], value);
+}
+
+export function setEvent(ctx: EmitContext, fn: Resource, key: string, event: Record<string, unknown>): void {
+  ctx.t.merge(['Resources', fn.logicalId, 'Properties', 'Events', key], event);
+}
+
+/**
+ * Name of the event for one arrow. Arrows between the same two shapes get a number after the first,
+ * in a stable order, so adding an arrow never renames another arrow's event.
+ */
+export function eventKey(ctx: ModelContext, c: Connection, base: string): string {
+  const siblings = ctx.model.connections.filter((x) => x.from === c.from && x.to === c.to).map((x) => x.id).sort();
+  const index = siblings.indexOf(c.id);
+  return index <= 0 ? base : `${base}${index + 1}`;
+}
+
+/** `{ 'detail.status': ['paid'] }` becomes `{ detail: { status: ['paid'] } }`. */
+export function eventPattern(filters: Record<string, string[]>): Record<string, unknown> {
+  const pattern: Record<string, unknown> = {};
+  for (const key of Object.keys(filters).sort()) {
+    const parts = key.startsWith('detail.') ? key.split('.') : [key];
+    let node = pattern;
+    for (let i = 0; i < parts.length - 1; i++) node = (node[parts[i]] ??= {}) as Record<string, unknown>;
+    node[parts[parts.length - 1]] = filters[key];
+  }
+  return pattern;
+}
+
+export function words(c: Connection): string[] {
+  return Array.isArray(c.options['words']) ? (c.options['words'] as string[]) : [];
+}
+
+export function tagsOf(r: Resource): Array<{ Key: string; Value: string }> | undefined {
+  const tags = r.settings['tags'];
+  if (typeof tags !== 'object' || tags === null) return undefined;
+  const list = Object.entries(tags as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : 1)).map(([Key, v]) => ({ Key, Value: String(v) }));
+  return list.length > 0 ? list : undefined;
+}
+
+/** The queue a `dlq=Name` option points at, or a diagnostic if there is none. */
+export function namedQueue(ctx: ModelContext, c: Connection, name: unknown): Resource | undefined {
+  if (typeof name !== 'string' || name === '') return undefined;
+  const q = ctx.byName(name);
+  if (q && q.kind === QUEUE) return q;
+  ctx.diag('AVZ310', `The option dlq=${name} names a queue that is not in the diagram.`, [c], 'Add a queue with that name, or correct the option.');
+  return undefined;
+}

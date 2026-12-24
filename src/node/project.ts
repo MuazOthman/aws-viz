@@ -1,0 +1,172 @@
+import * as fs from 'fs';
+import * as path from 'path';
+import { Config, normaliseConfig } from '../core/config';
+import { Diagnostics } from '../core/diagnostics';
+import { Catalog, defaultCatalog, Plugin } from '../core/kinds';
+import { extractDrawioFromPng } from '../core/parser/drawio';
+import { plan, Plan, PlanInput } from '../core/plan';
+import type { Diagnostic } from '../core/model';
+
+export const CONFIG_FILE_NAME = 'aws-viz.config.json';
+const DIAGRAM_EXTENSIONS = ['.drawio', '.dio', '.drawio.svg', '.drawio.png', '.drawio.xml'];
+
+export class ProjectError extends Error {
+  constructor(message: string, readonly hint?: string) {
+    super(message);
+  }
+}
+
+/** Resolves a project-relative path and refuses anything outside the project folder, including through links. */
+export function resolveInside(root: string, relative: string): string {
+  const realRoot = fs.realpathSync(root);
+  if (path.isAbsolute(relative) || relative.split(/[\\/]/).includes('..')) {
+    throw new ProjectError(`AVZ409: '${relative}' is outside the project folder.`);
+  }
+  const target = path.resolve(realRoot, relative);
+  // Check the nearest existing ancestor, so a symbolic link can't lead outside.
+  let probe = target;
+  while (!fs.existsSync(probe)) probe = path.dirname(probe);
+  const real = fs.realpathSync(probe);
+  if (real !== realRoot && !real.startsWith(realRoot + path.sep)) {
+    throw new ProjectError(`AVZ409: '${relative}' leads outside the project folder.`);
+  }
+  return target;
+}
+
+export function toPosix(p: string): string {
+  return p.split(path.sep).join('/');
+}
+
+export function readProjectFile(root: string, relative: string): string | undefined {
+  let full: string;
+  try {
+    full = resolveInside(root, relative);
+  } catch {
+    return undefined;
+  }
+  try {
+    if (!fs.statSync(full).isFile()) return undefined;
+    return fs.readFileSync(full, 'utf-8');
+  } catch {
+    return undefined;
+  }
+}
+
+/** Reads a diagram file as text, unwrapping `.drawio.png`. */
+export function readDiagram(full: string): string {
+  if (full.toLowerCase().endsWith('.png')) {
+    const xml = extractDrawioFromPng(new Uint8Array(fs.readFileSync(full)));
+    if (xml === undefined) throw new ProjectError(`'${path.basename(full)}' is a PNG without an embedded draw.io diagram.`, 'Export it from draw.io with "Include a copy of my diagram" turned on.');
+    return xml;
+  }
+  return fs.readFileSync(full, 'utf-8');
+}
+
+export function findDiagrams(root: string): string[] {
+  return fs
+    .readdirSync(root)
+    .filter((f) => DIAGRAM_EXTENSIONS.some((e) => f.toLowerCase().endsWith(e)))
+    .sort();
+}
+
+export interface LoadedConfig {
+  config: Config;
+  raw: unknown;
+  diagnostics: Diagnostic[];
+  exists: boolean;
+}
+
+export function loadConfig(root: string): LoadedConfig {
+  const text = readProjectFile(root, CONFIG_FILE_NAME);
+  const diagnostics = new Diagnostics();
+  if (text === undefined) return { config: normaliseConfig(undefined), raw: undefined, diagnostics: [], exists: false };
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch (e) {
+    diagnostics.add({ code: 'AVZ411', file: CONFIG_FILE_NAME, message: `${CONFIG_FILE_NAME} is not valid JSON: ${(e as Error).message}` });
+    return { config: normaliseConfig(undefined), raw: undefined, diagnostics: diagnostics.items, exists: true };
+  }
+  return { config: normaliseConfig(raw, diagnostics), raw, diagnostics: diagnostics.items, exists: true };
+}
+
+/**
+ * Loads plugins named in the config. Plugins are code, so they are loaded only when the caller says
+ * the project is trusted.
+ */
+export function loadPlugins(root: string, names: string[], trusted: boolean): { plugins: Plugin[]; diagnostics: Diagnostic[] } {
+  const diagnostics = new Diagnostics();
+  const plugins: Plugin[] = [];
+  for (const name of names) {
+    if (!trusted) {
+      diagnostics.add({ code: 'AVZ412', severity: 'warning', file: CONFIG_FILE_NAME, message: `Plugin '${name}' was not loaded, because plugins are off.`, hint: 'Plugins run code. Turn them on with --plugins, or by trusting the workspace in VS Code.' });
+      continue;
+    }
+    try {
+      const resolved = require.resolve(name, { paths: [root] });
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const mod = require(resolved) as { default?: Plugin } & Plugin;
+      const plugin = mod.default ?? mod;
+      if (!plugin || typeof plugin.name !== 'string') throw new Error('it does not export a plugin');
+      plugins.push(plugin);
+    } catch (e) {
+      diagnostics.add({ code: 'AVZ412', file: CONFIG_FILE_NAME, message: `Plugin '${name}' could not be loaded: ${(e as Error).message}` });
+    }
+  }
+  return { plugins, diagnostics: diagnostics.items };
+}
+
+export interface ProjectOptions extends Omit<PlanInput, 'diagrams' | 'config' | 'catalog' | 'read'> {
+  root: string;
+  /** Diagram files, relative to the project folder. Defaults to the config, then to every diagram in the folder. */
+  diagrams?: string[];
+  config?: Config;
+  catalog?: Catalog;
+  /** Load plugins named in the config. Off unless the project is trusted. */
+  plugins?: boolean;
+  /** Replaces the content of a diagram, for example with an earlier version from Git. */
+  diagramText?: Record<string, string>;
+}
+
+/** Reads a project from disk and plans it. This is the only place planning touches the file system. */
+export function planProject(options: ProjectOptions): Plan {
+  const { root, diagrams: wanted, config: givenConfig, catalog: givenCatalog, plugins: usePlugins, diagramText, ...rest } = options;
+  const loaded = givenConfig ? { config: givenConfig, diagnostics: [] as Diagnostic[] } : loadConfig(root);
+  const config = loaded.config;
+  const files = wanted && wanted.length > 0 ? wanted : config.diagrams.length > 0 ? config.diagrams : findDiagrams(root);
+  if (files.length === 0) {
+    throw new ProjectError(`No diagram found in ${root}.`, "Run 'aws-viz init' to create one, or name a .drawio file.");
+  }
+  const diagrams = files.map((file) => {
+    const relative = toPosix(path.isAbsolute(file) ? path.relative(fs.realpathSync(root), fs.realpathSync(file)) : file);
+    if (diagramText && relative in diagramText) return { file: relative, text: diagramText[relative] };
+    const full = resolveInside(root, relative);
+    if (!fs.existsSync(full)) throw new ProjectError(`Diagram '${relative}' does not exist.`);
+    return { file: relative, text: readDiagram(full) };
+  });
+  const loadedPlugins = givenCatalog ? { plugins: [], diagnostics: [] } : loadPlugins(root, config.plugins, usePlugins === true);
+  const catalog = givenCatalog ?? defaultCatalog(loadedPlugins.plugins);
+  const result = plan({ ...rest, diagrams, config, catalog, read: (p) => readProjectFile(root, p) });
+  const extra = [...loaded.diagnostics, ...loadedPlugins.diagnostics];
+  if (extra.length > 0) {
+    result.changeSet.diagnostics = [...extra, ...result.changeSet.diagnostics];
+    result.model.diagnostics = result.changeSet.diagnostics;
+    if (extra.some((d) => d.severity === 'error')) result.blocked = true;
+  }
+  // Handlers written for AWS SDK v2 don't run on current runtimes.
+  if (result.adopted) {
+    const v2 = Object.values(result.lock.resources)
+      .filter((r) => r.handlerDir)
+      .filter((r) => /from ['"]aws-sdk/.test(readProjectFile(root, `${r.handlerDir}/${r.logicalId}.ts`) ?? ''));
+    if (v2.length > 0) {
+      result.changeSet.diagnostics.push({
+        code: 'AVZ410',
+        severity: 'warning',
+        message: `${v2.length} existing handler${v2.length === 1 ? ' imports' : 's import'} 'aws-sdk' (version 2), which Node.js 18 and later runtimes don't include: ${v2.map((r) => r.logicalId).join(', ')}.`,
+        hint: "Add 'aws-sdk' to dependencies and remove it from 'externals' in webpack.config.ts, or move the handlers to AWS SDK v3. See docs/migration.md.",
+        shapes: [],
+      });
+    }
+  }
+  return result;
+}

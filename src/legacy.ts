@@ -1,0 +1,155 @@
+/**
+ * The API of aws-viz 0.0.x, kept so that existing code (and the VS Code extension) keeps working.
+ * Everything here runs on the new engine.
+ */
+import * as fs from 'fs';
+import * as path from 'path';
+import { buildModel } from './core/build';
+import { Config, normaliseConfig } from './core/config';
+import { Diagnostics } from './core/diagnostics';
+import { defaultCatalog } from './core/kinds';
+import type { AppModel } from './core/model';
+import { parseDrawio } from './core/parser/drawio';
+import type { Plan } from './core/plan';
+import { applyPlan } from './node/apply';
+import { planProject, readDiagram, toPosix } from './node/project';
+
+export type ComponentType = 'Browser' | 'Bucket' | 'EventBus' | 'Function' | 'Queue' | 'ApiEndpoint' | 'Schedule' | 'Table' | 'Topic';
+
+export class Connection {
+  constructor(readonly source: Component, readonly target: Component, readonly label = '') {
+    source.addOutboundConnection(this);
+    target.addInboundConnection(this);
+  }
+}
+
+export class Component {
+  private readonly _inbound: Connection[] = [];
+  private readonly _outbound: Connection[] = [];
+  constructor(readonly name: string, readonly type: ComponentType, readonly properties: Record<string, string> = {}) {}
+  get inboundConnections(): Connection[] {
+    return [...this._inbound];
+  }
+  get outboundConnections(): Connection[] {
+    return [...this._outbound];
+  }
+  toString(): string {
+    return `${this.name}: ${this.type}`;
+  }
+  addOutboundConnection(c: Connection): void {
+    if (!this._outbound.some((x) => x.target.name === c.target.name && x.label === c.label)) this._outbound.push(c);
+  }
+  addInboundConnection(c: Connection): void {
+    if (!this._inbound.some((x) => x.source.name === c.source.name && x.label === c.label)) this._inbound.push(c);
+  }
+}
+
+/** The 0.0.x model: components with inbound and outbound connections. Built from the new model. */
+export class Application {
+  private readonly _components = new Map<string, Component>();
+  readonly isCompiled = true;
+  get components(): Component[] {
+    return [...this._components.values()];
+  }
+  getComponentByName(name: string): Component | undefined {
+    return this._components.get(name);
+  }
+  /** Kept for compatibility: applications are complete when they are created. */
+  compile(): void {
+    return;
+  }
+  static fromModel(model: AppModel): Application {
+    const catalog = defaultCatalog();
+    const app = new Application();
+    const byId = new Map<string, Component>();
+    for (const r of model.resources) {
+      const type = catalog.kind(r.kind)?.legacyType as ComponentType | undefined;
+      if (!type) continue;
+      const properties: Record<string, string> = {};
+      if (type === 'Function' && typeof r.settings['runtime'] === 'string') properties['runtime'] = r.settings['runtime'];
+      if (type === 'ApiEndpoint') properties['apiType'] = r.settings['apiType'] === 'websocket' ? 'Websocket' : 'Http';
+      const name = type === 'ApiEndpoint' || type === 'Browser' || type === 'Schedule' ? r.label : r.logicalId;
+      const c = new Component(name, type, properties);
+      byId.set(r.id, c);
+      app._components.set(c.name, c);
+    }
+    for (const c of model.connections) {
+      const source = byId.get(c.from);
+      const target = byId.get(c.to);
+      if (source && target) new Connection(source, target, c.label);
+    }
+    return app;
+  }
+}
+
+export interface ReaderOptions {
+  runtimeColorMapping?: Record<string, string>;
+  apiTypeColorMapping?: Record<string, string>;
+}
+
+export class Reader {
+  constructor(private readonly _options: ReaderOptions = {}) {}
+  read(filePath: string): Application {
+    const diagnostics = new Diagnostics();
+    const config = normaliseConfig({ readerOptions: this._options });
+    const parsed = parseDrawio(readDiagram(filePath), path.basename(filePath), diagnostics);
+    return Application.fromModel(buildModel({ diagrams: [parsed], config, catalog: defaultCatalog(), diagnostics }));
+  }
+}
+
+export interface CodeGeneratorOptions {
+  isCorsDisabled?: boolean;
+  defaultRuntime?: string;
+  additionalGlobalEnvironmentVariables?: Record<string, unknown>;
+  defaultTableProperties?: Record<string, unknown>;
+  lambdaXRayTracingLayer?: unknown;
+  ignoreBusNamePattern?: string;
+  globals?: Record<string, unknown>;
+}
+
+export type AWSVizOptions = {
+  readerOptions?: ReaderOptions;
+  codeGeneratorOptions?: CodeGeneratorOptions;
+  afterAppCompiled?: (scenario: string, app: Application) => void;
+} & Record<string, unknown>;
+
+export class AWSViz {
+  private readonly _options: AWSVizOptions;
+  private readonly _config: Config;
+
+  constructor(options?: AWSVizOptions) {
+    this._options = options ?? {};
+    const { afterAppCompiled: _callback, ...rest } = this._options;
+    void _callback;
+    this._config = normaliseConfig(rest);
+  }
+
+  /** Plans without writing. The first run on a project without a lock file adopts it and never removes anything. */
+  public plan(file: string, workspaceRoot: string): Plan {
+    const root = fs.realpathSync(workspaceRoot);
+    const relative = toPosix(path.relative(root, fs.realpathSync(file)));
+    const hasLock = fs.existsSync(path.join(root, 'aws-viz.lock.json'));
+    return planProject({ root, diagrams: [relative], config: this._config, noRemove: !hasLock });
+  }
+
+  private _run(scenario: string, file: string, workspaceRoot: string): Plan {
+    const result = this.plan(file, workspaceRoot);
+    this._options.afterAppCompiled?.(scenario, Application.fromModel(result.model));
+    return result;
+  }
+
+  public listFilesToBeUpdated(file: string, workspaceRoot: string): string[] {
+    const result = this._run('listFilesToBeUpdated', file, workspaceRoot);
+    return [...result.changeSet.files.map((f) => f.path)].sort((a, b) => (a === 'template.yaml' ? -1 : b === 'template.yaml' ? 1 : a < b ? -1 : 1));
+  }
+
+  public updateWorkspace(file: string, workspaceRoot: string): void {
+    const result = this._run('updateWorkspace', file, workspaceRoot);
+    if (result.blocked) {
+      const errors = result.changeSet.diagnostics.filter((d) => d.severity === 'error');
+      const lines = [...errors.map((d) => `${d.code} ${d.message}`), ...result.changeSet.conflicts.filter(() => errors.length === 0).map((c) => c.message)];
+      throw new Error(`aws-viz found problems, so nothing was written:\n${lines.join('\n')}`);
+    }
+    applyPlan(fs.realpathSync(workspaceRoot), result);
+  }
+}

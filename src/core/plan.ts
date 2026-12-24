@@ -1,0 +1,469 @@
+import { buildModel } from './build';
+import type { Config } from './config';
+import { Diagnostics } from './diagnostics';
+import { emitHandlers, PROJECT_FILES } from './emit/handlers';
+import { emitSam } from './emit/sam';
+import type { Catalog } from './kinds/registry';
+import { FUNCTION, languageOf } from './kinds/aws/helpers';
+import { allGenerated, emptyLock, LOCK_FILE_NAME, LockFile, parseLock, serialiseLock } from './lock';
+import { flattenTemplate, isSetList, mergeTemplate } from './merge';
+import { AppModel, ChangeSet, FileChange, Grant, ResourceChange, ValueChange } from './model';
+import { parseDrawio, ParsedDiagram } from './parser/drawio';
+import { deepEqual, getAt, isPlainObject, pathOf, sha256, stableStringify } from './util';
+import { emitYaml, readYaml } from './yaml/cfn';
+import { applyEdits, EditError } from './yaml/edit';
+
+export interface PlanInput {
+  diagrams: Array<{ file: string; text: string }>;
+  config: Config;
+  catalog: Catalog;
+  /** Reads a file of the project by its path relative to the project folder. Undefined if it does not exist. */
+  read: (path: string) => string | undefined;
+  /** Names (label or logical ID) of stateful resources that may be removed or replaced. */
+  allowRemove?: string[];
+  acceptDiagram?: string[];
+  keepMine?: string[];
+  /** Logical IDs in the template that are not in the diagram and should be deleted. */
+  prune?: string[];
+  /** Never remove resources in this run (used by `watch --write` and the first run of the 0.0.x API). */
+  noRemove?: boolean;
+  /** Also create project files such as tsconfig.json when they are missing. */
+  scaffoldProject?: boolean;
+  strict?: boolean;
+  /**
+   * Only record the project as it is: write a lock file whose values are the ones in the template now,
+   * and change nothing else. Used by `aws-viz adopt` and `aws-viz lock --repair`.
+   */
+  adoptOnly?: boolean;
+}
+
+export interface Plan {
+  model: AppModel;
+  changeSet: ChangeSet;
+  /** Path → new content, for every file to create or edit. */
+  writes: Record<string, string>;
+  deletes: string[];
+  lock: LockFile;
+  /** True when apply must refuse: errors, conflicts, or a stateful removal that was not allowed. */
+  blocked: boolean;
+  /** Path → content hash (or null if absent) of every file the plan read. */
+  inputs: Record<string, string | null>;
+  adopted: boolean;
+  template: Record<string, unknown>;
+}
+
+const LEGACY_POLICIES = ['DynamoDBCrudPolicy', 'S3CrudPolicy', 'SQSSendMessagePolicy', 'SNSPublishMessagePolicy', 'EventBridgePutEventsPolicy'];
+
+/** Policies written by aws-viz 0.0.x, recognised so that adoption can replace them with exact permissions. */
+function legacyPolicies(list: unknown[], resourceNames: Set<string>): unknown[] {
+  return list.filter((p) => {
+    if (!isPlainObject(p)) return false;
+    const keys = Object.keys(p);
+    if (keys.length !== 1 || !LEGACY_POLICIES.includes(keys[0])) return false;
+    const text = JSON.stringify(p[keys[0]]);
+    return [...resourceNames].some((n) => text.includes(`"${n}"`));
+  });
+}
+
+function grantsFromBase(base: Record<string, unknown>, owners: (logicalId: string) => string | undefined): Grant[] {
+  const grants: Grant[] = [];
+  for (const [pointer, value] of Object.entries(base)) {
+    const path = pathOf(pointer);
+    if (path[0] !== 'Resources' || path[path.length - 1] !== 'Policies' || !Array.isArray(value)) continue;
+    for (const policy of value) {
+      if (!isPlainObject(policy)) {
+        grants.push({ principal: owners(path[1]) ?? path[1], actions: [String(policy)], resources: [] });
+        continue;
+      }
+      if (!Array.isArray(policy['Statement'])) {
+        grants.push({ principal: owners(path[1]) ?? path[1], actions: [Object.keys(policy)[0]], resources: [JSON.stringify(Object.values(policy)[0])] });
+        continue;
+      }
+      for (const st of policy['Statement'] as Array<Record<string, unknown>>) {
+        grants.push({
+          principal: owners(path[1]) ?? path[1],
+          actions: ([] as unknown[]).concat(st['Action'] ?? []).map(String),
+          resources: ([] as unknown[]).concat(st['Resource'] ?? []).map(resourceText),
+          ...(st['Condition'] ? { conditions: st['Condition'] as Record<string, unknown> } : {}),
+        });
+      }
+    }
+  }
+  return grants;
+}
+
+function resourceText(v: unknown): string {
+  if (typeof v === 'string') return v;
+  if (isPlainObject(v)) {
+    if (typeof v['Ref'] === 'string') return `\${${v['Ref']}}`;
+    if (Array.isArray(v['Fn::GetAtt'])) return `\${${(v['Fn::GetAtt'] as string[]).join('.')}}`;
+    if (typeof v['Fn::Sub'] === 'string') return v['Fn::Sub'];
+  }
+  return JSON.stringify(v);
+}
+
+const grantKey = (g: Grant) => stableStringify([g.principal, g.actions, g.resources, g.conditions ?? null]);
+
+function mergePackageJson(text: string | undefined, wanted: { dependencies: Record<string, string>; devDependencies: Record<string, string>; scripts: Record<string, string> }, webpack: boolean): string | undefined {
+  let pkg: Record<string, unknown>;
+  if (text === undefined) {
+    pkg = { name: 'my-serverless-app', version: '1.0.0', private: true, description: 'Generated by aws-viz', scripts: {}, dependencies: {}, devDependencies: {} };
+  } else {
+    try {
+      pkg = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      return undefined;
+    }
+    if (!isPlainObject(pkg)) return undefined;
+  }
+  let changed = text === undefined;
+  const add = (section: string, entries: Record<string, string>) => {
+    if (Object.keys(entries).length === 0) return;
+    if (!isPlainObject(pkg[section])) {
+      pkg[section] = {};
+      changed = true;
+    }
+    const target = pkg[section] as Record<string, unknown>;
+    const other = (section === 'dependencies' ? pkg['devDependencies'] : section === 'devDependencies' ? pkg['dependencies'] : undefined) as Record<string, unknown> | undefined;
+    for (const name of Object.keys(entries).sort()) {
+      // Adds missing entries only; never changes a version or a script you already have.
+      if (name in target || (other && name in other)) continue;
+      target[name] = entries[name];
+      changed = true;
+    }
+  };
+  add('dependencies', wanted.dependencies);
+  const dev = { ...wanted.devDependencies };
+  const scripts = { ...wanted.scripts };
+  if (webpack) {
+    // Projects from aws-viz 0.0.x keep their webpack build, lint and test set-up.
+    for (const k of ['esbuild', 'vitest']) delete dev[k];
+    for (const k of Object.keys(scripts)) delete scripts[k];
+  }
+  add('devDependencies', dev);
+  add('scripts', scripts);
+  if (!changed) return undefined;
+  const indent = text ? (/^(\s+)"/m.exec(text)?.[1] ?? '  ') : '  ';
+  return JSON.stringify(pkg, null, indent) + '\n';
+}
+
+/** Plans every change for a project. Pure: reads through `input.read`, and returns what to write. */
+export function plan(input: PlanInput): Plan {
+  const { catalog } = input;
+  const inputs: Record<string, string | null> = {};
+  const read = (path: string): string | undefined => {
+    const text = input.read(path);
+    inputs[path] = text === undefined ? null : sha256(text);
+    return text;
+  };
+  const diagnostics = new Diagnostics(input.config.rules);
+  for (const d of input.diagrams) inputs[d.file] = sha256(d.text);
+
+  const lockText = read(LOCK_FILE_NAME);
+  const lock = input.adoptOnly ? undefined : parseLock(lockText, diagnostics);
+  const lockBroken = !input.adoptOnly && lockText !== undefined && lock === undefined;
+  const config: Config = { ...input.config };
+  const templateText = read(config.template);
+  if (config.build === undefined) {
+    config.build = lock ? lock.project.build : templateText !== undefined && read('webpack.config.ts') !== undefined ? 'webpack' : 'esbuild';
+  }
+
+  const parsed: ParsedDiagram[] = input.diagrams.map((d) => parseDrawio(d.text, d.file, diagnostics));
+  const model = buildModel(lock ? { diagrams: parsed, config, catalog, lock, diagnostics } : { diagrams: parsed, config, catalog, diagnostics });
+  const sam = emitSam(model, config, catalog, diagnostics);
+  const desired = flattenTemplate(sam.template);
+
+  // ---- template.yaml ------------------------------------------------------------------------
+  const current = templateText !== undefined ? readYaml(templateText) : undefined;
+  let templateBroken = false;
+  if (current && current.errors.length > 0) {
+    templateBroken = true;
+    diagnostics.add({ code: 'AVZ408', file: config.template, message: `${config.template} is not valid YAML (${current.errors[0]}), so nothing can be planned.` });
+  }
+  const currentValue = current && !templateBroken ? current.value : undefined;
+  const adopted = lock === undefined && isPlainObject(currentValue) && Object.keys(currentValue).length > 0;
+  let base = allGenerated(lock);
+  const resourceNames = new Set(model.resources.map((r) => r.logicalId));
+  if (adopted) {
+    // No lock file: treat what is in the template now as the starting point, so the plan shows each correction.
+    base = {};
+    for (const pointer of Object.keys(desired)) {
+      const path = pathOf(pointer);
+      const c = getAt(currentValue, path);
+      if (c === undefined) continue;
+      if (isSetList(path)) base[pointer] = Array.isArray(c) ? legacyPolicies(c, resourceNames) : [];
+      else base[pointer] = c;
+    }
+    const known = new Set(Object.keys(isPlainObject(sam.template['Resources']) ? sam.template['Resources'] : {}));
+    const existing = isPlainObject(currentValue['Resources']) ? Object.keys(currentValue['Resources']) : [];
+    for (const name of existing.filter((n) => !known.has(n)).sort()) {
+      if (input.prune?.includes(name)) continue;
+      diagnostics.add({
+        code: 'AVZ406',
+        file: config.template,
+        message: `'${name}' is in ${config.template} but not in the diagram. It is left as it is.`,
+        hint: `If it is a leftover, remove it with --prune ${name}.`,
+      });
+    }
+  }
+  if (lockBroken) {
+    diagnostics.add({ code: 'AVZ405', severity: 'error', file: LOCK_FILE_NAME, message: `${LOCK_FILE_NAME} can't be used, so nothing can be planned safely.` });
+  }
+
+  // ---- resource changes ---------------------------------------------------------------------
+  const allow = new Set((input.allowRemove ?? []).map((n) => n.toLowerCase()));
+  const allowed = (label: string, logicalId: string) => allow.has('*') || allow.has(label.toLowerCase()) || allow.has(logicalId.toLowerCase());
+  const resources: ResourceChange[] = [];
+  const lockResources = lock?.resources ?? {};
+  const modelIds = new Set(model.resources.map((r) => r.id));
+  const removedLock = Object.entries(lockResources).filter(([id]) => !modelIds.has(id));
+  const keepResources = new Set<string>();
+  const ownedBy = (id: string, generated: Record<string, unknown>) => [...new Set(Object.keys(generated).map((p) => pathOf(p)).filter((p) => p[0] === 'Resources').map((p) => p[1]))].filter((n) => n !== undefined && id !== '');
+  const currentResource = (logicalId: string) => getAt(currentValue, ['Resources', logicalId]);
+
+  for (const [id, old] of removedLock.sort(([a], [b]) => (a < b ? -1 : 1))) {
+    const kind = catalog.kind(old.kind);
+    const stateful = kind?.stateful ?? true;
+    const replacement = model.resources.find((r) => r.logicalId === old.logicalId && r.match === 'new');
+    const node = currentResource(old.logicalId);
+    const exists = node !== undefined;
+    const retained = isPlainObject(node) && node['DeletionPolicy'] === 'Retain';
+    const dataLoss: ResourceChange['dataLoss'] = !stateful || !exists ? 'none' : retained ? 'orphaned' : 'destroyed';
+    const change: ResourceChange = {
+      op: replacement ? 'replace' : 'remove',
+      resourceId: replacement ? replacement.id : id,
+      logicalId: old.logicalId,
+      label: old.label,
+      kind: replacement ? replacement.kind : old.kind,
+      stateful,
+      dataLoss,
+      details: [],
+    };
+    if (replacement) change.note = `was a ${kind?.title ?? old.kind}, is now a ${catalog.kind(replacement.kind)?.title ?? replacement.kind}; CloudFormation will delete the old resource and create a new one`;
+    if (input.noRemove && !replacement) {
+      for (const name of ownedBy(id, old.generated)) keepResources.add(name);
+      change.note = 'no longer in the diagram; kept for now, because this run never removes resources';
+      change.dataLoss = 'none';
+      resources.push(change);
+      continue;
+    }
+    if (stateful && exists && !allowed(old.label, old.logicalId)) {
+      diagnostics.add({
+        code: replacement ? 'AVZ404' : 'AVZ403',
+        message: replacement
+          ? `'${old.label}' would be replaced: ${change.note}.`
+          : `'${old.label}' (${kind?.title ?? old.kind}) is no longer in the diagram and would be removed from the template. ${
+              dataLoss === 'orphaned' ? 'The deployed resource and its data are kept, but nothing manages it any more.' : 'Its data would be deleted on the next deployment.'
+            }`,
+        hint: `If that is what you want, confirm with --allow-remove ${old.logicalId}.`,
+      });
+    }
+    resources.push(change);
+  }
+  for (const name of input.prune ?? []) {
+    if (currentResource(name) !== undefined && !resourceNames.has(name) && !(name in (isPlainObject(sam.template['Resources']) ? sam.template['Resources'] : {}))) {
+      base[`/Resources/${name}/Type`] = getAt(currentValue, ['Resources', name, 'Type']);
+    }
+  }
+
+  const merge = mergeTemplate({
+    base,
+    current: currentValue,
+    desired,
+    file: config.template,
+    keepResources,
+    ...(input.acceptDiagram ? { acceptDiagram: input.acceptDiagram } : {}),
+    ...(input.keepMine ? { keepMine: input.keepMine } : {}),
+  });
+  let newTemplate = templateText;
+  if (!templateBroken) {
+    try {
+      if (templateText === undefined || templateText.trim() === '') newTemplate = emitYaml(sam.template);
+      else if (merge.edits.length > 0) newTemplate = applyEdits(templateText, merge.edits);
+    } catch (e) {
+      if (!(e instanceof EditError)) throw e;
+      templateBroken = true;
+      diagnostics.add({
+        code: 'AVZ408',
+        file: config.template,
+        message: `${config.template} could not be edited safely (${e.message}), so nothing was written.`,
+        hint: 'This is a bug in aws-viz. Please report it with the template, at https://github.com/MuazOthman/aws-viz/issues.',
+      });
+    }
+  }
+  for (const c of merge.conflicts) {
+    const owner = pathOf(c.path)[0] === 'Resources' ? sam.owners[pathOf(c.path)[1]] : undefined;
+    if (owner) c.resourceId = owner;
+    diagnostics.add({ code: 'AVZ402', file: c.file, message: c.message, hint: `Keep yours with --keep-mine ${c.path}, or take the diagram's with --accept-diagram ${c.path}.` });
+  }
+
+  const changesByResource = new Map<string, ValueChange[]>();
+  for (const change of merge.changes) {
+    const path = pathOf(change.path);
+    const owner = path[0] === 'Resources' ? sam.owners[path[1]] : undefined;
+    if (owner) (changesByResource.get(owner) ?? changesByResource.set(owner, []).get(owner)!).push(change);
+  }
+  const replacedIds = new Set(resources.filter((r) => r.op === 'replace').map((r) => r.resourceId));
+  for (const r of model.resources) {
+    const kind = catalog.kind(r.kind)!;
+    const old = lockResources[r.id];
+    const details = (changesByResource.get(r.id) ?? []).filter((d) => !(d.note && d.before !== undefined && deepEqual(d.before, d.after)));
+    const baseChange = { resourceId: r.id, logicalId: r.logicalId, label: r.label, kind: r.kind, stateful: kind.stateful, dataLoss: 'none' as const };
+    if (replacedIds.has(r.id)) {
+      resources.find((x) => x.op === 'replace' && x.resourceId === r.id)!.details.push(...details);
+      continue;
+    }
+    if (!old) {
+      const existsInTemplate = !kind.virtual && currentResource(r.logicalId) !== undefined;
+      if (!existsInTemplate || !adopted) resources.push({ ...baseChange, op: 'add', details });
+      else if (details.length > 0) resources.push({ ...baseChange, op: 'update', details, note: 'adopted from the existing template' });
+      continue;
+    }
+    if (old.label !== r.label) resources.push({ ...baseChange, op: 'relabel', details: [], note: `label is now "${r.label}" (was "${old.label}"); deployed name unchanged` });
+    if (details.length > 0) resources.push({ ...baseChange, op: 'update', details });
+  }
+
+  // ---- permissions --------------------------------------------------------------------------
+  const ownerOf = (logicalId: string) => sam.owners[logicalId] ?? Object.entries(lockResources).find(([, v]) => v.logicalId === logicalId)?.[0];
+  const before = grantsFromBase(base, ownerOf);
+  const after = grantsFromBase(merge.newBase, ownerOf).filter((g) => !keepResources.has(lockResources[g.principal]?.logicalId ?? ''));
+  const beforeKeys = new Set(before.map(grantKey));
+  const afterKeys = new Set(after.map(grantKey));
+  const targetOf = new Map<string, Grant>();
+  for (const c of model.connections) for (const g of c.grants) targetOf.set(grantKey({ ...g, resources: g.resources }), g);
+  const decorate = (g: Grant): Grant => {
+    const known = targetOf.get(grantKey(g));
+    return known ? { ...g, ...(known.target ? { target: known.target } : {}), ...(known.scope ? { scope: known.scope } : {}) } : g;
+  };
+  const permissions = {
+    added: after.filter((g) => !beforeKeys.has(grantKey(g))).map(decorate),
+    removed: before.filter((g) => !afterKeys.has(grantKey(g))),
+  };
+
+  // ---- files --------------------------------------------------------------------------------
+  const writes: Record<string, string> = {};
+  const deletes: string[] = [];
+  const files: FileChange[] = [];
+  const newLock: LockFile = emptyLock();
+  newLock.diagrams = input.diagrams.map((d) => d.file).sort();
+  newLock.project.build = config.build ?? 'esbuild';
+
+  const put = (path: string, content: string, owner: FileChange['owner'], existing: string | undefined) => {
+    if (existing === content) return;
+    writes[path] = content;
+    const change: FileChange = { path, op: existing === undefined ? 'create' : 'edit', after: content, owner };
+    if (existing !== undefined) change.before = existing;
+    files.push(change);
+  };
+
+  if (!templateBroken && newTemplate !== undefined) put(config.template, newTemplate, 'shared', templateText);
+
+  const handlers = emitHandlers(model, config, catalog);
+  for (const path of Object.keys(handlers.generated).sort()) {
+    const content = handlers.generated[path];
+    put(path, content, 'aws-viz', read(path));
+    newLock.files[path] = { owner: 'aws-viz', hash: `sha256-${sha256(content)}` };
+  }
+  for (const [path, entry] of Object.entries(lock?.files ?? {})) {
+    if (entry.owner !== 'aws-viz' || path in handlers.generated) continue;
+    const existing = read(path);
+    if (existing === undefined) continue;
+    if (`sha256-${sha256(existing)}` === entry.hash) {
+      deletes.push(path);
+      files.push({ path, op: 'delete', before: existing, owner: 'aws-viz' });
+    }
+  }
+  const skipScaffold = (path: string) => config.build === 'webpack' && (path.endsWith('.test.ts') || path.startsWith('events/'));
+  for (const path of Object.keys(handlers.scaffolds).sort()) {
+    if (skipScaffold(path)) continue;
+    const content = handlers.scaffolds[path];
+    const existing = read(path);
+    const previous = lock?.files[path];
+    if (existing === undefined) {
+      // Tests and sample events are offered once; a handler is recreated if it is missing, because the build needs it.
+      const optional = /(\.test\.ts|test_handler\.py|requirements\.txt)$/.test(path) || path.startsWith('events/');
+      if (optional && previous) {
+        newLock.files[path] = previous;
+        continue;
+      }
+      put(path, content, 'user', undefined);
+      newLock.files[path] = { owner: 'user', scaffoldHash: `sha256-${sha256(content)}` };
+    } else {
+      newLock.files[path] = previous && previous.owner === 'user' ? previous : { owner: 'user', scaffoldHash: `sha256-${sha256(existing)}` };
+    }
+  }
+  const hasTypescript = model.resources.some((r) => r.kind === FUNCTION && languageOf(r, config) === 'typescript');
+  if (hasTypescript) {
+    const pkgText = read('package.json');
+    const merged = mergePackageJson(pkgText, handlers, config.build === 'webpack');
+    if (merged !== undefined) put('package.json', merged, 'shared', pkgText);
+    if (input.scaffoldProject !== false && config.build !== 'webpack') {
+      for (const [path, content] of Object.entries(PROJECT_FILES)) if (read(path) === undefined) put(path, content, 'user', undefined);
+    }
+  }
+
+  // ---- lock file ----------------------------------------------------------------------------
+  for (const r of model.resources) {
+    newLock.resources[r.id] = {
+      kind: r.kind,
+      label: r.label,
+      logicalId: r.logicalId,
+      ...(r.kind === FUNCTION ? { handlerDir: `${config.handlers.directory}/${r.logicalId}` } : {}),
+      shapes: r.shapes.map((s) => ({ file: s.file, page: s.pageId, cell: s.cellId })),
+      generated: {},
+    };
+  }
+  for (const [id, old] of removedLock) {
+    if (ownedBy(id, old.generated).some((n) => keepResources.has(n)) || (input.noRemove && !replacedIds.has(id) && !model.resources.some((r) => r.logicalId === old.logicalId))) {
+      newLock.resources[id] = old;
+    }
+  }
+  for (const [pointer, value] of Object.entries(merge.newBase)) {
+    const path = pathOf(pointer);
+    const owner = path[0] === 'Resources' ? sam.owners[path[1]] : undefined;
+    if (owner && newLock.resources[owner]) newLock.resources[owner].generated[pointer] = value;
+    else if (path[0] === 'Resources' && keepResources.has(path[1])) continue;
+    else newLock.shared.generated[pointer] = value;
+  }
+  if (input.adoptOnly) {
+    // Record the template as it is now. The next plan then shows every correction as a change.
+    for (const r of Object.values(newLock.resources)) r.generated = {};
+    newLock.shared.generated = {};
+    for (const [pointer, value] of Object.entries(base)) {
+      const path = pathOf(pointer);
+      const owner = path[0] === 'Resources' ? sam.owners[path[1]] : undefined;
+      if (owner && newLock.resources[owner]) newLock.resources[owner].generated[pointer] = value;
+      else newLock.shared.generated[pointer] = value;
+    }
+    newLock.files = {};
+    for (const path of Object.keys(handlers.scaffolds)) {
+      const existing = read(path);
+      if (existing !== undefined) newLock.files[path] = { owner: 'user', scaffoldHash: `sha256-${sha256(existing)}` };
+    }
+    for (const k of Object.keys(writes)) delete writes[k];
+    deletes.length = 0;
+    files.length = 0;
+  }
+  const lockOut = serialiseLock(newLock);
+
+  const items = diagnostics.items.map((d) => (input.strict && d.severity === 'warning' ? { ...d, severity: 'error' as const } : d));
+  const blocked = items.some((d) => d.severity === 'error') || merge.conflicts.length > 0;
+  if (!blocked || lockText === undefined) put(LOCK_FILE_NAME, lockOut, 'aws-viz', lockText);
+  model.diagnostics = items;
+
+  const changeSet: ChangeSet = {
+    resources: resources.sort((a, b) => (a.logicalId < b.logicalId ? -1 : a.logicalId > b.logicalId ? 1 : a.op < b.op ? -1 : 1)),
+    permissions,
+    files: files.sort((a, b) => (a.path < b.path ? -1 : 1)),
+    conflicts: merge.conflicts,
+    diagnostics: items,
+    inputHash: sha256(stableStringify(inputs)),
+    summary: { resources: model.resources.length, connections: model.connections.length, diagrams: newLock.diagrams },
+  };
+  return { model, changeSet, writes, deletes, lock: newLock, blocked, inputs, adopted, template: sam.template };
+}
+
+/** True when a plan would change nothing but the bookkeeping of a first run. */
+export function isEmptyPlan(p: Plan): boolean {
+  return p.changeSet.files.length === 0;
+}
