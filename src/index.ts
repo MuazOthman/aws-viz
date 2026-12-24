@@ -34,9 +34,13 @@ export { estimateCost, formatCost, costMarkdown, costOverlays, COST_USAGE } from
 export type { CostEstimate } from './core/cost';
 export { splitStacks } from './core/emit/stacks';
 
+export { walkEvent, walkFailure, checkCapacity, walkToTest, explainArchitecture, formatWalk, formatFailure, formatCapacity } from './core/simulate';
+
 // ---- File access ----------------------------------------------------------------------------
 export { planProject, loadConfig, findDiagrams, ProjectError } from './node/project';
 export { applyPlan, ApplyError } from './node/apply';
+
+export { createServer as createMcpServer, handle as handleMcpMessage, runStdio as runMcpStdio } from './mcp';
 
 /** Version of the engine's programmatic interface. Present from 0.1; absent in 0.0.x. */
 export const ENGINE_API = 1;

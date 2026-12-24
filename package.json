@@ -12,7 +12,8 @@
     "build": "yarn clean && tsc -p tsconfig.build.json && node scripts/postbuild.js",
     "clean": "rimraf dist",
     "check:output": "node scripts/check-output.js",
-    "docs": "node scripts/generate-docs.js"
+    "docs": "node scripts/generate-docs.js",
+    "prices": "node scripts/update-prices.js"
   },
   "repository": "https://github.com/MuazOthman/aws-viz.git",
   "author": "Muaz Othman <muazweb@gmail.com>",
@@ -51,11 +52,15 @@
     "aws-viz": "dist/cli/main.js"
   },
   "files": [
-    "dist",
-    "schema",
-    "README.md",
     "LICENSE",
-    "docs"
+    "README.md",
+    "action",
+    "action.yml",
+    "assistant-plugin",
+    "dist",
+    "docs",
+    "schema",
+    "shape-library"
   ],
   "engines": {
     "node": ">=20"
