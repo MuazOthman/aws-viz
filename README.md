@@ -11,6 +11,8 @@ $ aws-viz plan
 
 architecture.drawio: 4 resources, 3 connections
 
+  + Client          client      new
+  + GETitems        endpoint    new
   + GetItems        function    new
   + Items           table       new
 
