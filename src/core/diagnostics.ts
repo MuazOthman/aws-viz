@@ -76,6 +76,10 @@ export const CODES: Record<string, { severity: Severity; meaning: string }> = {
   AVZ542: { severity: 'warning', meaning: 'Nothing consumes this queue, topic or bus' },
   AVZ543: { severity: 'warning', meaning: 'Function has no trigger' },
   AVZ544: { severity: 'info', meaning: 'Function has too many responsibilities' },
+  AVZ601: { severity: 'info', meaning: 'Imported resource has no service definition, so it is a plain box' },
+  AVZ602: { severity: 'warning', meaning: 'Arrow is a guess and needs confirming' },
+  AVZ603: { severity: 'warning', meaning: 'Something in the template could not be expressed in the diagram' },
+  AVZ604: { severity: 'error', meaning: 'Template could not be imported' },
   AVZ701: { severity: 'warning', meaning: 'Usage value for the cost estimate could not be read' },
   AVZ702: { severity: 'warning', meaning: 'Usage name is not known for this kind' },
 };

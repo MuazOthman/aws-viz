@@ -520,6 +520,20 @@ export function buildModel(input: BuildInput): AppModel {
       model.unused.push({ shape: ref, what: cellIndex.has(missing) ? 'unsupported-connection' : 'dangling-arrow', detail: why });
       continue;
     }
+    // An arrow that import could only guess at creates nothing until someone confirms it.
+    if (cell.properties['x-aws-viz.confidence'] === 'likely') {
+      diagnostics.add(
+        {
+          code: 'AVZ602',
+          message: `The arrow '${from.label}' → '${to.label}' was guessed when the diagram was imported, so it is ignored until you confirm it.`,
+          hint: "If it is right, remove the property x-aws-viz.confidence from the arrow (Edit Data). If not, delete the arrow.",
+          shapes: [ref],
+        },
+        { ...from.ignored, ...to.ignored },
+      );
+      model.unused.push({ shape: ref, what: 'unsupported-connection', detail: 'guessed by import; not confirmed' });
+      continue;
+    }
     const rule = catalog.rule(from.kind, to.kind);
     if (!rule) {
       const fromTitle = ctx.kindOf(from).title;

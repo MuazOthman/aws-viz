@@ -384,6 +384,8 @@ export function plan(input: PlanInput): Plan {
     }
     if (!old) {
       const existsInTemplate = !kind.virtual && currentResource(r.logicalId) !== undefined;
+      // On adoption, a shape that creates no resource of its own (a route, a schedule, a client) is not news.
+      if (adopted && kind.virtual && details.length === 0) continue;
       if (!existsInTemplate || !adopted) resources.push({ ...baseChange, op: 'add', details });
       else if (details.length > 0) resources.push({ ...baseChange, op: 'update', details, note: 'adopted from the existing template' });
       continue;

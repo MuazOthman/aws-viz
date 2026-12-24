@@ -36,9 +36,15 @@ export { splitStacks } from './core/emit/stacks';
 
 export { walkEvent, walkFailure, checkCapacity, walkToTest, explainArchitecture, formatWalk, formatFailure, formatCapacity } from './core/simulate';
 
+export { importTemplate, importToDrawio, updateDiagram, writeDrawio } from './core/import';
+export type { ImportResult } from './core/import';
+export { detectDrift, formatDriftReport, DRIFT_WORKFLOW } from './core/drift';
+export type { DriftReport } from './core/drift';
+
 // ---- File access ----------------------------------------------------------------------------
 export { planProject, loadConfig, findDiagrams, ProjectError } from './node/project';
 export { applyPlan, ApplyError } from './node/apply';
+export { getStackTemplate, readDeployedState, IMPORT_POLICY } from './node/aws';
 
 export { createServer as createMcpServer, handle as handleMcpMessage, runStdio as runMcpStdio } from './mcp';
 
