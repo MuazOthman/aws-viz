@@ -39,6 +39,8 @@ export const CODES: Record<string, { severity: Severity; meaning: string }> = {
   AVZ352: { severity: 'error', meaning: 'A resource that already exists cannot be configured from the diagram' },
   AVZ353: { severity: 'warning', meaning: 'A policy on a resource that already exists must be added by hand' },
   AVZ354: { severity: 'warning', meaning: 'Workflow has no tasks, so a placeholder definition is generated' },
+  AVZ360: { severity: 'warning', meaning: 'Load balancer has no certificate, so traffic is not encrypted' },
+  AVZ361: { severity: 'warning', meaning: 'Container image cannot be pulled from inside a VPC without a NAT gateway' },
   AVZ401: { severity: 'error', meaning: 'Files changed since the plan was made' },
   AVZ402: { severity: 'error', meaning: 'You and the diagram changed the same value' },
   AVZ403: { severity: 'error', meaning: 'Stateful resource would be removed' },

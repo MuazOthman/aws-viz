@@ -5,6 +5,7 @@ import { appsync } from './aws/appsync';
 import { bedrock } from './aws/bedrock';
 import { cloudfront } from './aws/cloudfront';
 import { cognito } from './aws/cognito';
+import { ecs } from './aws/ecs';
 import { eventing } from './aws/eventing';
 import { kinesis } from './aws/kinesis';
 import { secrets } from './aws/secrets';
@@ -13,7 +14,7 @@ import { stepFunctions } from './aws/stepfunctions';
 export * from './registry';
 
 /** The services built into aws-viz. */
-export const builtInPlugins: Plugin[] = [serverless, network, stepFunctions, cognito, cloudfront, kinesis, appsync, secrets, eventing, bedrock];
+export const builtInPlugins: Plugin[] = [serverless, network, stepFunctions, cognito, cloudfront, kinesis, appsync, secrets, eventing, bedrock, ecs];
 
 export function defaultCatalog(extra: Plugin[] = []): Catalog {
   const catalog = new Catalog();
