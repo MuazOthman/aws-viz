@@ -1,7 +1,8 @@
 # Stages the package for publishing to npm when a version tag is pushed.
 #
-# To release, create a GitHub release (or push a tag) named vX.Y.Z. The tag is the
-# only source of the version: it is written into package.json here, at build time.
+# To release, create a GitHub release (or push a tag) named vX.Y.Z. For a prerelease, name it
+# vX.Y.Z-beta.N: it is published under the "next" dist-tag (npm install @muazothman/aws-viz@next).
+# The tag is the only source of the version: it is written into package.json here, at build time.
 # The version committed in package.json is a placeholder and never needs updating.
 #
 # The version is staged, not live: a maintainer then publishes it with
@@ -35,9 +36,14 @@ jobs:
           node-version: 22
       - name: Set the version from the tag
         run: |
-          # No pre-release suffix: npm would need a separate dist-tag for those.
-          if [[ ! "$GITHUB_REF_NAME" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
-            echo "::error::Tag $GITHUB_REF_NAME is not in the form vX.Y.Z"
+          # vX.Y.Z is a release. vX.Y.Z-beta.N is a prerelease, published under the "next" dist-tag
+          # so that "npm install @muazothman/aws-viz" keeps giving the latest release.
+          if [[ "$GITHUB_REF_NAME" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            echo "latest" > dist-tag.txt
+          elif [[ "$GITHUB_REF_NAME" =~ ^v([0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+)$ ]]; then
+            echo "next" > dist-tag.txt
+          else
+            echo "::error::Tag $GITHUB_REF_NAME is not in the form vX.Y.Z or vX.Y.Z-beta.N"
             exit 1
           fi
           npm version "${BASH_REMATCH[1]}" --no-git-tag-version --allow-same-version
@@ -50,7 +56,9 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: package
-          path: package.tgz
+          path: |
+            package.tgz
+            dist-tag.txt
           if-no-files-found: error
 
   # Separate job, so that dependency code never runs with permission to publish.
@@ -69,4 +77,12 @@ jobs:
         with:
           name: package
       - run: npm install -g "npm@$NPM_VERSION"
-      - run: npm stage publish ./package.tgz --access public
+      - name: Stage the package
+        run: |
+          # The tag name was checked in the package job; accept only the two values it can write.
+          tag="$(cat dist-tag.txt)"
+          if [[ "$tag" != "latest" && "$tag" != "next" ]]; then
+            echo "::error::Unexpected dist-tag"
+            exit 1
+          fi
+          npm stage publish ./package.tgz --access public --tag "$tag"

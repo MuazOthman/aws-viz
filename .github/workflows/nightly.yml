@@ -1,0 +1,32 @@
+# Longer random tests, and the generated-output checks against the newest cfn-lint and AWS schemas.
+name: Nightly
+
+on:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  nightly:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: yarn
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: pip install --upgrade cfn-lint
+      - run: cfn-lint --update-specs
+      - run: yarn install --frozen-lockfile
+      - name: Random tests, many more cases
+        run: yarn test src/__tests__/properties
+        env:
+          FC_RUNS: 2000
+      - run: yarn build
+      - run: yarn check:output

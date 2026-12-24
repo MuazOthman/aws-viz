@@ -1,0 +1,11 @@
+{
+  "name": "aws-viz-plugin-example",
+  "version": "1.0.0",
+  "description": "A worked example of an aws-viz plugin: Amazon Location place indexes",
+  "main": "index.js",
+  "license": "MIT",
+  "keywords": ["aws-viz-plugin"],
+  "peerDependencies": {
+    "@muazothman/aws-viz": ">=0.1.0"
+  }
+}
