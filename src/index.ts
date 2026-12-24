@@ -22,6 +22,8 @@ export { parseLabel } from './core/labels';
 export { toLogicalId } from './core/names';
 export { readYaml, emitYaml } from './core/yaml/cfn';
 export { applyEdits } from './core/yaml/edit';
+export { applyDiagramEdits } from './core/diagram-edit';
+export { diffModels, formatModelDiff } from './core/diff';
 
 // ---- File access ----------------------------------------------------------------------------
 export { planProject, loadConfig, findDiagrams, ProjectError } from './node/project';

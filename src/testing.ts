@@ -73,7 +73,7 @@ export function drawio(pages: TestPage | TestPage[]): string {
     });
     (page.edges ?? []).forEach((e, n) => {
       const ends = `${e.from !== undefined ? ` source="${esc(e.from)}"` : ''}${e.to !== undefined ? ` target="${esc(e.to)}"` : ''}`;
-      cells.push(cellXml(e.id ?? `e${n + 1}`, e.label ?? '', `style="edgeStyle=orthogonalEdgeStyle;html=1;" edge="1" parent="1"${ends}`, e.props, '<mxGeometry relative="1" as="geometry"/>'));
+      cells.push(cellXml(e.id ?? `e${n + 1}`, (e.label ?? '').replace(/\n/g, '<br>'), `style="edgeStyle=orthogonalEdgeStyle;html=1;" edge="1" parent="1"${ends}`, e.props, '<mxGeometry relative="1" as="geometry"/>'));
     });
     return `<diagram id="${esc(page.id ?? `page${i + 1}`)}" name="${esc(page.name ?? `Page-${i + 1}`)}"><mxGraphModel><root>${cells.join('')}</root></mxGraphModel></diagram>`;
   });
@@ -106,4 +106,17 @@ export function memoryProject(files: Record<string, string>, config: unknown = u
     },
   };
   return project;
+}
+
+/** Rewrites an uncompressed draw.io file the way draw.io stores compressed pages. */
+export function compressDrawio(text: string, markAttribute = true): string {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const pako = require('pako') as typeof import('pako');
+  const out = text.replace(/(<diagram\b[^>]*>)([\s\S]*?)(<\/diagram>)/g, (_m, open: string, body: string, close: string) => {
+    const deflated = pako.deflateRaw(new TextEncoder().encode(encodeURIComponent(body)));
+    let binary = '';
+    for (const b of deflated) binary += String.fromCharCode(b);
+    return `${open}${btoa(binary)}${close}`;
+  });
+  return markAttribute ? out.replace('<mxfile ', '<mxfile compressed="true" ') : out;
 }

@@ -136,6 +136,13 @@ function readGeometry(cell: Node): { bounds?: Rect; relative: boolean; points?: 
   return { bounds, relative, points };
 }
 
+/** draw.io stores labels as HTML when `html=1`; otherwise they are plain text whose line breaks matter. */
+function labelText(raw: string | undefined, style: Record<string, string>): string {
+  if (raw === undefined) return '';
+  if (style['html'] === '1' || /<[a-zA-Z!/]/.test(raw)) return extractInnerText(raw);
+  return raw.replace(/\r\n?/g, '\n').trim();
+}
+
 function readCells(root: Node): Cell[] {
   interface Raw {
     cell: Cell;
@@ -163,7 +170,7 @@ function readCells(root: Node): Cell[] {
     const cell: Cell = {
       id,
       type,
-      label: extractInnerText(attr(wrapper, 'label') ?? attr(mx, 'value')),
+      label: labelText(attr(wrapper, 'label') ?? attr(mx, 'value'), style),
       style,
       styleText,
       properties,

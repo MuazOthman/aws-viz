@@ -39,7 +39,7 @@ export function projectOptions(ctx: CommandContext): ProjectOptions {
 }
 
 export function exitCodeFor(p: Plan): number {
-  if (p.changeSet.diagnostics.some((d) => d.severity === 'error')) return EXIT.problems;
+  if (p.changeSet.diagnostics.some((d) => d.severity === 'error' && d.code !== 'AVZ402')) return EXIT.problems;
   if (p.changeSet.conflicts.length > 0) return EXIT.conflicts;
   return EXIT.ok;
 }
