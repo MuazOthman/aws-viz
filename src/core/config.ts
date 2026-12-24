@@ -31,6 +31,10 @@ export interface Config {
   cors: boolean;
   /** Lambda Insights layer version to add to every function, or false for none. */
   lambdaInsightsLayerVersion: number | false;
+  /** Add CloudWatch alarms and a dashboard for functions and queues. */
+  alarms: boolean;
+  /** ARN of an SNS topic that alarms notify. */
+  alarmTopic?: string;
   defaults: Record<string, Record<string, unknown>>;
   environments: Record<string, EnvironmentConfig>;
   legacy: LegacyOptions;
@@ -71,6 +75,7 @@ export function defaultConfig(): Config {
     handlers: { language: 'typescript', directory: 'src/handlers' },
     cors: true,
     lambdaInsightsLayerVersion: false,
+    alarms: false,
     defaults: {},
     environments: {},
     legacy: {},
@@ -124,6 +129,8 @@ const KNOWN_KEYS = [
   'build',
   'cors',
   'lambdaInsightsLayerVersion',
+  'alarms',
+  'alarmTopic',
   'defaults',
   'environments',
   'legacy',
@@ -165,6 +172,8 @@ export function normaliseConfig(input: unknown, diagnostics?: Diagnostics, file 
   if (typeof raw['lambdaInsightsLayerVersion'] === 'number' || raw['lambdaInsightsLayerVersion'] === false) {
     config.lambdaInsightsLayerVersion = raw['lambdaInsightsLayerVersion'];
   }
+  if (typeof raw['alarms'] === 'boolean') config.alarms = raw['alarms'];
+  if (typeof raw['alarmTopic'] === 'string') config.alarmTopic = raw['alarmTopic'];
   if (isPlainObject(raw['defaults'])) {
     for (const [kind, values] of Object.entries(raw['defaults'])) {
       if (isPlainObject(values)) config.defaults[kind] = values;

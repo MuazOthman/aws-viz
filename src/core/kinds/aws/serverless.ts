@@ -31,6 +31,7 @@ const lambdaFunction = defineKind({
     concurrency: { type: 'number', integer: true, min: 0, doc: 'Reserved concurrency.', example: '10' },
     architecture: { type: 'string', enum: ['x86_64', 'arm64'], doc: 'Processor architecture.', example: 'arm64' },
     env: { type: 'map', doc: 'Environment variables, written as env.NAME=value.', example: 'env.LOG_LEVEL=debug' },
+    alarm: { type: 'map', doc: 'Alarm thresholds, or off, when alarms are turned on in the config. Function: alarm.errors, alarm.throttles, alarm.duration (20s or 80%). Queue: alarm.age (10m), alarm.dlq (messages).', example: 'alarm.errors=5' },
   },
   validate(r, ctx) {
     const runtime = runtimeOf(r, ctx.config);
@@ -283,6 +284,7 @@ const queue = defineKind({
     dlq: { type: 'booleanOrName', doc: 'true creates a dead-letter queue; a name uses that queue.', example: 'true' },
     maxReceives: { type: 'number', integer: true, min: 1, max: 1000, default: 5, doc: 'Deliveries before a message goes to the dead-letter queue.' },
     retention: { type: 'duration', min: 60, max: 1209600, doc: 'How long messages are kept.', example: '14d' },
+    alarm: { type: 'map', doc: 'Alarm thresholds, or off, when alarms are turned on in the config. Function: alarm.errors, alarm.throttles, alarm.duration (20s or 80%). Queue: alarm.age (10m), alarm.dlq (messages).', example: 'alarm.errors=5' },
   },
   refSub: (r) => `\${${r.logicalId}}`,
   infer(r, ctx) {

@@ -199,6 +199,8 @@ const COMMON = ['logicalId', 'description', 'external', 'tags', 'cost'];
       build: { enum: ['esbuild', 'webpack'], description: 'How TypeScript handlers are bundled. Projects made with aws-viz 0.0.x keep webpack.' },
       cors: { type: 'boolean', description: 'Configure CORS on the HTTP API. Default: true.' },
       lambdaInsightsLayerVersion: { type: ['integer', 'boolean'], description: 'Version of the Lambda Insights layer to add to every function, or false for none.' },
+      alarms: { type: 'boolean', description: 'Add CloudWatch alarms and a dashboard for functions and queues. Default: false.' },
+      alarmTopic: { type: 'string', description: 'ARN of an SNS topic that the alarms notify.' },
       defaults,
       environments: {
         type: 'object',

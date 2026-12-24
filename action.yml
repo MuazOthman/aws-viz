@@ -1,0 +1,166 @@
+# aws-viz for pull requests: shows what a change to the diagram does, and checks it.
+#
+# Use:  - uses: MuazOthman/aws-viz@v1
+# See action/README.md and examples/workflows/ for whole workflows, including the one that is safe
+# for pull requests from forks.
+#
+# Rule for this file: values from `inputs` and `github` reach shell steps only through `env:`,
+# never written into a `run:` script. A test checks it (src/__tests__/action.spec.ts).
+name: aws-viz
+description: Comment on a pull request with what a change to a draw.io diagram does to the AWS application, and check it.
+author: Muaz Othman
+branding:
+  icon: git-pull-request
+  color: orange
+
+inputs:
+  working-directory:
+    description: Folder of the aws-viz project, relative to the repository root.
+    default: '.'
+  base-ref:
+    description: The commit the pull request is compared with.
+    default: ${{ github.event.pull_request.base.sha }}
+  fail-on:
+    description: >-
+      What fails the check, separated by commas: errors, warnings, new-findings, stale, stateful-removal.
+      Or none.
+    default: errors,stale,stateful-removal
+  version:
+    description: Version of the npm package @muazothman/aws-viz to run, such as 1.2.3.
+    # OWNER: set this to the version being released before you move the v1 tag, so that the action
+    # and the package it runs always match. 0.0.0 is a placeholder that the action refuses.
+    default: '0.0.0'
+  comment:
+    description: >-
+      'true' to create or update the comment on the pull request. Needs `pull-requests: write`, so it only
+      works for pull requests from the same repository. For forks, set 'false' and use the two workflows in
+      examples/workflows/aws-viz-pr.yml.
+    default: 'true'
+  labels:
+    description: Labels on the pull request, as a JSON list. The label allow-remove approves removing stateful resources.
+    default: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+  approval-label:
+    description: Name of the label that approves removing stateful resources.
+    default: allow-remove
+  artifact-name:
+    description: Name of the artifact that holds comment.md, report.html, result.json and pr-number.txt.
+    default: aws-viz-report
+  node-version:
+    description: Version of Node.js to install.
+    default: '22'
+  github-token:
+    description: Token used to write the comment.
+    default: ${{ github.token }}
+
+outputs:
+  conclusion:
+    description: success or failure.
+    value: ${{ steps.report.outputs.conclusion }}
+  report-dir:
+    description: Folder with comment.md, report.html and result.json.
+    value: ${{ steps.report.outputs.report-dir }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v7
+      with:
+        node-version: ${{ inputs.node-version }}
+        package-manager-cache: false
+
+    - name: Make the report
+      id: report
+      shell: bash
+      env:
+        AWS_VIZ_VERSION: ${{ inputs.version }}
+        AWS_VIZ_WORKDIR: ${{ inputs.working-directory }}
+        AWS_VIZ_BASE: ${{ inputs.base-ref }}
+        AWS_VIZ_FAIL_ON: ${{ inputs.fail-on }}
+        AWS_VIZ_LABELS: ${{ inputs.labels }}
+        AWS_VIZ_APPROVAL_LABEL: ${{ inputs.approval-label }}
+        AWS_VIZ_PR_NUMBER: ${{ github.event.pull_request.number }}
+        # The package needs no install scripts; none are run.
+        npm_config_ignore_scripts: 'true'
+        npm_config_update_notifier: 'false'
+        npm_config_fund: 'false'
+      run: |
+        set -euo pipefail
+        fail() { echo "::error title=aws-viz::$1"; exit 1; }
+
+        if [[ ! "$AWS_VIZ_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ || "$AWS_VIZ_VERSION" == "0.0.0" ]]; then
+          fail "The input 'version' must be a published version of @muazothman/aws-viz, such as 1.2.3."
+        fi
+        if [[ -z "$AWS_VIZ_BASE" || "$AWS_VIZ_BASE" == -* || ! "$AWS_VIZ_BASE" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+          fail "The input 'base-ref' is not a commit, branch or tag. On events other than pull_request, set it."
+        fi
+
+        workspace="$(cd -- "$GITHUB_WORKSPACE" && pwd -P)"
+        project="$(cd -- "$workspace" && cd -- "$AWS_VIZ_WORKDIR" && pwd -P)" || fail "The input 'working-directory' is not a folder of the repository."
+        case "$project/" in
+          "$workspace"/*) ;;
+          *) fail "The input 'working-directory' is outside the repository." ;;
+        esac
+        if [[ "$project" == *$'\n'* ]]; then fail "The input 'working-directory' has a line break in its name."; fi
+
+        # actions/checkout fetches one commit by default; the base is needed too.
+        if ! git -C "$project" cat-file -e "${AWS_VIZ_BASE}^{commit}" 2>/dev/null; then
+          git -C "$project" fetch --quiet --no-tags --depth=1 origin "$AWS_VIZ_BASE" || true
+        fi
+
+        out=".aws-viz-report"
+        args=(ci report "--cwd=$project" "--base=$AWS_VIZ_BASE" "--out=$out")
+        if [[ -n "$AWS_VIZ_FAIL_ON" ]]; then args+=("--fail-on=$AWS_VIZ_FAIL_ON"); fi
+        if [[ -n "$AWS_VIZ_LABELS" && "$AWS_VIZ_LABELS" != "null" ]]; then args+=("--labels=$AWS_VIZ_LABELS"); fi
+        if [[ -n "$AWS_VIZ_APPROVAL_LABEL" ]]; then args+=("--approval-label=$AWS_VIZ_APPROVAL_LABEL"); fi
+
+        # npm is run outside the checkout, so that an .npmrc in the pull request is not read.
+        cd -- "$RUNNER_TEMP"
+        set +e
+        npx --yes "@muazothman/aws-viz@${AWS_VIZ_VERSION}" "${args[@]}"
+        code=$?
+        set -e
+
+        # The number of the pull request travels with the report, for the workflow that comments.
+        report="${project:?}/${out:?}"
+        if [[ -d "$report" && ! -L "$report" ]]; then
+          rm -f -- "${report:?}/pr-number.txt"
+          if [[ "$AWS_VIZ_PR_NUMBER" =~ ^[0-9]+$ ]]; then printf '%s\n' "$AWS_VIZ_PR_NUMBER" > "$report/pr-number.txt"; fi
+          if [[ -f "$report/comment.md" && ! -L "$report/comment.md" ]]; then
+            cat -- "$report/comment.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+        fi
+
+        {
+          echo "exit-code=$code"
+          echo "report-dir=$report"
+          if [[ "$code" == "0" ]]; then echo "conclusion=success"; else echo "conclusion=failure"; fi
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Keep the report
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ steps.report.outputs.report-dir }}
+        # The folder's name starts with a dot.
+        include-hidden-files: true
+        if-no-files-found: warn
+
+    - name: Comment on the pull request
+      # Only for pull requests from this repository: a fork's token cannot write, and must not.
+      if: ${{ inputs.comment == 'true' && github.event.pull_request.number && github.event.pull_request.head.repo.full_name == github.repository }}
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        ARTIFACT_DIR: ${{ steps.report.outputs.report-dir }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+      run: node "$GITHUB_ACTION_PATH/action/post-comment.js"
+
+    - name: Result of the check
+      shell: bash
+      env:
+        AWS_VIZ_EXIT_CODE: ${{ steps.report.outputs.exit-code }}
+      run: |
+        if [[ "$AWS_VIZ_EXIT_CODE" != "0" ]]; then
+          echo "aws-viz: the check failed. The reasons are in the job summary and in the comment."
+          exit 1
+        fi

@@ -1,0 +1,50 @@
+# The second half of the design for pull requests from forks: posts a report that another workflow made.
+#
+# Use it in a `workflow_run` workflow (examples/workflows/aws-viz-pr.yml), after downloading the artifact:
+#   - uses: MuazOthman/aws-viz/action/post-comment@v1
+#     with:
+#       artifact-dir: ${{ runner.temp }}/aws-viz-report
+#       expected-head-sha: ${{ github.event.workflow_run.head_sha }}
+#
+# It never checks out or runs anything from the pull request. The artifact is read as data and checked:
+# see action/post-comment.js.
+name: aws-viz post comment
+description: Create or update the aws-viz comment on a pull request from a report that another workflow run made.
+author: Muaz Othman
+
+inputs:
+  artifact-dir:
+    description: Folder the report artifact was downloaded to. It holds comment.md and pr-number.txt.
+    required: true
+  expected-head-sha:
+    description: >-
+      Head commit of the workflow run that made the report (github.event.workflow_run.head_sha). The comment
+      is only posted on a pull request whose head is this commit.
+    required: true
+  untrusted:
+    description: "'true' (the default) when the report may come from a fork: a line says so, and @names in it are made inert."
+    default: 'true'
+  github-token:
+    description: 'Token with `pull-requests: write`.'
+    default: ${{ github.token }}
+  node-version:
+    description: Version of Node.js to install.
+    default: '22'
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v7
+      with:
+        node-version: ${{ inputs.node-version }}
+        package-manager-cache: false
+    - name: Post the comment
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        ARTIFACT_DIR: ${{ inputs.artifact-dir }}
+        EXPECTED_HEAD_SHA: ${{ inputs.expected-head-sha }}
+        UNTRUSTED: ${{ inputs.untrusted }}
+        # Never taken from the environment of the job: the number comes from the artifact and is checked.
+        PR_NUMBER: ''
+      run: node "$GITHUB_ACTION_PATH/../post-comment.js"

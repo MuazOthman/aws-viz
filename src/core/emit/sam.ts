@@ -5,6 +5,7 @@ import { Diagnostics } from '../diagnostics';
 import type { Catalog } from '../kinds/registry';
 import { DEFAULT_MEMORY, DEFAULT_TIMEOUT, FUNCTION } from '../kinds/aws/helpers';
 import { AppModel } from '../model';
+import { alarmResources } from '../ops/alarms';
 import { parseDuration } from '../settings';
 import { clone, isPlainObject } from '../util';
 import { Template, TemplateBuilder } from './template';
@@ -56,6 +57,15 @@ export function emitSam(model: AppModel, config: Config, catalog: Catalog, diagn
     rule?.emit?.sam?.(c, ctx);
   }
   for (const c of model.containers) catalog.kind(c.kind)?.emitContainer?.sam?.(c, ctx);
+  if (config.alarms) {
+    const d = config.defaults[FUNCTION] ?? {};
+    const dt = typeof d['timeout'] === 'string' ? parseDuration(d['timeout']) : d['timeout'];
+    const options = { ...(typeof dt === 'number' ? { defaultTimeout: dt } : {}), ...(config.alarmTopic ? { topicArn: config.alarmTopic } : {}) };
+    for (const a of alarmResources(model, catalog, options)) {
+      if (a.ownerId !== undefined) t.resource(a.ownerId, a.logicalId, a.body);
+      else t.merge(['Resources', a.logicalId], a.body);
+    }
+  }
   if (!isPlainObject(t.template['Resources'])) t.merge(['Resources'], {});
   return { template: t.template, owners: t.owners };
 }

@@ -41,6 +41,9 @@ export type { ImportResult } from './core/import';
 export { detectDrift, formatDriftReport, DRIFT_WORKFLOW } from './core/drift';
 export type { DriftReport } from './core/drift';
 
+export { buildPrComment, decideCheck, annotations, formatAnnotations, COMMENT_MARKER } from './core/report';
+export { pipelineTemplate, OIDC_TRUST_POLICY, PIPELINE_EXPLANATION, emitAlarms, alarmResources } from './core/ops';
+
 // ---- File access ----------------------------------------------------------------------------
 export { planProject, loadConfig, findDiagrams, ProjectError } from './node/project';
 export { applyPlan, ApplyError } from './node/apply';
