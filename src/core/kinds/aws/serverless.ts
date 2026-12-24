@@ -3,6 +3,7 @@ import { Connection, Resource } from '../../model';
 import { cleanString } from '../../names';
 import { parseHttpRoute } from '../../labels';
 import { clone, isPlainObject, shortHash } from '../../util';
+import { busRuleId, s3DeliveryStatement } from './common';
 import { ConnectionRule, defineConnection, defineKind, EmitContext, KindDefinition, ModelContext, Plugin } from '../registry';
 import {
   BUCKET, BUS, CLIENT, ENDPOINT, FUNCTION, QUEUE, SCHEDULE, TABLE, TOPIC,
@@ -242,7 +243,12 @@ function queuePolicyStatements(q: Resource, ctx: ModelContext): Array<Record<str
   for (const c of ctx.incoming(q)) {
     const from = ctx.resource(c.from);
     if (from.kind === TOPIC) allow('sns.amazonaws.com', ctx.arnSub(from));
-    if (from.kind === BUCKET) allow('s3.amazonaws.com', ctx.arnSub(from));
+    if (from.kind === BUCKET) {
+      // Not the bucket's ARN: the bucket depends on this policy, so naming it here would be circular.
+      const st = s3DeliveryStatement('sqs:SendMessage', { 'Fn::GetAtt': [q.logicalId, 'Arn'] });
+      if (!statements.some((x) => JSON.stringify(x) === JSON.stringify(st))) statements.push(st);
+    }
+    if (from.kind === BUS) allow('events.amazonaws.com', `\${${busRuleId(ctx, c)}.Arn}`);
   }
   // Rules that use this queue as their dead-letter queue.
   for (const c of ctx.model.connections) {
@@ -457,7 +463,7 @@ const schedule = defineKind({
   stateful: false,
   virtual: true,
   legacyType: 'Schedule',
-  shapes: ['mxgraph.aws4.event_time_based', { resIcon: 'mxgraph.aws4.eventbridge_scheduler' }],
+  shapes: ['mxgraph.aws4.event_time_based', 'mxgraph.aws4.eventbridge_scheduler'],
   settings: {
     expression: { type: 'string', pattern: '^(rate|cron|at)\\(.+\\)$', doc: 'When to run.', example: 'rate(5 minutes)' },
     timezone: { type: 'string', doc: 'Time zone for cron expressions.', example: 'Asia/Dubai' },

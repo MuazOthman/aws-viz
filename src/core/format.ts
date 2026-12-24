@@ -18,7 +18,7 @@ const KIND_WORDS: Record<string, string> = {
 };
 
 export function kindWord(kind: string, catalog?: Catalog): string {
-  return KIND_WORDS[kind] ?? catalog?.kind(kind)?.title.toLowerCase() ?? kind;
+  return KIND_WORDS[kind] ?? catalog?.kind(kind)?.title.toLowerCase() ?? kind.slice(kind.lastIndexOf('.') + 1);
 }
 
 function short(v: unknown): string {

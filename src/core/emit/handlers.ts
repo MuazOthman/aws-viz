@@ -276,6 +276,15 @@ function describe(ctx: ModelContext, fn: Resource) {
     const envName = `${r.logicalId}${s.env}`;
     if (!targets.some((x) => x.envName === envName)) targets.push({ c, r, envName, prop: toCamelCase(envName), service: s.service });
   }
+  // An arrow into the function from something it reads, rather than is invoked by (a secret, a parameter).
+  for (const c of ctx.incoming(fn)) {
+    const r = ctx.resource(c.from);
+    const sdk = ctx.kindOf(r).sdk;
+    if (!sdk || ctx.catalog.rule(r.kind, fn.kind)?.trigger || triggerOf(c, r)) continue;
+    const s = serviceOf(ctx, r)!;
+    const envName = `${r.logicalId}${s.env}`;
+    if (!targets.some((x) => x.envName === envName)) targets.push({ c, r, envName, prop: toCamelCase(envName), service: s.service });
+  }
   return { triggers, targets, sockets };
 }
 

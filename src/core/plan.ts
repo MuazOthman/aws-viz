@@ -77,11 +77,13 @@ function grantsFromBase(base: Record<string, unknown>, owners: (logicalId: strin
         grants.push({ principal: owners(path[1]) ?? path[1], actions: [String(policy)], resources: [] });
         continue;
       }
-      if (!Array.isArray(policy['Statement'])) {
+      // A function's policy is a statement list; a role's inline policy wraps one in PolicyDocument.
+      const document = isPlainObject(policy['PolicyDocument']) ? policy['PolicyDocument'] : policy;
+      if (!Array.isArray(document['Statement'])) {
         grants.push({ principal: owners(path[1]) ?? path[1], actions: [Object.keys(policy)[0]], resources: [JSON.stringify(Object.values(policy)[0])] });
         continue;
       }
-      for (const st of policy['Statement'] as Array<Record<string, unknown>>) {
+      for (const st of document['Statement'] as Array<Record<string, unknown>>) {
         grants.push({
           principal: owners(path[1]) ?? path[1],
           actions: ([] as unknown[]).concat(st['Action'] ?? []).map(String),

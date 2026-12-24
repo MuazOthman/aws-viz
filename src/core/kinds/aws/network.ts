@@ -6,6 +6,9 @@ import { FUNCTION, grant, setEnv, tagsOf } from './helpers';
 export const VPC = 'aws.vpc';
 export const SUBNET = 'aws.vpc.subnet';
 export const DATABASE = 'aws.rds.cluster';
+/** Defined in ecs.ts. Named here because the VPC builds the subnets, routes and endpoints they need. */
+export const ECS_SERVICE = 'aws.ecs.service';
+export const LOAD_BALANCER = 'aws.elb.loadbalancer';
 
 /** The VPC a resource is drawn inside, looking through subnets and groups. */
 export function vpcOf(r: Resource | Container, ctx: ModelContext): Container | undefined {
@@ -18,15 +21,42 @@ export function vpcOf(r: Resource | Container, ctx: ModelContext): Container | u
 }
 
 const members = (vpc: Container, ctx: ModelContext, kind?: string) => ctx.model.resources.filter((r) => (!kind || r.kind === kind) && vpcOf(r, ctx)?.id === vpc.id);
-const vpcId = (vpc: Container) => vpc.logicalId || 'Vpc';
-const isExternal = (vpc: Container) => typeof vpc.settings['external'] === 'string' && vpc.settings['external'] !== '';
+export const vpcId = (vpc: Container) => vpc.logicalId || 'Vpc';
+export const isExternal = (vpc: Container) => typeof vpc.settings['external'] === 'string' && vpc.settings['external'] !== '';
+const idList = (text: unknown) => String(text ?? '').split(',').map((s) => s.trim()).filter(Boolean);
 
-function subnetIds(vpc: Container): unknown[] {
-  if (isExternal(vpc)) return String(vpc.settings['subnets'] ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+/** The private subnets of a VPC: references to the ones it creates, or the IDs given for one that already exists. */
+export function subnetIds(vpc: Container): unknown[] {
+  if (isExternal(vpc)) return idList(vpc.settings['subnets']);
   const count = Number(vpc.settings['azs'] ?? 2);
   return Array.from({ length: count }, (_, i) => ({ Ref: `${vpcId(vpc)}PrivateSubnet${i + 1}` }));
 }
-const vpcRef = (vpc: Container): unknown => (isExternal(vpc) ? vpc.settings['external'] : { Ref: vpcId(vpc) });
+/** The public subnets of a VPC. A VPC aws-viz creates has two, in two availability zones, when a public load balancer is inside it. */
+export function publicSubnetIds(vpc: Container): unknown[] {
+  if (isExternal(vpc)) return idList(vpc.settings['publicSubnets']);
+  return [{ Ref: `${vpcId(vpc)}PublicSubnet` }, { Ref: `${vpcId(vpc)}PublicSubnet2` }];
+}
+export const vpcRef = (vpc: Container): unknown => (isExternal(vpc) ? vpc.settings['external'] : { Ref: vpcId(vpc) });
+
+/**
+ * What must exist before a Fargate task in this VPC can start: its subnets' routes, and the way out to the
+ * image registry and the log service. Without these as `DependsOn`, the first deployment can fail and roll back.
+ */
+export function fargateDependencies(vpc: Container): string[] {
+  if (isExternal(vpc)) return [];
+  const id = vpcId(vpc);
+  const associations = Array.from({ length: Number(vpc.settings['azs'] ?? 2) }, (_, i) => `${id}PrivateSubnet${i + 1}Association`);
+  const wayOut = vpc.settings['nat'] === true ? [`${id}PrivateRoute`] : [`${id}EcrApiEndpoint`, `${id}EcrDkrEndpoint`, `${id}LogsEndpoint`, `${id}S3Endpoint`];
+  return [...associations, ...wayOut].sort();
+}
+/** What must exist before a public load balancer in this VPC can be created: the route to the internet gateway. */
+export function publicDependencies(vpc: Container): string[] {
+  if (isExternal(vpc)) return [];
+  const id = vpcId(vpc);
+  return [`${id}PublicRoute`, `${id}PublicSubnet2Association`, `${id}PublicSubnetAssociation`];
+}
+const isPublicLoadBalancer = (r: Resource) => r.kind === LOAD_BALANCER && r.settings['public'] !== false && !r.settings['external'];
+const isFargateService = (r: Resource) => r.kind === ECS_SERVICE && !r.settings['external'];
 export const securityGroupOf = (r: Resource) => `${r.logicalId}SecurityGroup`;
 
 /** AWS services reached through an interface endpoint when the VPC has no NAT gateway, by IAM action prefix. */
@@ -43,6 +73,8 @@ const INTERFACE_ENDPOINTS: Record<string, string> = {
   bedrock: 'bedrock-runtime',
 };
 const GATEWAY_ENDPOINTS: Record<string, string> = { s3: 's3', dynamodb: 'dynamodb' };
+/** What a Fargate task needs to start without a NAT gateway: its image (ECR, whose layers are in S3) and its log stream. */
+const FARGATE_ENDPOINTS = ['ecr.api', 'ecr.dkr', 'logs'];
 
 function servicesUsed(vpc: Container, ctx: ModelContext): string[] {
   const inside = new Set(members(vpc, ctx).map((r) => r.id));
@@ -63,10 +95,14 @@ const vpc = defineKind({
     azs: { type: 'number', integer: true, min: 1, max: 3, default: 2, doc: 'How many availability zones get a private subnet.' },
     nat: { type: 'boolean', default: false, doc: 'true adds a NAT gateway for internet access. false reaches AWS services through VPC endpoints instead.' },
     subnets: { type: 'string', doc: 'With external: the IDs of the subnets to use, separated by commas.', example: 'subnet-0a1,subnet-0b2' },
+    publicSubnets: { type: 'string', doc: 'With external: the IDs of the public subnets, in two availability zones, for a public load balancer.', example: 'subnet-0c3,subnet-0d4' },
   },
   validateContainer(c, ctx) {
     if (isExternal(c) && subnetIds(c).length === 0) {
       ctx.diagnostics.add({ code: 'AVZ203', message: `VPC '${c.label}' is marked external but has no subnets.`, hint: "Set the property subnets to the IDs of its private subnets, for example subnets=subnet-0a1,subnet-0b2.", shapes: c.shapes });
+    }
+    if (isExternal(c) && publicSubnetIds(c).length < 2 && members(c, ctx).some(isPublicLoadBalancer)) {
+      ctx.diagnostics.add({ code: 'AVZ203', message: `VPC '${c.label}' is marked external and holds a public load balancer, but has no public subnets in two availability zones.`, hint: 'Set the property publicSubnets to the IDs of two public subnets, for example publicSubnets=subnet-0c3,subnet-0d4.', shapes: c.shapes });
     }
   },
   emitContainer: {
@@ -96,7 +132,11 @@ const vpc = defineKind({
         });
         res(`${id}PrivateSubnet${i + 1}Association`, { Type: 'AWS::EC2::SubnetRouteTableAssociation', Properties: { SubnetId: { Ref: `${id}PrivateSubnet${i + 1}` }, RouteTableId: { Ref: `${id}PrivateRouteTable` } } });
       }
-      const used = servicesUsed(c, ctx);
+      // A public load balancer needs public subnets in two availability zones.
+      const publicLoadBalancer = inside.some(isPublicLoadBalancer);
+      // Fargate tasks pull their image and write logs before any of their own code runs.
+      const fargate = inside.some(isFargateService);
+      const used = fargate && !nat ? uniq([...servicesUsed(c, ctx), 's3']).sort() : servicesUsed(c, ctx);
       // Gateway endpoints cost nothing, so S3 and DynamoDB always go through them.
       for (const prefix of used.filter((p) => p in GATEWAY_ENDPOINTS)) {
         const service = GATEWAY_ENDPOINTS[prefix];
@@ -105,20 +145,33 @@ const vpc = defineKind({
           Properties: { VpcEndpointType: 'Gateway', VpcId: { Ref: id }, ServiceName: { 'Fn::Sub': `com.amazonaws.\${AWS::Region}.${service}` }, RouteTableIds: [{ Ref: `${id}PrivateRouteTable` }] },
         });
       }
-      if (nat) {
+      const publicNetwork = () => {
         res(`${id}InternetGateway`, { Type: 'AWS::EC2::InternetGateway', Properties: { Tags: name('') } });
         res(`${id}InternetGatewayAttachment`, { Type: 'AWS::EC2::VPCGatewayAttachment', Properties: { VpcId: { Ref: id }, InternetGatewayId: { Ref: `${id}InternetGateway` } } });
         res(`${id}PublicSubnet`, { Type: 'AWS::EC2::Subnet', Properties: { VpcId: { Ref: id }, CidrBlock: cidr(7), AvailabilityZone: { 'Fn::Select': [0, { 'Fn::GetAZs': '' }] }, MapPublicIpOnLaunch: true, Tags: name('-public') } });
         res(`${id}PublicRouteTable`, { Type: 'AWS::EC2::RouteTable', Properties: { VpcId: { Ref: id }, Tags: name('-public') } });
         res(`${id}PublicRoute`, { Type: 'AWS::EC2::Route', DependsOn: [`${id}InternetGatewayAttachment`], Properties: { RouteTableId: { Ref: `${id}PublicRouteTable` }, DestinationCidrBlock: '0.0.0.0/0', GatewayId: { Ref: `${id}InternetGateway` } } });
         res(`${id}PublicSubnetAssociation`, { Type: 'AWS::EC2::SubnetRouteTableAssociation', Properties: { SubnetId: { Ref: `${id}PublicSubnet` }, RouteTableId: { Ref: `${id}PublicRouteTable` } } });
+      };
+      // The second public subnet exists only for load balancers, which must span two availability zones.
+      const secondPublicSubnet = () => {
+        res(`${id}PublicSubnet2`, { Type: 'AWS::EC2::Subnet', Properties: { VpcId: { Ref: id }, CidrBlock: cidr(6), AvailabilityZone: { 'Fn::Select': [1, { 'Fn::GetAZs': '' }] }, MapPublicIpOnLaunch: true, Tags: name('-public-2') } });
+        res(`${id}PublicSubnet2Association`, { Type: 'AWS::EC2::SubnetRouteTableAssociation', Properties: { SubnetId: { Ref: `${id}PublicSubnet2` }, RouteTableId: { Ref: `${id}PublicRouteTable` } } });
+      };
+      if (nat) {
+        publicNetwork();
         res(`${id}NatAddress`, { Type: 'AWS::EC2::EIP', DependsOn: [`${id}InternetGatewayAttachment`], Properties: { Domain: 'vpc' } });
         res(`${id}NatGateway`, { Type: 'AWS::EC2::NatGateway', Properties: { AllocationId: { 'Fn::GetAtt': [`${id}NatAddress`, 'AllocationId'] }, SubnetId: { Ref: `${id}PublicSubnet` }, Tags: name('') } });
         res(`${id}PrivateRoute`, { Type: 'AWS::EC2::Route', Properties: { RouteTableId: { Ref: `${id}PrivateRouteTable` }, DestinationCidrBlock: '0.0.0.0/0', NatGatewayId: { Ref: `${id}NatGateway` } } });
+        if (publicLoadBalancer) secondPublicSubnet();
         return;
       }
+      if (publicLoadBalancer) {
+        publicNetwork();
+        secondPublicSubnet();
+      }
       // Without a NAT gateway, each AWS service the functions call needs an interface endpoint.
-      const interfaces = used.filter((p) => p in INTERFACE_ENDPOINTS);
+      const interfaces = uniq([...used.filter((p) => p in INTERFACE_ENDPOINTS).map((p) => INTERFACE_ENDPOINTS[p]), ...(fargate ? FARGATE_ENDPOINTS : [])]);
       if (interfaces.length === 0) return;
       res(`${id}EndpointSecurityGroup`, {
         Type: 'AWS::EC2::SecurityGroup',
@@ -128,9 +181,8 @@ const vpc = defineKind({
           SecurityGroupIngress: [{ IpProtocol: 'tcp', FromPort: 443, ToPort: 443, CidrIp: { 'Fn::GetAtt': [id, 'CidrBlock'] } }],
         },
       });
-      for (const prefix of interfaces) {
-        const service = INTERFACE_ENDPOINTS[prefix];
-        const suffix = service.split('-').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join('');
+      for (const service of interfaces) {
+        const suffix = service.split(/[-.]/).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join('');
         res(`${id}${suffix}Endpoint`, {
           Type: 'AWS::EC2::VPCEndpoint',
           Properties: {
@@ -184,8 +236,8 @@ const database = defineKind({
       const postgres = r.settings['engine'] !== 'mysql';
       const port = postgres ? 5432 : 3306;
       ctx.t.resource(r.id, `${r.logicalId}SubnetGroup`, { Type: 'AWS::RDS::DBSubnetGroup', Properties: { DBSubnetGroupDescription: `Subnets for ${r.logicalId}`, SubnetIds: subnetIds(net) } });
-      // Only the functions with an arrow to the database may reach it.
-      const callers = ctx.incoming(r).map((c) => ctx.resource(c.from)).filter((f) => f.kind === FUNCTION && vpcOf(f, ctx)?.id === net.id);
+      // Only the functions and services with an arrow to the database may reach it.
+      const callers = ctx.incoming(r).map((c) => ctx.resource(c.from)).filter((f) => (f.kind === FUNCTION || f.kind === ECS_SERVICE) && vpcOf(f, ctx)?.id === net.id);
       ctx.t.resource(r.id, securityGroupOf(r), {
         Type: 'AWS::EC2::SecurityGroup',
         Properties: {
