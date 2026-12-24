@@ -295,7 +295,7 @@ function typescriptFor(ctx: ModelContext, fn: Resource, config: Config, out: Han
   const lambdaTypes = uniq(triggers.flatMap((t) => t.imports)).sort();
   const eventTypes = uniq(triggers.map((t) => t.type));
   const resultTypes = uniq(triggers.map((t) => t.result).filter((x): x is string => x !== undefined));
-  const services = uniq(targets.map((t) => t.service!));
+  const services = targets.map((t) => t.service!).filter((s, i, all) => all.findIndex((x) => x.client === s.client) === i);
   const needsS3Detail = eventTypes.some((t) => t.includes('S3ObjectDetail'));
 
   let g = HEADER;
@@ -352,7 +352,7 @@ function typescriptFor(ctx: ModelContext, fn: Resource, config: Config, out: Han
 function pythonFor(ctx: ModelContext, fn: Resource, config: Config, out: HandlerOutput): void {
   const { triggers, targets, sockets } = describe(ctx, fn);
   const dir = `${config.handlers.directory}/${fn.logicalId}`;
-  const services = uniq(targets.map((t) => t.service!));
+  const services = targets.map((t) => t.service!).filter((s, i, all) => all.findIndex((x) => x.client === s.client) === i);
   let g = PY_HEADER + 'from __future__ import annotations\n\nimport os\n';
   if (services.length + sockets.length > 0) g += '\nimport boto3\n';
   g += `\n\ndef require_env(name: str) -> str:\n    """Reads an environment variable that the template sets, and fails clearly if it is missing."""\n    value = os.environ.get(name)\n    if not value:\n        raise RuntimeError(f"Environment variable {name} is not set.")\n    return value\n`;
