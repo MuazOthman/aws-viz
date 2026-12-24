@@ -3,6 +3,7 @@ import type { Config } from './config';
 import { Diagnostics } from './diagnostics';
 import { emitHandlers, PROJECT_FILES } from './emit/handlers';
 import { emitSam } from './emit/sam';
+import { splitStacks } from './emit/stacks';
 import { applyEnvironments, configFor } from './environments';
 import type { Catalog } from './kinds/registry';
 import { FUNCTION, languageOf } from './kinds/aws/helpers';
@@ -188,6 +189,7 @@ export function plan(input: PlanInput): Plan {
     }
     applyEnvironments(sam.template, perEnvironment, diagnostics);
   }
+  const split = splitStacks(sam.template, sam.owners, model, config, diagnostics);
   const desired = flattenTemplate(sam.template);
 
   // ---- template.yaml ------------------------------------------------------------------------
@@ -308,6 +310,56 @@ export function plan(input: PlanInput): Plan {
       });
     }
   }
+  // ---- nested stacks: each has its own template file, merged the same way --------------------------
+  const stackFiles: Record<string, { text: string | undefined; next: string | undefined }> = {};
+  const stackBases: Record<string, Record<string, unknown>> = {};
+  for (const file of Object.keys(split.children).sort()) {
+    const text = read(file);
+    const parsedChild = text !== undefined ? readYaml(text) : undefined;
+    if (parsedChild && parsedChild.errors.length > 0) {
+      templateBroken = true;
+      diagnostics.add({ code: 'AVZ408', file, message: `${file} is not valid YAML (${parsedChild.errors[0]}), so nothing can be planned.` });
+      continue;
+    }
+    const childMerge = mergeTemplate({
+      base: lock?.stacks?.[file] ?? {},
+      current: parsedChild?.value,
+      desired: flattenTemplate(split.children[file]),
+      file,
+      keepResources,
+      ...(input.acceptDiagram ? { acceptDiagram: input.acceptDiagram } : {}),
+      ...(input.keepMine ? { keepMine: input.keepMine } : {}),
+    });
+    let next = text;
+    try {
+      if (text === undefined || text.trim() === '') next = emitYaml(split.children[file]);
+      else if (childMerge.edits.length > 0) next = applyEdits(text, childMerge.edits);
+    } catch (e) {
+      if (!(e instanceof EditError)) throw e;
+      templateBroken = true;
+      diagnostics.add({ code: 'AVZ408', file, message: `${file} could not be edited safely (${e.message}), so nothing was written.` });
+    }
+    stackFiles[file] = { text, next };
+    stackBases[file] = childMerge.newBase;
+    merge.changes.push(...childMerge.changes);
+    merge.conflicts.push(...childMerge.conflicts);
+  }
+  // Moving a stateful resource between stacks makes CloudFormation delete it and create an empty one.
+  const previousLocation: Record<string, string> = {};
+  for (const pointer of Object.keys(base)) if (pathOf(pointer)[0] === 'Resources') previousLocation[pathOf(pointer)[1]] = config.template;
+  for (const [file, values] of Object.entries(lock?.stacks ?? {})) for (const pointer of Object.keys(values)) if (pathOf(pointer)[0] === 'Resources') previousLocation[pathOf(pointer)[1]] = file;
+  for (const r of model.resources) {
+    const was = previousLocation[r.logicalId];
+    const now = split.location[r.logicalId];
+    if (!was || !now || was === now || !catalog.kind(r.kind)?.stateful || allowed(r.label, r.logicalId)) continue;
+    diagnostics.add({
+      code: 'AVZ404',
+      message: `'${r.label}' would move from ${was} to ${now}. CloudFormation would delete it and create an empty one in the other stack.`,
+      hint: `Leave it where it is, or confirm with --allow-remove ${r.logicalId} and move the data yourself.`,
+      shapes: r.shapes,
+    });
+  }
+
   for (const c of merge.conflicts) {
     const owner = pathOf(c.path)[0] === 'Resources' ? sam.owners[pathOf(c.path)[1]] : undefined;
     if (owner) c.resourceId = owner;
@@ -342,8 +394,9 @@ export function plan(input: PlanInput): Plan {
 
   // ---- permissions --------------------------------------------------------------------------
   const ownerOf = (logicalId: string) => sam.owners[logicalId] ?? Object.entries(lockResources).find(([, v]) => v.logicalId === logicalId)?.[0];
-  const before = grantsFromBase(base, ownerOf);
-  const after = grantsFromBase(merge.newBase, ownerOf).filter((g) => !keepResources.has(lockResources[g.principal]?.logicalId ?? ''));
+  const stackGrants = (stacks: Record<string, Record<string, unknown>> | undefined) => Object.values(stacks ?? {}).flatMap((values) => grantsFromBase(values, ownerOf));
+  const before = [...grantsFromBase(base, ownerOf), ...stackGrants(lock?.stacks)];
+  const after = [...grantsFromBase(merge.newBase, ownerOf), ...stackGrants(stackBases)].filter((g) => !keepResources.has(lockResources[g.principal]?.logicalId ?? ''));
   const beforeKeys = new Set(before.map(grantKey));
   const afterKeys = new Set(after.map(grantKey));
   const targetOf = new Map<string, Grant>();
@@ -374,6 +427,17 @@ export function plan(input: PlanInput): Plan {
   };
 
   if (!templateBroken && newTemplate !== undefined) put(config.template, newTemplate, 'shared', templateText);
+  for (const [file, f] of Object.entries(stackFiles)) if (!templateBroken && f.next !== undefined) put(file, f.next, 'shared', f.text);
+  // A nested stack that is no longer drawn loses its template file.
+  for (const file of Object.keys(lock?.stacks ?? {})) {
+    if (file in split.children || input.noRemove) continue;
+    const existing = read(file);
+    if (existing === undefined) continue;
+    deletes.push(file);
+    files.push({ path: file, op: 'delete', before: existing, owner: 'shared' });
+  }
+  if (Object.keys(stackBases).length > 0) newLock.stacks = stackBases;
+  else if (input.noRemove && lock?.stacks) newLock.stacks = lock.stacks;
 
   const handlers = emitHandlers(model, config, catalog);
   for (const path of Object.keys(handlers.generated).sort()) {

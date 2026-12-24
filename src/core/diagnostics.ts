@@ -76,6 +76,8 @@ export const CODES: Record<string, { severity: Severity; meaning: string }> = {
   AVZ542: { severity: 'warning', meaning: 'Nothing consumes this queue, topic or bus' },
   AVZ543: { severity: 'warning', meaning: 'Function has no trigger' },
   AVZ544: { severity: 'info', meaning: 'Function has too many responsibilities' },
+  AVZ701: { severity: 'warning', meaning: 'Usage value for the cost estimate could not be read' },
+  AVZ702: { severity: 'warning', meaning: 'Usage name is not known for this kind' },
 };
 
 export interface DiagnosticInput {

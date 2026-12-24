@@ -26,6 +26,8 @@ export interface LockFile {
   resources: Record<string, LockResource>;
   /** Template values that belong to no single resource: globals, parameters, outputs. */
   shared: { generated: Record<string, unknown> };
+  /** Values written to the templates of nested stacks, by file and then by JSON pointer. */
+  stacks?: Record<string, Record<string, unknown>>;
   files: Record<string, LockFileEntry>;
 }
 
@@ -90,6 +92,11 @@ export function parseLock(text: string | undefined, diagnostics?: Diagnostics): 
     }
   }
   if (isPlainObject(raw['shared']) && isPlainObject(raw['shared']['generated'])) lock.shared.generated = raw['shared']['generated'];
+  if (isPlainObject(raw['stacks'])) {
+    const stacks: Record<string, Record<string, unknown>> = {};
+    for (const [file, values] of Object.entries(raw['stacks'])) if (isPlainObject(values)) stacks[file] = values;
+    if (Object.keys(stacks).length > 0) lock.stacks = stacks;
+  }
   if (isPlainObject(raw['files'])) {
     for (const [path, value] of Object.entries(raw['files'])) {
       if (!isPlainObject(value)) continue;

@@ -30,6 +30,10 @@ export type { RenderOptions, MermaidOptions, HtmlReportInput, PageRef } from './
 export { review, REVIEW_RULES, formatReview, permissionDiff, formatPermissionDiff, permissionDiffMarkdown } from './core/review';
 export type { PermissionDiff } from './core/review';
 
+export { estimateCost, formatCost, costMarkdown, costOverlays, COST_USAGE } from './core/cost';
+export type { CostEstimate } from './core/cost';
+export { splitStacks } from './core/emit/stacks';
+
 // ---- File access ----------------------------------------------------------------------------
 export { planProject, loadConfig, findDiagrams, ProjectError } from './node/project';
 export { applyPlan, ApplyError } from './node/apply';

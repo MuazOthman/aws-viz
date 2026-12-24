@@ -1,0 +1,234 @@
+import type { Config } from '../config';
+import { Diagnostics } from '../diagnostics';
+import { AppModel, Container, Resource } from '../model';
+import { clone, isPlainObject } from '../util';
+import { Template } from './template';
+
+/**
+ * Splits one template into a parent and nested stacks, one for each box with `aws-viz.kind=stack`.
+ * A reference that crosses a stack boundary becomes a parameter of the stack that uses it, and an
+ * output of the stack that owns it. Everything else is left exactly as the emitters produced it.
+ */
+export interface SplitResult {
+  root: Template;
+  /** File name → template of a nested stack. */
+  children: Record<string, Template>;
+  /** Logical ID → file it is in. */
+  location: Record<string, string>;
+}
+
+export function stackFileName(rootFile: string, stackId: string): string {
+  const dot = rootFile.lastIndexOf('.');
+  return dot > 0 ? `${rootFile.slice(0, dot)}.${stackId}${rootFile.slice(dot)}` : `${rootFile}.${stackId}`;
+}
+
+function stackOf(r: Resource, model: AppModel): Container | undefined {
+  const byId = new Map(model.containers.map((c) => [c.id, c]));
+  let c = r.containerId ? byId.get(r.containerId) : undefined;
+  for (let depth = 0; c && depth < 20; depth++) {
+    if (c.kind === 'stack') return c;
+    c = c.parentId ? byId.get(c.parentId) : undefined;
+  }
+  return undefined;
+}
+
+interface Reference {
+  name: string;
+  attribute?: string;
+}
+
+/** Calls `visit` for every reference to a logical ID in `names`, and replaces it with what `visit` returns. */
+function rewrite(node: unknown, names: Set<string>, visit: (ref: Reference) => string | undefined, insideSub = false): unknown {
+  if (Array.isArray(node)) return node.map((x) => rewrite(x, names, visit));
+  if (!isPlainObject(node)) return node;
+  const keys = Object.keys(node);
+  if (keys.length === 1) {
+    const [key] = keys;
+    const value = node[key];
+    if (key === 'Ref' && typeof value === 'string' && names.has(value)) {
+      const to = visit({ name: value });
+      return to === undefined ? node : { Ref: to };
+    }
+    if (key === 'Fn::GetAtt') {
+      const [name, ...rest] = Array.isArray(value) ? (value as string[]) : String(value).split('.');
+      if (names.has(name)) {
+        const to = visit({ name, attribute: rest.join('.') });
+        return to === undefined ? node : { Ref: to };
+      }
+      return node;
+    }
+    if (key === 'Fn::Sub') {
+      const replaceIn = (text: string) =>
+        text.replace(/\$\{([A-Za-z0-9]+)(?:\.([A-Za-z0-9.]+))?\}/g, (whole, name: string, attribute?: string) => {
+          if (!names.has(name)) return whole;
+          const to = visit(attribute ? { name, attribute } : { name });
+          return to === undefined ? whole : `\${${to}}`;
+        });
+      if (typeof value === 'string') return { 'Fn::Sub': replaceIn(value) };
+      if (Array.isArray(value) && typeof value[0] === 'string') return { 'Fn::Sub': [replaceIn(value[0]), rewrite(value[1], names, visit)] };
+      return node;
+    }
+  }
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(node)) {
+    if (k === 'DependsOn' && !insideSub) {
+      const list = ([] as unknown[]).concat(v).filter((x) => typeof x !== 'string' || !names.has(x) || visit({ name: x, attribute: '#depends' }) !== undefined);
+      if (list.length > 0) out[k] = Array.isArray(v) ? list : list[0];
+      continue;
+    }
+    out[k] = rewrite(v, names, visit);
+  }
+  return out;
+}
+
+const parameterName = (ref: Reference) => `${ref.name}${(ref.attribute ?? '').replace(/[^A-Za-z0-9]/g, '')}`;
+const original = (ref: Reference): unknown => (ref.attribute ? { 'Fn::GetAtt': [ref.name, ref.attribute] } : { Ref: ref.name });
+
+export function splitStacks(template: Template, owners: Record<string, string>, model: AppModel, config: Config, diagnostics: Diagnostics): SplitResult {
+  const stacks = model.containers.filter((c) => c.kind === 'stack');
+  const result: SplitResult = { root: template, children: {}, location: {} };
+  const resources = (isPlainObject(template['Resources']) ? template['Resources'] : {}) as Record<string, Record<string, unknown>>;
+  for (const name of Object.keys(resources)) result.location[name] = config.template;
+  if (stacks.length === 0) return result;
+
+  const byId = new Map(model.resources.map((r) => [r.id, r]));
+  const stackIds = new Map<string, string>();
+  const taken = new Set(Object.keys(resources));
+  for (const s of [...stacks].sort((a, b) => (a.id < b.id ? -1 : 1))) {
+    let id = `${s.logicalId || 'Nested'}Stack`.replace(/StackStack$/, 'Stack');
+    for (let n = 2; taken.has(id); n++) id = `${s.logicalId}Stack${n}`;
+    taken.add(id);
+    stackIds.set(s.id, id);
+  }
+  const home = new Map<string, string | undefined>(); // logical ID → stack container id (undefined = parent)
+  for (const name of Object.keys(resources)) {
+    const owner = owners[name] ? byId.get(owners[name]) : undefined;
+    home.set(name, owner ? stackOf(owner, model)?.id : undefined);
+  }
+  const fail = (message: string, hint: string, on: string[]) => {
+    const shapes = on.flatMap((n) => (owners[n] ? byId.get(owners[n])?.shapes ?? [] : []));
+    diagnostics.add({ code: 'AVZ213', message, hint, shapes });
+  };
+  // SAM needs an HTTP API, or a bucket that triggers a function directly, in the same template as the function.
+  for (const [name, body] of Object.entries(resources)) {
+    if (body['Type'] !== 'AWS::Serverless::Function') continue;
+    const events = (isPlainObject(body['Properties']) && isPlainObject(body['Properties']['Events']) ? body['Properties']['Events'] : {}) as Record<string, Record<string, unknown>>;
+    for (const event of Object.values(events)) {
+      const props = (event['Properties'] ?? {}) as Record<string, unknown>;
+      const target = event['Type'] === 'HttpApi' ? props['ApiId'] : event['Type'] === 'S3' ? props['Bucket'] : undefined;
+      const needed = isPlainObject(target) && typeof target['Ref'] === 'string' ? target['Ref'] : undefined;
+      if (!needed || !(needed in resources) || home.get(needed) === home.get(name)) continue;
+      if (!owners[needed] && (home.get(needed) === undefined || home.get(needed) === home.get(name)) && !Object.entries(resources).some(([other, b]) => other !== name && home.get(other) !== home.get(name) && JSON.stringify(b).includes(`"Ref":"${needed}"`) && b['Type'] === 'AWS::Serverless::Function')) {
+        home.set(needed, home.get(name)); // The shared HTTP API moves in with its functions.
+        continue;
+      }
+      fail(
+        event['Type'] === 'HttpApi'
+          ? `HTTP routes are handled by functions in different stacks ('${name}' and others), but SAM needs an HTTP API and its functions in one template.`
+          : `'${needed}' triggers '${name}', which is in another stack, but SAM needs a bucket and the function it notifies in one template.`,
+        event['Type'] === 'HttpApi' ? 'Put all functions behind HTTP routes in the same stack box, or outside any.' : "Put them in the same stack box, or add via=eventbridge to the arrow so the event goes through EventBridge.",
+        [name, needed],
+      );
+    }
+  }
+
+  const all = new Set(Object.keys(resources));
+  const parameters = (isPlainObject(template['Parameters']) ? template['Parameters'] : {}) as Record<string, unknown>;
+  const childParams = new Map<string, Record<string, unknown>>(); // stack id → Parameters
+  const childInputs = new Map<string, Record<string, unknown>>(); // stack id → values passed by the parent
+  const childOutputs = new Map<string, Record<string, unknown>>();
+  const dependsOn = new Map<string, Set<string>>();
+  const ensure = <T>(map: Map<string, T>, key: string, make: () => T): T => map.get(key) ?? map.set(key, make()).get(key)!;
+  /** What the stack `to` (undefined = parent) writes to refer to `ref`, which lives in `from`. */
+  const exportFrom = (from: string, ref: Reference): unknown => {
+    const name = parameterName(ref);
+    ensure(childOutputs, from, (): Record<string, unknown> => ({}))[name] = { Value: original(ref) };
+    return { 'Fn::GetAtt': [stackIds.get(from)!, `Outputs.${name}`] };
+  };
+
+  const newResources: Record<string, Record<string, unknown>> = {};
+  const childResources = new Map<string, Record<string, unknown>>();
+  for (const [name, body] of Object.entries(resources)) {
+    const here = home.get(name);
+    const rewritten = rewrite(body, all, (ref) => {
+      const there = home.get(ref.name);
+      if (there === here) return undefined;
+      if (ref.attribute === '#depends') return here === undefined ? stackIds.get(there!) : undefined;
+      if (here === undefined) return undefined; // Parent references are rewritten below, as values rather than names.
+      const param = parameterName(ref);
+      ensure(childParams, here, (): Record<string, unknown> => ({}))[param] = { Type: 'String' };
+      ensure(childInputs, here, (): Record<string, unknown> => ({}))[param] = there === undefined ? original(ref) : exportFrom(there, ref);
+      if (there !== undefined) ensure(dependsOn, here, () => new Set()).add(there);
+      return param;
+    }) as Record<string, unknown>;
+    if (here === undefined) newResources[name] = rewritten;
+    else ensure(childResources, here, (): Record<string, unknown> => ({}))[name] = rewritten;
+  }
+  // The parent (resources and outputs) refers to things in nested stacks through their outputs.
+  const fromParent = (node: unknown): unknown => {
+    if (Array.isArray(node)) return node.map(fromParent);
+    if (!isPlainObject(node)) return node;
+    const keys = Object.keys(node);
+    if (keys.length === 1 && keys[0] === 'Ref' && typeof node['Ref'] === 'string' && home.get(node['Ref']) !== undefined) return exportFrom(home.get(node['Ref'])!, { name: node['Ref'] });
+    if (keys.length === 1 && keys[0] === 'Fn::GetAtt') {
+      const [name, ...rest] = Array.isArray(node['Fn::GetAtt']) ? (node['Fn::GetAtt'] as string[]) : String(node['Fn::GetAtt']).split('.');
+      if (home.get(name) !== undefined) return exportFrom(home.get(name)!, { name, attribute: rest.join('.') });
+    }
+    if (keys.length === 1 && keys[0] === 'Fn::Sub' && typeof node['Fn::Sub'] === 'string') {
+      const variables: Record<string, unknown> = {};
+      const text = node['Fn::Sub'].replace(/\$\{([A-Za-z0-9]+)(?:\.([A-Za-z0-9.]+))?\}/g, (whole, name: string, attribute?: string) => {
+        if (home.get(name) === undefined) return whole;
+        const ref = attribute ? { name, attribute } : { name };
+        variables[parameterName(ref)] = exportFrom(home.get(name)!, ref);
+        return `\${${parameterName(ref)}}`;
+      });
+      return Object.keys(variables).length > 0 ? { 'Fn::Sub': [text, variables] } : node;
+    }
+    return Object.fromEntries(Object.entries(node).map(([k, v]) => [k, fromParent(v)]));
+  };
+  for (const name of Object.keys(newResources)) newResources[name] = fromParent(newResources[name]) as Record<string, unknown>;
+  if (isPlainObject(template['Outputs'])) template['Outputs'] = fromParent(template['Outputs']);
+
+  // Two stacks that each need something from the other can't be deployed.
+  for (const [a, set] of dependsOn) {
+    for (const b of set) {
+      if (dependsOn.get(b)?.has(a) && a < b) {
+        const label = (id: string) => stacks.find((s) => s.id === id)?.label || stackIds.get(id);
+        diagnostics.add({ code: 'AVZ213', message: `The stacks '${label(a)}' and '${label(b)}' each use something from the other, so neither can be deployed first.`, hint: 'Move the resources that depend on each other into the same stack box.', shapes: stacks.filter((s) => s.id === a || s.id === b).flatMap((s) => s.shapes) });
+      }
+    }
+  }
+
+  for (const s of stacks) {
+    const id = stackIds.get(s.id)!;
+    const body = childResources.get(s.id);
+    if (!body) continue; // An empty box creates nothing.
+    const file = stackFileName(config.template, id.replace(/Stack\d*$/, '') || id);
+    const child: Template = { AWSTemplateFormatVersion: '2010-09-09', Transform: 'AWS::Serverless-2016-10-31', Description: `Nested stack '${s.label || id}', generated by aws-viz.` };
+    const text = JSON.stringify(body);
+    const params: Record<string, unknown> = {};
+    const inputs: Record<string, unknown> = { ...(childInputs.get(s.id) ?? {}) };
+    // Parameters of the parent that this stack uses are passed down unchanged.
+    for (const [p, definition] of Object.entries(parameters)) {
+      const usedByGlobals = isPlainObject(template['Globals']) && JSON.stringify(template['Globals']).includes(`"Ref":"${p}"`) && text.includes('AWS::Serverless::Function');
+      if (text.includes(`"Ref":"${p}"`) || new RegExp(`\\$\\{${p}\\}`).test(text) || usedByGlobals) {
+        params[p] = clone(definition);
+        inputs[p] = { Ref: p };
+      }
+    }
+    Object.assign(params, childParams.get(s.id) ?? {});
+    if (Object.keys(params).length > 0) child['Parameters'] = params;
+    if (isPlainObject(template['Mappings']) && text.includes('Fn::FindInMap')) child['Mappings'] = clone(template['Mappings']);
+    else if (isPlainObject(template['Mappings']) && isPlainObject(template['Globals']) && JSON.stringify(template['Globals']).includes('Fn::FindInMap') && text.includes('AWS::Serverless::Function')) child['Mappings'] = clone(template['Mappings']);
+    if (isPlainObject(template['Globals']) && text.includes('AWS::Serverless::')) child['Globals'] = clone(template['Globals']);
+    child['Resources'] = body;
+    if (childOutputs.get(s.id)) child['Outputs'] = childOutputs.get(s.id);
+    result.children[file] = child;
+    for (const name of Object.keys(body)) result.location[name] = file;
+    const application: Record<string, unknown> = { Type: 'AWS::Serverless::Application', Properties: { Location: `./${file.split('/').pop()}`, ...(Object.keys(inputs).length > 0 ? { Parameters: inputs } : {}) } };
+    newResources[id] = application;
+    result.location[id] = config.template;
+  }
+  template['Resources'] = newResources;
+  return result;
+}
