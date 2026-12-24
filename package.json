@@ -7,13 +7,15 @@
   "scripts": {
     "test": "jest",
     "test-with-coverage": "jest --coverage",
-    "typecheck": "tsc --noEmit",
-    "lint": "tsc --noEmit && eslint --ext .ts src",
+    "typecheck": "tsc --noEmit && tsc -p playground/tsconfig.json",
+    "lint": "tsc --noEmit && tsc -p playground/tsconfig.json && eslint --ext .ts src",
     "build": "yarn clean && tsc -p tsconfig.build.json && node scripts/postbuild.js",
     "clean": "rimraf dist",
     "check:output": "node scripts/check-output.js",
     "docs": "node scripts/generate-docs.js",
-    "prices": "node scripts/update-prices.js"
+    "prices": "node scripts/update-prices.js",
+    "build:site": "node playground/build.mjs",
+    "test:site": "node playground/build.mjs && node playground/test.mjs"
   },
   "repository": "https://github.com/MuazOthman/aws-viz.git",
   "author": "Muaz Othman <muazweb@gmail.com>",

@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <!--
+      After the page has loaded it can make no network connection: connect-src 'none' blocks fetch,
+      XMLHttpRequest, WebSocket and sendBeacon, and nothing may be framed or submitted. Scripts, styles
+      and images come from this site only. The examples are scripts of this site, loaded when chosen.
+    -->
+    <meta http-equiv="Content-Security-Policy" content="__CSP__" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>aws-viz playground</title>
+    <!-- An empty icon, so that the browser does not ask the server for one. -->
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="app.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#output">Skip to results</a>
+    <header class="top">
+      <div>
+        <h1>aws-viz playground</h1>
+        <p class="lead">
+          Open a draw.io diagram to see what aws-viz reads from it and which files it would generate. Everything runs in this page. The diagram is not uploaded:
+          once the page has loaded, the browser blocks it from making any network connection.
+        </p>
+      </div>
+      <nav aria-label="Site">
+        <a href="docs/index.html">Documentation</a>
+        <a href="https://github.com/MuazOthman/aws-viz" rel="noreferrer">Source on GitHub</a>
+      </nav>
+    </header>
+
+    <noscript><p class="notice error">The playground needs JavaScript. It runs aws-viz in this page.</p></noscript>
+
+    <main>
+      <section class="side" aria-labelledby="input-title">
+        <h2 id="input-title">Diagram</h2>
+        <div id="drop" class="drop">
+          <p>Drop a <code>.drawio</code>, <code>.xml</code>, <code>.drawio.svg</code> or <code>.drawio.png</code> file here, or</p>
+          <button type="button" id="choose">Choose a file</button>
+          <input type="file" id="file" accept=".drawio,.dio,.xml,.svg,.png" hidden />
+        </div>
+
+        <details>
+          <summary>Paste diagram XML</summary>
+          <label for="paste">Text of a draw.io file</label>
+          <textarea id="paste" rows="6" spellcheck="false" autocomplete="off"></textarea>
+          <button type="button" id="paste-run">Read pasted text</button>
+        </details>
+
+        <h2 id="examples-title">Examples</h2>
+        <ul id="examples" class="examples" aria-labelledby="examples-title"></ul>
+
+        <details>
+          <summary>Config</summary>
+          <label for="config">Contents of <code>aws-viz.config.json</code> (empty for the defaults)</label>
+          <textarea id="config" rows="8" spellcheck="false" autocomplete="off" aria-describedby="config-status"></textarea>
+          <button type="button" id="config-run">Apply config</button>
+          <ul id="config-status" class="findings" aria-live="polite"></ul>
+        </details>
+      </section>
+
+      <section class="main" id="output" aria-labelledby="output-title" tabindex="-1">
+        <h2 id="output-title" class="visually-hidden">Results</h2>
+        <p id="status" class="status" role="status">No diagram is open. Choose a file or an example.</p>
+        <p id="error" class="notice error" role="alert" hidden></p>
+
+        <div class="tabs" role="tablist" aria-label="Results">
+          <button type="button" role="tab" id="tab-diagram" aria-controls="panel-diagram" aria-selected="true">Diagram</button>
+          <button type="button" role="tab" id="tab-findings" aria-controls="panel-findings" aria-selected="false" tabindex="-1">Findings</button>
+          <button type="button" role="tab" id="tab-plan" aria-controls="panel-plan" aria-selected="false" tabindex="-1">Plan</button>
+          <button type="button" role="tab" id="tab-files" aria-controls="panel-files" aria-selected="false" tabindex="-1">Files</button>
+          <button type="button" role="tab" id="tab-model" aria-controls="panel-model" aria-selected="false" tabindex="-1">Model</button>
+          <button type="button" role="tab" id="tab-mermaid" aria-controls="panel-mermaid" aria-selected="false" tabindex="-1">Mermaid</button>
+          <button type="button" role="tab" id="tab-cost" aria-controls="panel-cost" aria-selected="false" tabindex="-1" hidden>Cost</button>
+        </div>
+
+        <div role="tabpanel" id="panel-diagram" aria-labelledby="tab-diagram" tabindex="0">
+          <div class="toolbar">
+            <label for="page" id="page-label" hidden>Page</label>
+            <select id="page" hidden></select>
+            <label id="cost-toggle-label" hidden><input type="checkbox" id="cost-toggle" /> Show estimated cost on shapes</label>
+            <button type="button" id="svg-download" disabled>Download SVG</button>
+          </div>
+          <p class="hint">Drawn by aws-viz from what it understood, not by draw.io. Shapes with a finding carry a badge.</p>
+          <div class="canvas"><img id="picture" alt="" hidden /></div>
+        </div>
+
+        <div role="tabpanel" id="panel-findings" aria-labelledby="tab-findings" tabindex="0" hidden>
+          <ul id="findings" class="findings"></ul>
+          <details>
+            <summary>As text</summary>
+            <pre id="findings-text" tabindex="0"></pre>
+          </details>
+        </div>
+
+        <div role="tabpanel" id="panel-plan" aria-labelledby="tab-plan" tabindex="0" hidden>
+          <p class="hint">What <code>aws-viz plan</code> prints for this diagram in an empty folder.</p>
+          <pre id="plan" tabindex="0"></pre>
+        </div>
+
+        <div role="tabpanel" id="panel-files" aria-labelledby="tab-files" tabindex="0" hidden>
+          <div class="toolbar">
+            <button type="button" id="zip-download" disabled>Download zip</button>
+            <span id="files-count" class="hint"></span>
+          </div>
+          <div class="files">
+            <ul id="file-list" class="file-list" aria-label="Generated files"></ul>
+            <div class="file-view">
+              <h3 id="file-name"></h3>
+              <pre id="file-content" tabindex="0" aria-labelledby="file-name"></pre>
+            </div>
+          </div>
+        </div>
+
+        <div role="tabpanel" id="panel-model" aria-labelledby="tab-model" tabindex="0" hidden>
+          <p class="hint">The model as JSON: every output is generated from this.</p>
+          <pre id="model" tabindex="0"></pre>
+        </div>
+
+        <div role="tabpanel" id="panel-mermaid" aria-labelledby="tab-mermaid" tabindex="0" hidden>
+          <p class="hint">The diagram as Mermaid text, as <code>aws-viz render --format mermaid</code> writes it.</p>
+          <pre id="mermaid" tabindex="0"></pre>
+        </div>
+
+        <div role="tabpanel" id="panel-cost" aria-labelledby="tab-cost" tabindex="0" hidden>
+          <pre id="cost" tabindex="0"></pre>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <p>aws-viz is MIT licensed. This page stores nothing and sends nothing.</p>
+    </footer>
+  </body>
+</html>
