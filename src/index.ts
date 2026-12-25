@@ -52,6 +52,9 @@ export { buildShapeLibrary } from './core/library';
 export { PATTERNS, listPatterns, getPattern } from './core/patterns';
 export { buildHistory, formatHistory, renderHistoryHtml } from './core/history';
 
+export { metricQueries, summarise as summariseLive, liveOverlays, renderLiveHtml } from './core/live';
+export { importTerraformState } from './core/import/terraform-state';
+
 // ---- File access ----------------------------------------------------------------------------
 export { planProject, loadConfig, findDiagrams, ProjectError } from './node/project';
 export { applyPlan, ApplyError } from './node/apply';

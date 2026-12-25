@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import { formatDiagnostics } from '../../core/diagnostics';
 import { IMPORT_CODES, importToPages, importTemplate, ImportResult, parseTemplateText, updateDiagram, writeDrawio } from '../../core/import';
+import { importTerraformState } from '../../core/import/terraform-state';
 import { defaultCatalog } from '../../core/kinds';
 import { AwsCliError, CommandRunner, getStackTemplate, IMPORT_POLICY } from '../../node/aws';
 import { loadConfig, loadPlugins, ProjectError, readProjectFile, resolveInside } from '../../node/project';
@@ -34,7 +35,7 @@ export function importCommands(deps: { run?: CommandRunner } = {}): Command[] {
   const importCommand: Command = {
     name: 'import',
     summary: 'Draw a diagram from a template or a deployed stack',
-    usage: 'aws-viz import [--template <file>] [--stack <name>] [--out <file.drawio>] [--update <existing.drawio>] [--json]',
+    usage: 'aws-viz import [--template <file>] [--stack <name>] [--terraform-state <file>] [--out <file.drawio>] [--update <existing.drawio>] [--json]',
     help:
       'Reads a SAM or CloudFormation template and writes a draw.io diagram of it. Resources aws-viz has no shape\n' +
       'for become plain boxes; arrows with weak evidence are dashed. With --stack, the template is fetched with\n' +
@@ -43,6 +44,7 @@ export function importCommands(deps: { run?: CommandRunner } = {}): Command[] {
     flags: {
       template: { type: 'string', value: 'file', doc: 'Template to read. Defaults to the template of the project.' },
       stack: { type: 'string', value: 'name', doc: 'Read the template of a deployed stack, using the AWS CLI.' },
+      'terraform-state': { type: 'string', value: 'file', doc: "Read Terraform state instead: terraform.tfstate, or the output of 'terraform show -json'. Secrets in it are not copied." },
       out: { type: 'string', value: 'file', doc: `Diagram to write. Defaults to ${DEFAULT_IMPORT_OUTPUT}.` },
       update: { type: 'string', value: 'file', doc: 'Update this diagram instead: add what is missing, mark what no longer matches, move nothing.' },
       force: { type: 'boolean', doc: 'Replace the --out file if it exists.' },
@@ -66,9 +68,28 @@ export function importCommands(deps: { run?: CommandRunner } = {}): Command[] {
         return EXIT.problems;
       }
 
+      const stateFile = text(ctx.flags['terraform-state']);
+      if (stateFile !== undefined && (stack !== undefined || text(ctx.flags['template']) !== undefined || text(ctx.flags['update']) !== undefined)) {
+        ctx.err('Give --terraform-state on its own, not with --template, --stack or --update.\n');
+        return EXIT.problems;
+      }
+
       let template: unknown;
       let source: string;
-      if (stack !== undefined) {
+      let fromState: ImportResult | undefined;
+      if (stateFile !== undefined) {
+        const content = readProjectFile(ctx.cwd, stateFile);
+        if (content === undefined) throw new ProjectError(`'${stateFile}' does not exist in ${ctx.cwd}.`, "In the Terraform folder, run 'terraform show -json > state.json' (or 'terraform state pull > state.json'), and name that file.");
+        let state: unknown;
+        try {
+          state = JSON.parse(content) as unknown;
+        } catch (e) {
+          ctx.err(`${stateFile} is not JSON: ${(e as Error).message}\n`);
+          return EXIT.problems;
+        }
+        fromState = importTerraformState(state, { catalog, file: stateFile });
+        source = stateFile;
+      } else if (stack !== undefined) {
         try {
           const fetched = await getStackTemplate(stack, { ...(deps.run ? { run: deps.run } : {}), ...(text(ctx.flags['region']) ? { region: text(ctx.flags['region'])! } : {}), ...(text(ctx.flags['profile']) ? { profile: text(ctx.flags['profile'])! } : {}) });
           template = fetched.template;
@@ -123,7 +144,7 @@ export function importCommands(deps: { run?: CommandRunner } = {}): Command[] {
         return EXIT.ok;
       }
 
-      const result = importTemplate(template, { catalog, file: source });
+      const result = fromState ?? importTemplate(template, { catalog, file: source });
       if (result.notes.some((n) => n.severity === 'error')) {
         ctx.err(`${formatDiagnostics(result.notes.filter((n) => n.severity === 'error'))}\n`);
         return EXIT.problems;
