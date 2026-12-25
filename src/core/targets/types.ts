@@ -1,0 +1,69 @@
+/**
+ * What aws-viz needs to know about an infrastructure-as-code framework to write a project for it.
+ * SAM, CDK and Terraform are defined this way too; a plugin adds others with `targets`.
+ */
+import type { Blueprint } from '../emit/cdk/blueprint';
+import type { Template } from '../emit/template';
+import type { ModelContext } from '../kinds/registry';
+import type { CodeArtifact, LanguageDefinition } from '../languages/types';
+import type { Connection, Resource } from '../model';
+
+/** What a target can look at. A target only reads; it returns file contents and writes nothing. */
+export interface TargetContext extends ModelContext {
+  /**
+   * The finished SAM template, as data. Every service describes itself here, so a target that can hold
+   * raw CloudFormation resources supports every service, including those added by plugins.
+   */
+  template: Template;
+  /** Logical ID in the template → Resource.id of the shape it belongs to. */
+  owners: Record<string, string>;
+  /**
+   * The nine original kinds and their arrows with nothing left to the SAM transform: roles, permissions,
+   * triggers and environment variables spelled out. Other services are reported as AVZ413, unless they
+   * have an `emit` entry with the name of this target.
+   *
+   * A target that can hold raw CloudFormation passes `cloudFormation: true`. Every service is then
+   * included: its permissions and variables with the functions, its resources in `cloudFormation`. What
+   * only the SAM transform understands is reported.
+   */
+  blueprint(options?: { cloudFormation?: boolean }): Blueprint;
+  runtimeOf(fn: Resource): string;
+  /** Undefined when no registered language runs on the function's runtime. */
+  languageOf(fn: Resource): LanguageDefinition | undefined;
+  /** Where the code of a function is. */
+  artifactOf(fn: Resource): CodeArtifact;
+  /** Reads a file of the project. */
+  read(path: string): string | undefined;
+  /** Reports a part of the diagram this target leaves out (AVZ413). Nothing may be left out silently. */
+  unsupported(message: string, on: Array<Resource | Connection>, hint?: string): void;
+}
+
+export interface TargetOutput {
+  /** Rewritten on every run; mark them "do not edit". */
+  generated?: Record<string, string>;
+  /** Created once and then the person's own. */
+  scaffolds?: Record<string, string>;
+  /** Added to package.json when the project has one (see `npm`). Existing entries are never changed. */
+  dependencies?: Record<string, string>;
+  devDependencies?: Record<string, string>;
+  scripts?: Record<string, string>;
+}
+
+export interface TargetDefinition {
+  /** The value of `target` in the config: 'pulumi'. Lower-case letters, digits and hyphens. */
+  name: string;
+  title: string;
+  /** The project uses npm even when no function does, so package.json is written. */
+  npm?: boolean;
+  /** Stack boxes in the diagram become separate stacks. Without this they are reported as unused. */
+  stacks?: boolean;
+  /** Only for SAM: the template on disk is merged with the wanted one, keeping hand edits. */
+  mergesTemplate?: boolean;
+  /** The command that deploys the project, shown by `aws-viz deploy`, which itself runs SAM only. */
+  deploy?: string;
+  emit(ctx: TargetContext): TargetOutput;
+}
+
+export function defineTarget(t: TargetDefinition): TargetDefinition {
+  return t;
+}

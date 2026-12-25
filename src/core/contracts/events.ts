@@ -8,9 +8,10 @@ import { generatedDir } from '../emit/handlers';
 import type { Catalog } from '../kinds/registry';
 import { BUS, ENDPOINT, FUNCTION, languageOf, QUEUE, TOPIC } from '../kinds/aws/helpers';
 import type { AppModel, Connection, Diagnostic, Resource, ShapeRef } from '../model';
+import type { FunctionContract } from '../languages/types';
 import { compareStrings } from '../util';
 import { CONTRACT_RUNTIME } from './runtime';
-import { compileSchema, Compiled, emitPython, emitTypes, quote, toDescriptor, typeName } from './schema';
+import { compileSchema, Compiled, emitTypes, quote, toDescriptor, typeName } from './schema';
 
 /** Shapes whose `schema` is the event every arrow in and out of them carries. */
 export const CHANNEL_KINDS = [QUEUE, TOPIC, BUS];
@@ -179,7 +180,6 @@ function collect(model: AppModel): { uses: Use[]; named: Map<string, Named[]>; b
 }
 
 const HEADER = '// Rewritten by aws-viz on every run. Do not edit: change the schema file instead.\n';
-const PY_HEADER = '# Rewritten by aws-viz on every run. Do not edit: change the schema files instead.\n';
 
 function baseName(path: string): string {
   const file = path.slice(path.lastIndexOf('/') + 1);
@@ -221,8 +221,6 @@ export function emitContracts(model: AppModel, catalog: Catalog, read: (path: st
     diagnostics.push({ code, severity: CONTRACT_CODES[code].severity, message, ...(hint ? { hint } : {}), shapes: where.flatMap((n) => n.shapes) });
   };
   const { uses, named, bad } = collect(model);
-  // The catalog is not needed yet: which kinds carry events is fixed in CHANNEL_KINDS.
-  void catalog;
 
   for (const b of bad) {
     add('AVZ622', `${b.what} names the schema '${b.raw}', which is not a path inside the project.`, [b], 'Write the path of a JSON Schema file relative to the project folder, such as schema=events/order-placed.json.');
@@ -230,7 +228,7 @@ export function emitContracts(model: AppModel, catalog: Catalog, read: (path: st
 
   const dir = `${generatedDir(config)}/contracts`;
   const taken = new Set<string>(['index', 'runtime']);
-  const compiledByPath = new Map<string, Compiled>();
+  const contractByPath = new Map<string, FunctionContract>();
   for (const path of [...named.keys()].sort(compareStrings)) {
     const on = named.get(path)!;
     const who = on[0].what;
@@ -260,7 +258,7 @@ export function emitContracts(model: AppModel, catalog: Catalog, read: (path: st
     for (let i = 2; taken.has(name.toLowerCase()); i++) name = `${wanted}${i}`;
     if (name !== wanted) add('AVZ625', `The schema '${path}' would be called ${wanted}, a name that is already used, so its type is ${name}.`, on, "Give the schema its own 'title'.");
     const compiled = compileSchema(schema, name, taken);
-    compiledByPath.set(path, compiled);
+    contractByPath.set(path, { path, name, schema: schema as Record<string, unknown>, compiled });
 
     const warnings = compiled.notes.filter((n) => n.severity === 'warning');
     const infos = compiled.notes.filter((n) => n.severity === 'info');
@@ -281,18 +279,14 @@ export function emitContracts(model: AppModel, catalog: Catalog, read: (path: st
     generated[`${dir}/index.ts`] = HEADER + contracts.map((c) => `export * from './${c.name}';\n`).join('');
   }
 
-  // Python functions are packaged one folder each, so each gets the types it uses in its own folder.
-  const pythonUsers = new Map<string, { fn: Resource; paths: Set<string> }>();
+  // The TypeScript types above are shared. Other languages get the types each function uses in its own folder.
+  const users = new Map<string, { fn: Resource; paths: Set<string> }>();
   for (const u of uses) {
-    if (!compiledByPath.has(u.path) || languageOf(u.fn, config) !== 'python') continue;
-    (pythonUsers.get(u.fn.id) ?? pythonUsers.set(u.fn.id, { fn: u.fn, paths: new Set() }).get(u.fn.id)!).paths.add(u.path);
+    if (!contractByPath.has(u.path) || !languageOf(u.fn, { config, catalog })?.contracts) continue;
+    (users.get(u.fn.id) ?? users.set(u.fn.id, { fn: u.fn, paths: new Set() }).get(u.fn.id)!).paths.add(u.path);
   }
-  for (const { fn, paths } of [...pythonUsers.values()].sort((a, b) => compareStrings(a.fn.logicalId, b.fn.logicalId))) {
-    // Names of nested dictionaries must not clash with any contract, in this file or another.
-    const names = new Set(taken);
-    const parts = [...paths].sort(compareStrings).map((path) => `# From ${quote(path)}.\n${emitPython(compiledByPath.get(path)!, names)}`);
-    generated[`${config.handlers.directory}/${fn.logicalId}/aws_viz_contracts.py`] =
-      PY_HEADER + '# Types only: nothing here checks a value when the function runs.\nfrom typing import Any, Dict, List, Literal, NoReturn, NotRequired, TypedDict, Union  # noqa: F401\n\n' + parts.join('\n');
+  for (const { fn, paths } of [...users.values()].sort((a, b) => compareStrings(a.fn.logicalId, b.fn.logicalId))) {
+    Object.assign(generated, languageOf(fn, { config, catalog })!.contracts!(fn, [...paths].sort(compareStrings).map((path) => contractByPath.get(path)!), taken, { config }));
   }
   return { generated, diagnostics, contracts };
 }

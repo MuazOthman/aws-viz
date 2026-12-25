@@ -138,11 +138,16 @@ const init: Command = {
   usage: 'aws-viz init [--pattern <name>] [--language typescript|python] [--yes]',
   flags: {
     pattern: { type: 'string', value: 'name', doc: "Start from a ready-made architecture instead of the starter diagram. 'aws-viz patterns' lists them." },
-    language: { type: 'string', value: 'name', doc: 'typescript (default) or python.' },
+    language: { type: 'string', value: 'name', doc: 'typescript (default) or python. For a language from a plugin, set handlers.language in the config.' },
     yes: { type: 'boolean', short: 'y', doc: 'Write without asking.' },
   },
   async run(ctx) {
-    const language = ctx.flags['language'] === 'python' ? 'python' : 'typescript';
+    const language = String(ctx.flags['language'] ?? 'typescript');
+    const languages = defaultCatalog().languages.map((l) => l.name);
+    if (!languages.includes(language)) {
+      ctx.err(`'${language}' is not a language aws-viz has built in. It has ${languages.join(' and ')}. For a language from a plugin, run init without --language, then set handlers.language and plugins in ${CONFIG_FILE_NAME}.\n`);
+      return EXIT.problems;
+    }
     const created: string[] = [];
     const existing = findDiagrams(ctx.cwd);
     const diagram = existing[0] ?? 'architecture.drawio';
@@ -376,7 +381,7 @@ const diff: Command = {
     const before = planProject({ root: ctx.cwd, diagrams: after.changeSet.summary.diagrams, diagramText });
     const d = diffModels(before.model, after.model);
     if (ctx.flags['json']) ctx.out(JSON.stringify(d, null, 2) + '\n');
-    else ctx.out(`${after.changeSet.summary.diagrams.join(', ')} compared with ${ref}\n\n` + formatModelDiff(d, before.model, after.model, defaultCatalog()));
+    else ctx.out(`${after.changeSet.summary.diagrams.join(', ')} compared with ${ref}\n\n` + formatModelDiff(d, before.model, after.model, after.catalog));
     return EXIT.ok;
   },
 };
@@ -428,6 +433,12 @@ const deploy: Command = {
   },
   help: 'aws-viz never holds credentials: this runs your own SAM CLI and AWS CLI with your profile.',
   async run(ctx) {
+    const wanted = loadConfig(ctx.cwd).config.target;
+    if (wanted !== 'sam') {
+      const command = defaultCatalog().target(wanted)?.deploy;
+      ctx.err(`This project has "target": "${wanted}", and 'aws-viz deploy' runs SAM only.${command ? ` Deploy it with: ${command}` : ' Deploy it with the tools of that framework.'}\n`);
+      return EXIT.problems;
+    }
     const p = planProject({ root: ctx.cwd });
     if (exitCodeFor(p) !== EXIT.ok || p.changeSet.files.length > 0) {
       ctx.out(formatChangeSet(p.changeSet, p.model));

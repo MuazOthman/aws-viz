@@ -10,11 +10,12 @@
  */
 import type { Config } from '../../config';
 import { Diagnostics } from '../../diagnostics';
-import type { Catalog } from '../../kinds/registry';
+import { createContext } from '../../context';
+import type { Catalog, ModelContext, TerraformEmitContext } from '../../kinds/registry';
 import { AppModel } from '../../model';
 import { toSnakeCase } from '../../names';
 import { Blueprint, buildBlueprint, ENVIRONMENT_DEFAULT, parseSub, StatementSpec, Sub, SubRef, Unsupported, UNSUPPORTED_CODE } from '../cdk/blueprint';
-import { attr, Block, block, call, Expr, expr, HclValue, hclName, Item, nested, template, writeFile } from './hcl';
+import { attr, Block, block, call, Expr, expr, HclValue, hclName, hclValue, Item, nested, template, writeFile } from './hcl';
 
 export type { Unsupported } from '../cdk/blueprint';
 
@@ -60,6 +61,8 @@ class Writer {
   readonly known = new Map<string, { kind: Kind; address: string }>();
   /** Logical ID of a function → the parts of its name, which is known without the resource. */
   readonly functionNames = new Map<string, Array<string | Expr>>();
+  /** Logical ID of a service that writes its own HCL → what its references mean. */
+  readonly services = new Map<string, Record<string, string>>();
   readonly variables = new Map<string, string>();
   readonly pseudo = new Set<string>();
   readonly main: Block[] = [];
@@ -109,6 +112,11 @@ class Writer {
       }
       if (p.attribute === undefined && this.variables.has(p.ref)) {
         parts.push(expr(`var.${this.variables.get(p.ref)}`));
+        continue;
+      }
+      const own = this.services.get(p.ref)?.[p.attribute ?? ''];
+      if (own !== undefined) {
+        parts.push(expr(own));
         continue;
       }
       const known = this.known.get(p.ref);
@@ -176,7 +184,7 @@ function permission(w: Writer, id: string, functionId: string, principal: string
   return `aws_lambda_permission.${name}`;
 }
 
-function build(bp: Blueprint, diagnostics: Diagnostics): { main: string; iam: string; variables: string; outputs: string; versions: string } {
+function build(bp: Blueprint, diagnostics: Diagnostics, ctx: ModelContext): { main: string; iam: string; variables: string; outputs: string; versions: string; services?: string } {
   const w = new Writer(bp, diagnostics);
   const outputNames = new Set<string>();
   const output = (wanted: string, value: HclValue, description?: string) => {
@@ -365,6 +373,17 @@ function build(bp: Blueprint, diagnostics: Diagnostics): { main: string; iam: st
     w.register(f.roleId, 'role', 'aws_iam_role');
     w.functionNames.set(f.id, [expr('var.environment_name'), `-${f.id}`]);
   }
+
+  // ---- services that write their own HCL (before functions, which refer to them) ----------------
+  const hooks: TerraformEmitContext = { ...ctx, name: (id) => w.name(id), expression: (text) => hclValue(w.sub(text)) };
+  const services: string[] = [];
+  for (const { resource, kind } of bp.services) {
+    const part = kind.emit?.terraform?.(resource, hooks);
+    if (!part) continue;
+    services.push(part.hcl.trim());
+    w.services.set(resource.logicalId, part.attributes);
+  }
+
   /** Function logical ID → addresses of what must exist before a trigger is created. */
   const attachments = new Map<string, Map<string, string>>();
   for (const f of bp.functions) {
@@ -420,7 +439,7 @@ function build(bp: Blueprint, diagnostics: Diagnostics): { main: string; iam: st
         ...tagsOf(f.tags),
         ...nested('environment', attr('variables', environment)),
         ...(f.tracing ? nested('tracing_config', attr('mode', 'Active')) : []),
-      ], `'${f.resource.label}'. Its code is ${'entry' in f.code ? f.code.entry : `${f.code.folder}/`}, packaged by infra/build.sh.`),
+      ], `'${f.resource.label}'. Its code is ${'entry' in f.code ? f.code.entry : `${f.code.folder.startsWith(`${f.dir}/`) ? f.dir : f.code.folder}/`}, packaged by infra/build.sh.`),
     );
     output(`${w.name(f.id)}_name`, expr(`${w.address(f.id)}.function_name`));
     output(`${w.name(f.id)}_arn`, expr(`${w.address(f.id)}.arn`));
@@ -624,6 +643,12 @@ function build(bp: Blueprint, diagnostics: Diagnostics): { main: string; iam: st
     );
   }
 
+  // ---- other services ---------------------------------------------------------------------------
+  for (const c of bp.serviceArrows) {
+    const hcl = ctx.catalog.rule(ctx.resource(c.from).kind, ctx.resource(c.to).kind)?.emit?.terraform?.(c, hooks);
+    if (hcl) services.push(hcl.trim());
+  }
+
   // ---- outputs of the diagram -------------------------------------------------------------------
   for (const o of bp.outputs) output(toSnakeCase(o.name), w.sub(o.value), o.description);
 
@@ -640,6 +665,7 @@ function build(bp: Blueprint, diagnostics: Diagnostics): { main: string; iam: st
     variables: writeFile(HEADER, variables),
     outputs: writeFile(HEADER, w.outputs),
     versions: writeFile(HEADER, versions),
+    ...(services.length > 0 ? { services: `${writeFile(HEADER, []).trimEnd()}\n\n${services.join('\n\n')}\n` } : {}),
   };
 }
 
@@ -679,7 +705,8 @@ function mainScaffold(bp: Blueprint): string {
   );
 }
 
-function buildScaffold(config: Config): string {
+function buildScaffold(config: Config, catalog: Catalog): string {
+  const others = catalog.languages.flatMap((l) => (l.package ? [{ title: l.title, ...l.package }] : []));
   const dir = config.handlers.directory.replace(/[\r\n]+/g, ' ');
   return `#!/usr/bin/env bash
 # Created once by aws-viz; this file is yours.
@@ -689,7 +716,7 @@ function buildScaffold(config: Config): string {
 #
 #   TypeScript (${dir}/<Name>/<Name>.ts): bundled with esbuild into index.js, so the handler is index.Handler.
 #   Python     (${dir}/<Name>/handler.py): the folder as it is, plus requirements.txt if there is one.
-#
+${others.map((l) => `#   ${l.title.padEnd(10)} (${dir}/<Name>/${l.detect}): ${l.doc}\n`).join('')}#
 # Run it before 'terraform apply' (or 'tofu apply') whenever the code changes:
 #
 #   ./infra/build.sh && terraform -chdir=infra apply
@@ -713,7 +740,7 @@ for dir in "$HANDLERS"/*/; do
     if [ -f "\${dir}requirements.txt" ]; then
       python3 -m pip install --quiet --requirement "\${dir}requirements.txt" --target "dist/$name"
     fi
-  else
+${others.map((l) => `  elif [ -f "\${dir}${l.detect}" ]; then\n${l.script.trimEnd().split('\n').map((x) => (x === '' ? '' : `    ${x}`)).join('\n')}\n`).join('')}  else
     continue
   fi
   (cd "dist/$name" && zip -q -r -X "../$name.zip" . -x 'test_*' '*.test.*' '__pycache__/*')
@@ -724,13 +751,14 @@ done
 
 /** Builds the Terraform files aws-viz wants for a model. Pure: returns file contents, writes nothing. */
 export function emitTerraform(model: AppModel, config: Config, catalog: Catalog, diagnostics: Diagnostics): TerraformOutput {
-  const bp = buildBlueprint(model, config, catalog, diagnostics, 'Terraform');
-  const files = build(bp, diagnostics);
+  const bp = buildBlueprint(model, config, catalog, diagnostics, 'Terraform', 'terraform');
+  const files = build(bp, diagnostics, createContext(model, config, catalog, diagnostics));
   const generated: Record<string, string> = {
     [`${TERRAFORM_GENERATED_DIR}/main.tf`]: files.main,
     [`${TERRAFORM_GENERATED_DIR}/variables.tf`]: files.variables,
     [`${TERRAFORM_GENERATED_DIR}/outputs.tf`]: files.outputs,
     [`${TERRAFORM_GENERATED_DIR}/versions.tf`]: files.versions,
+    ...(files.services !== undefined ? { [`${TERRAFORM_GENERATED_DIR}/services.tf`]: files.services } : {}),
   };
   // Always written, so a run that removes the last function leaves no stale roles behind.
   generated[`${TERRAFORM_GENERATED_DIR}/iam.tf`] = files.iam;
@@ -738,6 +766,6 @@ export function emitTerraform(model: AppModel, config: Config, catalog: Catalog,
     [`${TERRAFORM_DIR}/providers.tf`]: providersScaffold(),
     [`${TERRAFORM_DIR}/main.tf`]: mainScaffold(bp),
   };
-  if (bp.functions.length > 0) scaffolds[`${TERRAFORM_DIR}/build.sh`] = buildScaffold(config);
+  if (bp.functions.length > 0) scaffolds[`${TERRAFORM_DIR}/build.sh`] = buildScaffold(config, catalog);
   return { generated, scaffolds, unsupported: bp.unsupported };
 }

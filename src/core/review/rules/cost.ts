@@ -56,7 +56,7 @@ export const costRules: BuiltInRule[] = [
       for (const r of ctx.model.resources) {
         if (r.kind !== FUNCTION || isExternal(r) || r.settings['architecture'] !== undefined) continue;
         if (ctx.templateValue(r.logicalId, ['Properties', 'Architectures']) !== undefined) continue;
-        const runtime = runtimeOf(r, ctx.config);
+        const runtime = runtimeOf(r, ctx);
         if (!runtime.startsWith('nodejs') && !runtime.startsWith('python')) continue;
         ctx.diag('AVZ532', `'${r.label}' (${runtime}) runs on x86_64 by default and could use arm64.`, [r], `Set the property architecture=arm64 on the function, or for every function in defaults of aws-viz.config.json; or ${accept('AVZ532')}.`, setPropertyFix(`Run '${r.label}' on arm64`, r, 'architecture', 'arm64'));
       }

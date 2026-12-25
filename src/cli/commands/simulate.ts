@@ -1,7 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { FUNCTION, languageOf } from '../../core/kinds/aws/helpers';
-import { defaultCatalog } from '../../core/kinds';
 import { checkCapacity, formatCapacity, formatFailure, formatWalk, SimulationError, walkEvent, walkFailure, walkToTest, WalkInput } from '../../core/simulate';
 import { isPlainObject } from '../../core/util';
 import { loadConfig, planProject, ProjectError, resolveInside } from '../../node/project';
@@ -70,7 +69,7 @@ export const simulate: Command = {
     }
     const diagrams = ctx.args.slice(1);
     const p = planProject({ root: ctx.cwd, ...(diagrams.length > 0 ? { diagrams } : {}), ...(ctx.flags['plugins'] ? { plugins: true } : {}) });
-    const catalog = defaultCatalog();
+    const { catalog } = p;
     const json = ctx.flags['json'] === true;
     const errors = p.model.diagnostics.filter((d) => d.severity === 'error').length;
     if (errors > 0) ctx.err(`The diagram has ${errors} error${errors === 1 ? '' : 's'}; the simulation uses what could be read. Run 'aws-viz validate' for details.\n`);
@@ -95,7 +94,7 @@ export const simulate: Command = {
           const config = loadConfig(ctx.cwd).config;
           const relative = target.split(path.sep).join('/');
           const full = resolveInside(ctx.cwd, relative);
-          const skip = p.model.resources.filter((r) => r.kind === FUNCTION && languageOf(r, config) !== 'typescript').map((r) => r.logicalId);
+          const skip = p.model.resources.filter((r) => r.kind === FUNCTION && languageOf(r, { config, catalog })?.name !== 'typescript').map((r) => r.logicalId);
           const text = walkToTest(walk, { handlersDirectory: config.handlers.directory, testFile: relative, skip });
           fs.mkdirSync(path.dirname(full), { recursive: true });
           try {

@@ -1,4 +1,5 @@
-import { Config, DEFAULT_PYTHON_RUNTIME, DEFAULT_RUNTIME } from '../../config';
+import { DEFAULT_RUNTIME } from '../../config';
+import type { LanguageDefinition } from '../../languages/types';
 import { Connection, Grant, Resource } from '../../model';
 import type { EmitContext, ModelContext } from '../registry';
 
@@ -12,17 +13,24 @@ export const SCHEDULE = 'aws.events.schedule';
 export const ENDPOINT = 'aws.apigateway.endpoint';
 export const CLIENT = 'client';
 
-export function runtimeOf(r: Resource, config: Config): string {
-  const set = r.settings['runtime'];
-  if (typeof set === 'string' && set !== '') return set;
-  return config.handlers.language === 'python' ? DEFAULT_PYTHON_RUNTIME : DEFAULT_RUNTIME;
+/** The config and the catalog: every context has both. */
+type Lookup = Pick<ModelContext, 'config' | 'catalog'>;
+
+/** The runtime of functions that don't set one. */
+export function defaultRuntimeOf({ config, catalog }: Lookup): string {
+  return catalog.language(config.handlers.language)?.defaultRuntime ?? DEFAULT_RUNTIME;
 }
 
-export function languageOf(r: Resource, config: Config): 'typescript' | 'python' | 'other' {
-  const runtime = runtimeOf(r, config);
-  if (runtime.startsWith('nodejs')) return 'typescript';
-  if (runtime.startsWith('python')) return 'python';
-  return 'other';
+export function runtimeOf(r: Resource, ctx: Lookup): string {
+  const set = r.settings['runtime'];
+  return typeof set === 'string' && set !== '' ? set : defaultRuntimeOf(ctx);
+}
+
+/** The language a function is written in, or undefined when no registered language runs on its runtime. */
+export function languageOf(r: Resource, ctx: Lookup): LanguageDefinition | undefined {
+  const runtime = runtimeOf(r, ctx);
+  const preferred = ctx.catalog.language(ctx.config.handlers.language);
+  return preferred?.matches(runtime) ? preferred : ctx.catalog.languages.find((l) => l.matches(runtime));
 }
 
 export const DEFAULT_TIMEOUT = 29;

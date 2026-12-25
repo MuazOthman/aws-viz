@@ -3,7 +3,8 @@
 A worked example of an aws-viz plugin. Copy this folder to start your own.
 
 It adds one kind (an Amazon Location place index), one connection (Function → Place index) and one
-review rule. `index.js` is commented line by line.
+review rule. `index.js` is commented line by line. It works with the SAM, CDK and Terraform targets, and
+with functions in Java when `plugin-java` is used too.
 
 ## Try it
 
@@ -29,6 +30,8 @@ npx aws-viz plan --plugins
 - A plugin is code and runs with your permissions. aws-viz loads plugins only when you pass
   `--plugins`, or when VS Code says the workspace is trusted. The GitHub Action and the playground
   never load them.
+- Give the kind and the rule an `emit` entry for CDK and Terraform, or people using them get a warning
+  instead of your service. See [Extending aws-viz](../../docs/extending.md).
 - Use only what `@muazothman/aws-viz` exports: `defineKind`, `defineConnection`, `definePlugin` and
   the types. Compute permissions in `resolve`, as exact actions on exact resources.
 - Give every kind and rule its documentation fields; the supported-services table is generated from them.

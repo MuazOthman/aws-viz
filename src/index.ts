@@ -11,6 +11,13 @@ export { normaliseConfig, upgradeConfig, defaultConfig, DEFAULT_RUNTIME } from '
 export type { Config } from './core/config';
 export { Catalog, defaultCatalog, defineKind, defineConnection, definePlugin, builtInPlugins } from './core/kinds';
 export type { KindDefinition, ConnectionRule, Plugin, ReviewRule, ModelContext, EmitContext } from './core/kinds';
+export { defineLanguage } from './core/languages/types';
+export type { LanguageDefinition, FunctionDescription, FunctionTrigger, FunctionTarget, FunctionContract, CodeArtifact, HandlerOutput } from './core/languages/types';
+export { defineTarget } from './core/targets';
+export type { TargetDefinition, TargetContext, TargetOutput } from './core/targets';
+export type { SdkSpec, SdkLanguageSpec, TriggerSpec, KindEmit, RuleEmit, TerraformEmitContext, TerraformPart } from './core/kinds';
+export { parseSub, cfnToSub } from './core/emit/cdk/blueprint';
+export type { Blueprint } from './core/emit/cdk/blueprint';
 export { plan } from './core/plan';
 export type { Plan, PlanInput } from './core/plan';
 export { formatChangeSet } from './core/format';

@@ -20,12 +20,19 @@
       "description": "The diagram files, relative to this file. Defaults to every diagram in the folder."
     },
     "target": {
-      "enum": [
-        "sam",
-        "cdk",
-        "terraform"
+      "anyOf": [
+        {
+          "enum": [
+            "sam",
+            "cdk",
+            "terraform"
+          ]
+        },
+        {
+          "type": "string"
+        }
       ],
-      "description": "What to generate."
+      "description": "What to generate. A plugin can add others."
     },
     "template": {
       "type": "string",
@@ -36,10 +43,18 @@
       "additionalProperties": false,
       "properties": {
         "language": {
-          "enum": [
-            "typescript",
-            "python"
-          ]
+          "anyOf": [
+            {
+              "enum": [
+                "typescript",
+                "python"
+              ]
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "Language of functions that set no runtime. A plugin can add others."
         },
         "directory": {
           "type": "string",
@@ -2083,7 +2098,7 @@
       "items": {
         "type": "string"
       },
-      "description": "npm packages that add kinds, connections or review rules. Loaded only with --plugins or in a trusted workspace."
+      "description": "npm packages that add kinds, connections, review rules, languages or targets. Loaded only with --plugins or in a trusted workspace."
     },
     "rules": {
       "type": "object",

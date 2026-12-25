@@ -182,6 +182,18 @@ tested with stand-ins for `sam` and `aws`, not against AWS.
 **D35. Plugins are off unless asked for** (`--plugins`, or a trusted workspace in VS Code). The
 GitHub Action, the MCP server and the playground never load them.
 
+**D42. Languages and targets are definitions, like services.** TypeScript, Python, SAM, CDK and Terraform
+are registered in the catalog through the interfaces a plugin uses, so there is one way to add another.
+`target` and `handlers.language` are therefore checked when planning, not when the config is read. The
+change plan is still worked out from the SAM template for every target: a target only writes files.
+
+**D43. CDK and Terraform write a service outside the original nine only when it says how** (`emit.cdk`,
+`emit.terraform`). The other built-in services have not been given these entries, because each needs
+checking with the real tools; they are reported as AVZ413, as before.
+
+**D44. A VPC box is reported by CDK and Terraform.** It used to be dropped without a message, which
+created its functions outside the VPC.
+
 ## Releases and CI
 
 **D36. Beta tags.** `vX.Y.Z-beta.N` publishes to npm under the `next` dist-tag. The workflow file

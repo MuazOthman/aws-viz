@@ -1,4 +1,3 @@
-import { RUNTIME_END_OF_LIFE } from '../../config';
 import { Connection, Resource } from '../../model';
 import { cleanString } from '../../names';
 import { parseHttpRoute } from '../../labels';
@@ -34,8 +33,8 @@ const lambdaFunction = defineKind({
     alarm: { type: 'map', doc: 'Alarm thresholds, or off, when alarms are turned on in the config. Function: alarm.errors, alarm.throttles, alarm.duration (20s or 80%). Queue: alarm.age (10m), alarm.dlq (messages).', example: 'alarm.errors=5' },
   },
   validate(r, ctx) {
-    const runtime = runtimeOf(r, ctx.config);
-    const end = RUNTIME_END_OF_LIFE[runtime];
+    const runtime = runtimeOf(r, ctx);
+    const end = ctx.catalog.runtimeEndOfLife(runtime);
     if (end === undefined) return;
     const soon = new Date(new Date(RUNTIME_REFERENCE_DATE).getTime() + 365 * 86400000).toISOString().slice(0, 10);
     if (end <= RUNTIME_REFERENCE_DATE) {
@@ -51,25 +50,13 @@ const lambdaFunction = defineKind({
       const own = (k: string) => k in s && src[k] !== 'config' && src[k] !== 'default';
       const props: Record<string, unknown> = {};
       const body: Record<string, unknown> = { Type: 'AWS::Serverless::Function' };
-      const language = languageOf(r, ctx.config);
       const dir = `${ctx.config.handlers.directory}/${r.logicalId}`;
-      if (language === 'python') {
-        props['CodeUri'] = `${dir}/`;
-        props['Handler'] = 'handler.handler';
-      } else if (ctx.config.build === 'webpack') {
-        props['CodeUri'] = `build/${r.logicalId}`;
-        props['Handler'] = `${r.logicalId}.Handler`;
-      } else if (language === 'typescript') {
-        props['CodeUri'] = './';
-        props['Handler'] = `${dir}/${r.logicalId}.Handler`;
-        body['Metadata'] = {
-          BuildMethod: 'esbuild',
-          BuildProperties: { Minify: false, Target: 'es2022', Sourcemap: true, EntryPoints: [`${dir}/${r.logicalId}.ts`] },
-        };
-      } else {
-        props['CodeUri'] = `${dir}/`;
-        props['Handler'] = 'handler.handler';
-      }
+      const code = languageOf(r, ctx)?.artifact(r, ctx.config).sam
+        // A runtime no language knows. The folder is packaged as it is.
+        ?? (ctx.config.build === 'webpack' ? { codeUri: `build/${r.logicalId}`, handler: `${r.logicalId}.Handler` } : { codeUri: `${dir}/`, handler: 'handler.handler' });
+      props['CodeUri'] = code.codeUri;
+      props['Handler'] = code.handler;
+      if (code.metadata) body['Metadata'] = code.metadata;
       if (own('runtime')) props['Runtime'] = s['runtime'];
       if (own('memory')) props['MemorySize'] = s['memory'];
       if (own('timeout')) props['Timeout'] = s['timeout'];
@@ -96,6 +83,16 @@ const lambdaFunction = defineKind({
         }
       }
     },
+  },
+  sdk: {
+    env: 'FunctionName',
+    client: 'lambda',
+    imports: ["import { LambdaClient } from '@aws-sdk/client-lambda';"],
+    declaration: 'export const lambda = new LambdaClient({});',
+    packages: ['@aws-sdk/client-lambda'],
+    pyClient: "lambda_client = boto3.client('lambda')",
+    hint: (label, envProp, c) => `Call '${label}': await lambda.send(new InvokeCommand({ FunctionName: env.${envProp}${c.options['async'] === true ? ", InvocationType: 'Event'" : ''}, Payload: JSON.stringify({ ... }) })) from '@aws-sdk/client-lambda'.`,
+    pyHint: (label, envProp) => `'${label}': lambda_client.invoke(FunctionName=env.${envProp}, Payload=b'{}')`,
   },
   docs: { summary: 'Runs your code in response to events.' },
   since: '0.1',
@@ -180,6 +177,16 @@ const table = defineKind({
       ctx.t.resource(r.id, r.logicalId, { Type: 'AWS::DynamoDB::Table', DeletionPolicy: 'Retain', UpdateReplacePolicy: 'Retain', Properties: props });
     },
   },
+  sdk: {
+    env: 'TableName',
+    client: 'dynamodb',
+    imports: ["import { DynamoDBClient } from '@aws-sdk/client-dynamodb';", "import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';"],
+    declaration: 'export const dynamodb = DynamoDBDocumentClient.from(new DynamoDBClient({}));',
+    packages: ['@aws-sdk/client-dynamodb', '@aws-sdk/lib-dynamodb'],
+    pyClient: "dynamodb = boto3.resource('dynamodb')",
+    hint: (label, envProp, { intent: verb }) => `${verb === 'write' ? 'Write to' : verb === 'read' ? 'Read from' : 'Read and write'} '${label}': await dynamodb.send(new GetCommand({ TableName: env.${envProp}, Key: { ... } })) with commands from '@aws-sdk/lib-dynamodb'.`,
+    pyHint: (label, envProp) => `'${label}': dynamodb.Table(env.${envProp}).get_item(Key={...})`,
+  },
   docs: { summary: 'Stores items by key.' },
   since: '0.1',
 });
@@ -224,6 +231,16 @@ const bucket = defineKind({
       if (Object.keys(props).length > 0) body['Properties'] = props;
       ctx.t.resource(r.id, r.logicalId, body);
     },
+  },
+  sdk: {
+    env: 'BucketName',
+    client: 's3',
+    imports: ["import { S3Client } from '@aws-sdk/client-s3';"],
+    declaration: 'export const s3 = new S3Client({});',
+    packages: ['@aws-sdk/client-s3'],
+    pyClient: "s3 = boto3.client('s3')",
+    hint: (label, envProp, { intent: verb }) => `${verb === 'write' ? 'Write to' : verb === 'read' ? 'Read from' : 'Read and write'} '${label}': await s3.send(new GetObjectCommand({ Bucket: env.${envProp}, Key: '...' })) with commands from '@aws-sdk/client-s3'.`,
+    pyHint: (label, envProp) => `'${label}': s3.get_object(Bucket=env.${envProp}, Key='...')`,
   },
   docs: { summary: 'Stores files.' },
   since: '0.1',
@@ -360,6 +377,16 @@ const queue = defineKind({
       }
     },
   },
+  sdk: {
+    env: 'QueueUrl',
+    client: 'sqs',
+    imports: ["import { SQSClient } from '@aws-sdk/client-sqs';"],
+    declaration: 'export const sqs = new SQSClient({});',
+    packages: ['@aws-sdk/client-sqs'],
+    pyClient: "sqs = boto3.client('sqs')",
+    hint: (label, envProp) => `Send to '${label}': await sqs.send(new SendMessageCommand({ QueueUrl: env.${envProp}, MessageBody: '...' })) from '@aws-sdk/client-sqs'.`,
+    pyHint: (label, envProp) => `'${label}': sqs.send_message(QueueUrl=env.${envProp}, MessageBody='...')`,
+  },
   docs: { summary: 'Buffers work between producers and consumers.' },
   since: '0.1',
 });
@@ -401,6 +428,16 @@ const topic = defineKind({
       if (Object.keys(props).length > 0) body['Properties'] = props;
       ctx.t.resource(r.id, r.logicalId, body);
     },
+  },
+  sdk: {
+    env: 'TopicArn',
+    client: 'sns',
+    imports: ["import { SNSClient } from '@aws-sdk/client-sns';"],
+    declaration: 'export const sns = new SNSClient({});',
+    packages: ['@aws-sdk/client-sns'],
+    pyClient: "sns = boto3.client('sns')",
+    hint: (label, envProp) => `Publish to '${label}': await sns.send(new PublishCommand({ TopicArn: env.${envProp}, Message: '...' })) from '@aws-sdk/client-sns'.`,
+    pyHint: (label, envProp) => `'${label}': sns.publish(TopicArn=env.${envProp}, Message='...')`,
   },
   docs: { summary: 'Sends each message to every subscriber.' },
   since: '0.1',
@@ -461,6 +498,16 @@ const bus = defineKind({
       if (r.settings['external']) return;
       ctx.t.resource(r.id, r.logicalId, { Type: 'AWS::Events::EventBus', Properties: { Name: { 'Fn::Sub': `\${EnvironmentName}-${r.logicalId}` } } });
     },
+  },
+  sdk: {
+    env: 'BusName',
+    client: 'eventBridge',
+    imports: ["import { EventBridgeClient } from '@aws-sdk/client-eventbridge';"],
+    declaration: 'export const eventBridge = new EventBridgeClient({});',
+    packages: ['@aws-sdk/client-eventbridge'],
+    pyClient: "events = boto3.client('events')",
+    hint: (label, envProp) => `Put events on '${label}': await eventBridge.send(new PutEventsCommand({ Entries: [{ EventBusName: env.${envProp}, Source: '...', DetailType: '...', Detail: '{}' }] })) from '@aws-sdk/client-eventbridge'.`,
+    pyHint: (label, envProp) => `'${label}': events.put_events(Entries=[{'EventBusName': env.${envProp}, 'Source': '...', 'DetailType': '...', 'Detail': '{}'}])`,
   },
   docs: { summary: 'Routes events to targets by pattern.' },
   since: '0.1',

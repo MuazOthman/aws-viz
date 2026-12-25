@@ -23,9 +23,10 @@ export interface EnvironmentConfig {
 export interface Config {
   version: 1;
   diagrams: string[];
-  target: 'sam' | 'cdk' | 'terraform';
+  /** Name of a target: sam, cdk, terraform, or one added by a plugin. Checked against the catalog when planning. */
+  target: string;
   template: string;
-  handlers: { language: 'typescript' | 'python'; directory: string };
+  handlers: { language: string; directory: string };
   /** How TypeScript handlers are bundled. Projects created by 0.0.x keep 'webpack'. */
   build?: 'esbuild' | 'webpack';
   cors: boolean;
@@ -43,7 +44,6 @@ export interface Config {
 }
 
 export const DEFAULT_RUNTIME = 'nodejs24.x';
-export const DEFAULT_PYTHON_RUNTIME = 'python3.13';
 
 /**
  * Node.js and Python runtimes with the date after which Lambda no longer lets you create functions on them.
@@ -157,14 +157,14 @@ export function normaliseConfig(input: unknown, diagnostics?: Diagnostics, file 
   if (Array.isArray(raw['diagrams'])) config.diagrams = raw['diagrams'].filter((d): d is string => typeof d === 'string');
   else if (raw['diagrams'] !== undefined) problem(`${file}: 'diagrams' must be a list of file names.`);
   if (raw['target'] !== undefined) {
-    if (raw['target'] === 'sam' || raw['target'] === 'cdk' || raw['target'] === 'terraform') config.target = raw['target'];
-    else problem(`${file}: 'target' must be sam, cdk or terraform.`);
+    if (typeof raw['target'] === 'string') config.target = raw['target'];
+    else problem(`${file}: 'target' must be the name of a target, such as sam, cdk or terraform.`);
   }
   if (typeof raw['template'] === 'string') config.template = raw['template'];
   if (isPlainObject(raw['handlers'])) {
     const h = raw['handlers'];
-    if (h['language'] === 'typescript' || h['language'] === 'python') config.handlers.language = h['language'];
-    else if (h['language'] !== undefined) problem(`${file}: 'handlers.language' must be typescript or python.`);
+    if (typeof h['language'] === 'string') config.handlers.language = h['language'];
+    else if (h['language'] !== undefined) problem(`${file}: 'handlers.language' must be the name of a language, such as typescript or python.`);
     if (typeof h['directory'] === 'string') config.handlers.directory = h['directory'].replace(/\\/g, '/').replace(/\/+$/, '');
   }
   if (raw['build'] === 'esbuild' || raw['build'] === 'webpack') config.build = raw['build'];

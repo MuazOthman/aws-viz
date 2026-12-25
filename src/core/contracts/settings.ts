@@ -44,6 +44,8 @@ export function withContractSettings(catalog: Catalog): Catalog {
   for (const name of catalog.plugins) out.plugins.push(name);
   for (const k of catalog.kinds) out.addKind({ ...k, settings: { ...contractSettingsForKind(k.kind), ...k.settings } });
   for (const r of catalog.rules) out.addRule({ ...r, options: { ...contractOptionsForRule(r.from, r.to), ...r.options } });
+  for (const l of catalog.languages) out.addLanguage(l);
+  for (const t of catalog.targets) out.addTarget(t);
   out.reviewRules.push(...catalog.reviewRules);
   return out;
 }

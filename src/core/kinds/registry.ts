@@ -2,7 +2,10 @@ import { Diagnostics } from '../diagnostics';
 import { AppModel, Connection, Container, Intent, Resource } from '../model';
 import { SettingsSchema } from '../settings';
 import type { Config } from '../config';
+import { RUNTIME_END_OF_LIFE } from '../config';
 import type { TemplateBuilder } from '../emit/template';
+import type { LanguageDefinition } from '../languages/types';
+import type { TargetDefinition } from '../targets/types';
 
 export type ShapeMatcher = string | { resIcon: string } | { grIcon: string };
 
@@ -35,8 +38,57 @@ export interface EmitContext extends ModelContext {
   sub(text: string): unknown;
 }
 
+/** What a Terraform hook can look at. */
+export interface TerraformEmitContext extends ModelContext {
+  /** A Terraform resource name for a logical ID, unique in the module: 'Places' gives `places`. */
+  name(logicalId: string): string;
+  /** Turns an Fn::Sub string such as `${Orders.Arn}` into an HCL expression. */
+  expression(text: string): string;
+}
+
+export interface TerraformPart {
+  /** Blocks of HCL, written to `infra/generated/services.tf`. */
+  hcl: string;
+  /** What references mean: '' for `${Places}`, 'Arn' for `${Places.Arn}`, each as an HCL expression. */
+  attributes: Record<string, string>;
+}
+
+/**
+ * How a service or an arrow is written, by target. `sam` is the description every other output
+ * starts from, so it should always be there. A target added by a plugin can define an entry of its own.
+ */
+export interface KindEmit {
+  sam?(r: Resource, ctx: EmitContext): void;
+  /** 'cloudformation': the CDK app creates the CloudFormation resources that `sam` describes. */
+  cdk?: 'cloudformation';
+  terraform?(r: Resource, ctx: TerraformEmitContext): TerraformPart;
+  [target: string]: unknown;
+}
+
+export interface RuleEmit {
+  sam?(c: Connection, ctx: EmitContext): void;
+  /** 'cloudformation': as for a kind. `sam` may only set function environment variables and describe CloudFormation resources. */
+  cdk?: 'cloudformation';
+  /** HCL for what the arrow creates besides permissions and environment variables, which are carried over. May be empty. */
+  terraform?(c: Connection, ctx: TerraformEmitContext): string;
+  [target: string]: unknown;
+}
+
+/** How code in one language reaches a resource. For languages other than TypeScript and Python. */
+export interface SdkLanguageSpec {
+  /** The variable that holds the client. */
+  client: string;
+  imports: string[];
+  declaration: string;
+  /** Dependencies, in whatever form the language's build file takes: 'software.amazon.awssdk:location'. */
+  packages: string[];
+  hint(label: string, envProp: string, c: Connection): string;
+}
+
 /** How generated handler code reaches a resource of a kind that functions can point at. */
 export interface SdkSpec {
+  /** The same for other languages, by name: `{ java: { … } }`. */
+  languages?: Record<string, SdkLanguageSpec>;
   /** Added to the logical ID to name the environment variable: 'QueueUrl' gives OrdersQueueUrl. */
   env: string;
   /** Variable exported from the generated TypeScript file. */
@@ -65,6 +117,8 @@ export interface TriggerSpec {
   /** TypeScript expression a new handler returns, when the trigger expects a result. */
   ret?: string;
   pyReturn?: string;
+  /** The same for other languages, by name. `type` is the event type, `result` the result type. */
+  languages?: Record<string, { type: string; result?: string; imports?: string[]; ret?: string }>;
 }
 
 export interface KindDefinition {
@@ -100,7 +154,7 @@ export interface KindDefinition {
   infer?(r: Resource, ctx: ModelContext): void;
   /** Checks that need the whole model. */
   validate?(r: Resource, ctx: ModelContext): void;
-  emit?: { sam?(r: Resource, ctx: EmitContext): void };
+  emit?: KindEmit;
   /** For container kinds: what the container itself creates, after its contents have been emitted. */
   emitContainer?: { sam?(c: Container, ctx: EmitContext): void };
   /** For container kinds: checks that need the whole model. */
@@ -132,7 +186,7 @@ export interface ConnectionRule {
   creates: string;
   /** Computes intent, grants and diagnostics. Runs while the model is built. */
   resolve?(c: Connection, ctx: ModelContext): void;
-  emit?: { sam?(c: Connection, ctx: EmitContext): void };
+  emit?: RuleEmit;
   /** Set on rules whose target is a function: what the function receives. */
   trigger?(c: Connection, ctx: ModelContext): TriggerSpec | undefined;
   since: string;
@@ -153,6 +207,10 @@ export interface Plugin {
   kinds?: KindDefinition[];
   rules?: ConnectionRule[];
   reviewRules?: ReviewRule[];
+  /** Programming languages for Lambda functions, chosen with `handlers.language` or by the runtime on a shape. */
+  languages?: LanguageDefinition[];
+  /** Infrastructure-as-code frameworks, chosen with `target`. */
+  targets?: TargetDefinition[];
 }
 
 /** Settings every shape accepts. */
@@ -183,6 +241,8 @@ export class Catalog {
   private readonly _shapes = new Map<string, string>();
   private readonly _icons = new Map<string, string>();
   private readonly _groups = new Map<string, string>();
+  private readonly _languages = new Map<string, LanguageDefinition>();
+  private readonly _targets = new Map<string, TargetDefinition>();
   readonly reviewRules: ReviewRule[] = [];
   readonly plugins: string[] = [];
 
@@ -191,6 +251,8 @@ export class Catalog {
     for (const k of plugin.kinds ?? []) this.addKind(k);
     for (const r of plugin.rules ?? []) this.addRule(r);
     for (const r of plugin.reviewRules ?? []) this.reviewRules.push(r);
+    for (const l of plugin.languages ?? []) this.addLanguage(l);
+    for (const t of plugin.targets ?? []) this.addTarget(t);
     return this;
   }
 
@@ -205,6 +267,32 @@ export class Catalog {
 
   addRule(r: ConnectionRule): void {
     this._rules.set(`${r.from}->${r.to}`, r);
+  }
+
+  addLanguage(l: LanguageDefinition): void {
+    this._languages.set(l.name, l);
+  }
+
+  addTarget(t: TargetDefinition): void {
+    this._targets.set(t.name, t);
+  }
+
+  language(name: string): LanguageDefinition | undefined {
+    return this._languages.get(name);
+  }
+  /** In the order they were registered: built-in languages first. */
+  get languages(): LanguageDefinition[] {
+    return [...this._languages.values()];
+  }
+  target(name: string): TargetDefinition | undefined {
+    return this._targets.get(name);
+  }
+  get targets(): TargetDefinition[] {
+    return [...this._targets.values()];
+  }
+  /** The date after which Lambda no longer creates functions on a runtime, if it is known. */
+  runtimeEndOfLife(runtime: string): string | undefined {
+    return RUNTIME_END_OF_LIFE[runtime] ?? this.languages.find((l) => l.endOfLife?.[runtime] !== undefined)?.endOfLife?.[runtime];
   }
 
   kind(kind: string): KindDefinition | undefined {

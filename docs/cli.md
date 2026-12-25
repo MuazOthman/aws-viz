@@ -56,7 +56,7 @@ aws-viz init [--pattern <name>] [--language typescript|python] [--yes]
 | Option | Meaning |
 |---|---|
 | `--pattern <name>` | Start from a ready-made architecture instead of the starter diagram. 'aws-viz patterns' lists them. |
-| `--language <name>` | typescript (default) or python. |
+| `--language <name>` | typescript (default) or python. For a language from a plugin, set handlers.language in the config. |
 | `-y, --yes` | Write without asking. |
 
 ## adopt

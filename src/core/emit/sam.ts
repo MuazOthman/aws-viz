@@ -1,9 +1,8 @@
 import type { Config } from '../config';
-import { DEFAULT_PYTHON_RUNTIME, DEFAULT_RUNTIME } from '../config';
 import { createContext, createEmitContext } from '../context';
 import { Diagnostics } from '../diagnostics';
 import type { Catalog } from '../kinds/registry';
-import { DEFAULT_MEMORY, DEFAULT_TIMEOUT, FUNCTION } from '../kinds/aws/helpers';
+import { DEFAULT_MEMORY, DEFAULT_TIMEOUT, defaultRuntimeOf, FUNCTION } from '../kinds/aws/helpers';
 import { AppModel } from '../model';
 import { alarmResources } from '../ops/alarms';
 import { parseDuration } from '../settings';
@@ -31,7 +30,7 @@ export function emitSam(model: AppModel, config: Config, catalog: Catalog, diagn
     const defaults = config.defaults[FUNCTION] ?? {};
     const timeout = typeof defaults['timeout'] === 'string' ? parseDuration(defaults['timeout']) : defaults['timeout'];
     const fn: Record<string, unknown> = {
-      Runtime: typeof defaults['runtime'] === 'string' ? defaults['runtime'] : config.handlers.language === 'python' ? DEFAULT_PYTHON_RUNTIME : DEFAULT_RUNTIME,
+      Runtime: typeof defaults['runtime'] === 'string' ? defaults['runtime'] : defaultRuntimeOf(ctx),
       Timeout: typeof timeout === 'number' ? timeout : DEFAULT_TIMEOUT,
       MemorySize: typeof defaults['memory'] === 'number' ? defaults['memory'] : DEFAULT_MEMORY,
       Environment: { Variables: { EnvironmentName: { Ref: 'EnvironmentName' } } },

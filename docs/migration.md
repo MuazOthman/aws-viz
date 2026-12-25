@@ -57,8 +57,7 @@ fail at start-up until you do one of these:**
 ## What breaks
 
 - **Subclassing `SAMGenerator.CodeGenerator` or `TSGenerator.CodeGenerator`.** These classes are gone.
-  To add services or change output, write a plugin: see `examples/plugin-example` and
-  [internals](internals.md).
+  To add services or change output, write a plugin: see [Extending aws-viz](extending.md).
 - **`Diagram.Model.Application` is read-only.** `registerComponent`, `registerConnection` and
   `merge` are gone; the model is built by the engine.
 - **Errors are reported, not ignored.** A diagram that 0.0.x read silently may now stop with an error:

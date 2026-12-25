@@ -7,6 +7,9 @@
 //   - Function → Place index grants search access to that index only, and passes its name
 //   - a review rule reports a place index that nothing uses
 //
+// It works with every target: `emit.sam` describes the CloudFormation, `emit.cdk` reuses that description,
+// and `emit.terraform` writes HCL. A target without an entry reports the service instead of dropping it.
+//
 // To use it: add "aws-viz-plugin-example" to "plugins" in aws-viz.config.json and install the package.
 // Plugins are code, so aws-viz loads them only when asked: `aws-viz plan --plugins`, or a trusted
 // workspace in VS Code. The GitHub Action and the playground never load plugins.
@@ -38,6 +41,16 @@ const plugin = {
             Properties: { IndexName: { 'Fn::Sub': `\${EnvironmentName}-${r.logicalId}` }, DataSource: r.settings.provider },
           });
         },
+        // The CDK app creates the CloudFormation resource above.
+        cdk: 'cloudformation',
+        // HCL, and what `${Places}` and `${Places.Arn}` mean in it.
+        terraform(r, ctx) {
+          const name = ctx.name(r.logicalId);
+          return {
+            hcl: `resource "aws_location_place_index" "${name}" {\n  index_name  = ${ctx.expression(`\${EnvironmentName}-${r.logicalId}`)}\n  data_source = "${r.settings.provider}"\n}`,
+            attributes: { '': `aws_location_place_index.${name}.index_name`, Arn: `aws_location_place_index.${name}.index_arn` },
+          };
+        },
       },
       // Lets generated handlers reach the index.
       sdk: {
@@ -49,6 +62,16 @@ const plugin = {
         pyClient: 'location = boto3.client("location")',
         hint: (label, envProp) => `Search '${label}': await location.send(new SearchPlaceIndexForTextCommand({ IndexName: env.${envProp}, Text: '...' })) from '@aws-sdk/client-location'.`,
         pyHint: (label, envProp) => `'${label}': location.search_place_index_for_text(IndexName=env.${envProp}, Text='...')`,
+        // For functions in a language another plugin adds.
+        languages: {
+          java: {
+            client: 'location',
+            imports: ['software.amazon.awssdk.services.location.LocationClient'],
+            declaration: 'public static final LocationClient location = LocationClient.create();',
+            packages: ['software.amazon.awssdk:location'],
+            hint: (label, envProp) => `'${label}': Generated.location.searchPlaceIndexForText(b -> b.indexName(Generated.${envProp}()).text("..."))`,
+          },
+        },
       },
       docs: { summary: 'Looks up addresses and places.' },
       since: 'plugin',
@@ -80,6 +103,9 @@ const plugin = {
           const index = ctx.resource(c.to);
           ctx.t.merge(['Resources', fn.logicalId, 'Properties', 'Environment', 'Variables', `${index.logicalId}IndexName`], ctx.ref(index));
         },
+        // Permissions and environment variables are carried over; this arrow creates nothing else.
+        cdk: 'cloudformation',
+        terraform: () => '',
       },
     },
   ],

@@ -1,12 +1,12 @@
-import { RUNTIME_END_OF_LIFE } from '../../config';
 import { BUCKET, BUS, ENDPOINT, FUNCTION, QUEUE, TABLE, TOPIC, runtimeOf, timeoutOf } from '../../kinds/aws/helpers';
 import { RUNTIME_REFERENCE_DATE } from '../../kinds/aws/serverless';
+import type { Catalog } from '../../kinds/registry';
 import type { Connection, Resource } from '../../model';
 import { accept, BuiltInRule, components, find, isExternal, quoteSome, ReviewContext, setPropertyFix, shortestCycle } from '../context';
 
 /** `retired` or `soon` (within a year of the reference date), as AVZ210 judges it. */
-export function runtimeState(runtime: string): { state: 'retired' | 'soon'; end: string } | undefined {
-  const end = RUNTIME_END_OF_LIFE[runtime];
+export function runtimeState(runtime: string, catalog: Catalog): { state: 'retired' | 'soon'; end: string } | undefined {
+  const end = catalog.runtimeEndOfLife(runtime);
   if (end === undefined) return undefined;
   const soon = new Date(new Date(RUNTIME_REFERENCE_DATE).getTime() + 365 * 86400000).toISOString().slice(0, 10);
   if (end <= RUNTIME_REFERENCE_DATE) return { state: 'retired', end };
@@ -84,9 +84,9 @@ export const reliabilityRules: BuiltInRule[] = [
       const ownRuntime = (r: Resource) => ctx.templateValue(r.logicalId, ['Properties', 'Runtime']);
       const global = ctx.templateRoot(['Globals', 'Function', 'Runtime']);
       if (typeof global === 'string') {
-        const state = runtimeState(global);
+        const state = runtimeState(global, ctx.catalog);
         // Functions that take the Globals value and for which AVZ210 reported a different runtime, or nothing.
-        const affected = functions.filter((r) => ownRuntime(r) === undefined && runtimeOf(r, ctx.config) !== global);
+        const affected = functions.filter((r) => ownRuntime(r) === undefined && runtimeOf(r, ctx) !== global);
         if (state && affected.length > 0) {
           ctx.diag(
             'AVZ511',
@@ -98,12 +98,12 @@ export const reliabilityRules: BuiltInRule[] = [
       }
       for (const r of functions) {
         const mine = ownRuntime(r);
-        if (typeof mine !== 'string' || mine === runtimeOf(r, ctx.config)) continue;
-        const state = runtimeState(mine);
+        if (typeof mine !== 'string' || mine === runtimeOf(r, ctx)) continue;
+        const state = runtimeState(mine, ctx.catalog);
         if (!state) continue;
         ctx.diag(
           'AVZ511',
-          `'${r.label}' has the runtime ${mine} in the template, which Lambda ${state.state === 'retired' ? `retired on ${state.end}` : `retires on ${state.end}`}; the diagram says ${runtimeOf(r, ctx.config)}.`,
+          `'${r.label}' has the runtime ${mine} in the template, which Lambda ${state.state === 'retired' ? `retired on ${state.end}` : `retires on ${state.end}`}; the diagram says ${runtimeOf(r, ctx)}.`,
           [r],
           `Remove Runtime from ${r.logicalId} in the template so the diagram decides, or ${accept('AVZ511')}.`,
         );

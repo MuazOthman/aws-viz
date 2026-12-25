@@ -39,7 +39,8 @@ working; see [docs/migration.md](docs/migration.md).
 - New services: Step Functions, Cognito, CloudFront, Kinesis and Firehose, AppSync, Secrets Manager
   and Parameter Store, more EventBridge targets, Pipes and Scheduler, Aurora Serverless, ECS on
   Fargate, Bedrock.
-- Plugins, with a worked example.
+- Plugins, which add AWS services, infrastructure-as-code frameworks and programming languages, with a
+  worked example of each. See [docs/extending.md](docs/extending.md).
 - Architecture review, cost estimates, and rendering as SVG, Mermaid and an HTML report.
 - A GitHub Action that comments on pull requests, a browser playground and a documentation site.
 - Import from a template, a deployed stack or Terraform state; drift detection.

@@ -27,12 +27,14 @@ in `src/cli`.
 | `src/core/kinds` | The catalog. `registry.ts` has `defineKind`, `defineConnection`, `Catalog`. `aws/*.ts` are the services |
 | `src/core/build.ts` | `buildModel`: recognise shapes, match the lock file, name things, read settings and arrows |
 | `src/core/context.ts` | `createContext(model, config, catalog, diagnostics)`: lookups used by definitions, emitters and rules |
-| `src/core/emit` | `sam.ts` (template as data), `handlers.ts` (TypeScript and Python files), `template.ts` (`TemplateBuilder`) |
+| `src/core/emit` | `sam.ts` (template as data), `handlers.ts` (handler files, through the languages), `template.ts` (`TemplateBuilder`) |
 | `src/core/yaml` | `cfn.ts` reads and writes YAML with CloudFormation tags. `edit.ts` edits text by position |
 | `src/core/merge.ts` | The three-way comparison between the lock file, the template on disk and the wanted template |
 | `src/core/plan.ts` | `plan(input)`: everything above, returning a `Plan` |
 | `src/core/format.ts`, `diff.ts` | Text for plans; comparing two models |
 | `src/core/environments.ts`, `emit/stacks.ts` | Per-environment values as lookups; splitting into nested stacks |
+| `src/core/languages` | What aws-viz knows about TypeScript and Python. `types.ts` is the interface, `describe.ts` describes a function without a language |
+| `src/core/targets` | What aws-viz knows about SAM, CDK and Terraform as targets. `types.ts` is the interface |
 | `src/core/emit/cdk`, `emit/terraform` | The other targets. `cdk/blueprint.ts` spells out what the SAM transform would add |
 | `src/core/render` | SVG, Mermaid and the HTML report |
 | `src/core/review`, `cost`, `simulate` | Architecture rules and the permission diff; cost estimates and price data; event, failure and capacity walks |
@@ -71,6 +73,21 @@ Add a file in `src/core/kinds/aws/`, export a `Plugin` (`{ name, kinds, rules }`
   from an arrow, set `trigger` on the rule. The handler generator reads both.
 - Report problems with `ctx.diag(code, message, [resourcesOrConnections], hint?, fix?)`. Add the code to
   `CODES` in `src/core/diagnostics.ts`.
+
+## Extending aws-viz
+
+Four things can be added, all through one `Plugin` object and without changing the engine. What is built
+in uses the same definitions. [extending.md](extending.md) is the guide, with an example of each.
+
+| To add | Set on the plugin | Chosen with |
+|---|---|---|
+| An AWS service or construct | `kinds`, `rules` | The shape, or `aws-viz.kind` |
+| An infrastructure-as-code framework | `targets` | `target` in the config |
+| A programming language for functions | `languages` | `handlers.language`, or the runtime of a shape |
+| An architecture rule | `reviewRules` | Always on |
+
+Nothing outside `src/core/languages` and `src/core/targets` may test for the name of a language or a
+target in order to decide what to generate. If a new one needs something the interface lacks, extend the interface.
 
 ## Rules that must hold
 

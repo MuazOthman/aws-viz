@@ -91,7 +91,8 @@ The full list, with every option, is in [docs/cli.md](docs/cli.md).
 | [Command line](docs/cli.md) | Every command and option |
 | [Regenerating safely](docs/regenerating.md) | The lock file, hand edits and conflicts |
 | [Migrating from 0.0.x](docs/migration.md) | Adopting an existing project |
-| [How aws-viz is built](docs/internals.md) | For contributors and plugin authors |
+| [Extending aws-viz](docs/extending.md) | Adding AWS services, frameworks and programming languages |
+| [How aws-viz is built](docs/internals.md) | For contributors |
 | [Decisions](docs/decisions.md) and [open questions](docs/open-questions.md) | Choices made while building this, and what is still yours to decide |
 | [Status](docs/status.md) | What is implemented, verified, and not done |
 

@@ -1,6 +1,5 @@
 import { spawnSync } from 'child_process';
 import { costMarkdown, CostEstimate, DEFAULT_COST_REGION, estimateCost, formatCost, formatMoney, loadPrices } from '../../core/cost';
-import { defaultCatalog } from '../../core/kinds';
 import { planProject } from '../../node/project';
 import { Command, EXIT } from '../command';
 
@@ -41,7 +40,7 @@ const cost: Command = {
     const pluginOption = usePlugins ? { plugins: true } : {};
     const after = planProject({ root: ctx.cwd, ...(ctx.args.length > 0 ? { diagrams: ctx.args } : {}), ...pluginOption });
     // The catalog is only used to name kinds that have no price model.
-    const catalog = defaultCatalog();
+    const { catalog } = after;
     const estimate = estimateCost(after.model, { region, catalog, prices });
 
     let before: CostEstimate | undefined;

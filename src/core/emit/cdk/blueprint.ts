@@ -9,9 +9,11 @@
  * Only reads the model. Permissions come from `Connection.grants`, as in every output.
  */
 import type { Config } from '../../config';
-import { createContext } from '../../context';
+import { createContext, createEmitContext } from '../../context';
 import { Diagnostics } from '../../diagnostics';
-import type { Catalog } from '../../kinds/registry';
+import type { Catalog, KindDefinition, ModelContext } from '../../kinds/registry';
+import type { CodeArtifact } from '../../languages/types';
+import { TemplateBuilder } from '../template';
 import {
   BUCKET, BUS, CLIENT, DEFAULT_MEMORY, ENDPOINT, FUNCTION, QUEUE, SCHEDULE, TABLE, TOPIC,
   eventKey, eventPattern, languageOf, runtimeOf, timeoutOf, words,
@@ -47,12 +49,15 @@ export interface FunctionSpec {
   resource: Resource;
   id: string;
   roleId: string;
-  language: 'typescript' | 'python' | 'other';
+  /** Name of the language, or 'other' when no registered language runs on the runtime. */
+  language: string;
+  /** `lambda.RuntimeFamily` in CDK. */
+  runtimeFamily: string;
   runtime: string;
   /** Folder of the handler, relative to the project. */
   dir: string;
-  /** How the code is found: a TypeScript entry point, or a folder that is packaged as it is. */
-  code: { entry: string; export: string } | { folder: string; handler: string };
+  /** How the code is found: a TypeScript entry point, or a folder or archive that is packaged as it is. */
+  code: CodeArtifact['code'];
   timeout: number;
   memory: number;
   architecture?: string;
@@ -223,6 +228,11 @@ export interface WebSocketSpec {
   routes: WebSocketRouteSpec[];
 }
 
+export interface ServiceSpec {
+  resource: Resource;
+  kind: KindDefinition;
+}
+
 export interface Blueprint {
   /** Template parameters besides `EnvironmentName`, which every output has. */
   parameters: Array<{ name: string; description?: string; default: string }>;
@@ -239,6 +249,12 @@ export interface Blueprint {
   rules: RuleSpec[];
   schedulers: SchedulerSpec[];
   outputs: Array<{ name: string; description?: string; value: Sub }>;
+  /** Services outside the nine kinds that say how this output writes them. Empty unless `emit` has an entry for it. */
+  services: ServiceSpec[];
+  /** Arrows of those services, for outputs that write something for them. */
+  serviceArrows: Connection[];
+  /** CloudFormation resources those services describe, by logical ID. */
+  cloudFormation: Record<string, Record<string, unknown>>;
   unsupported: Unsupported[];
   /**
    * Logical IDs whose reference is a fixed text: the stage of a WebSocket API is always 'Production'.
@@ -283,13 +299,15 @@ const isExternal = (r: Resource) => typeof r.settings['external'] === 'string' &
 
 /**
  * Lists everything the model needs from an output that has no SAM transform.
- * `target` is only used in messages.
+ * `target` is only used in messages. `carry` is the name of the output in `emit`: services and arrows
+ * with that entry are included although they are not among the nine kinds. With `cloudFormation`, those
+ * without the entry are included too, as the CloudFormation resources their `sam` entry describes.
  */
-export function buildBlueprint(model: AppModel, config: Config, catalog: Catalog, diagnostics: Diagnostics, target: string): Blueprint {
+export function buildBlueprint(model: AppModel, config: Config, catalog: Catalog, diagnostics: Diagnostics, target: string, carry = '', cloudFormation = false): Blueprint {
   const ctx = createContext(model, config, catalog, diagnostics);
   const bp: Blueprint = {
     parameters: [], tables: [], buckets: [], queues: [], topics: [], buses: [], functions: [], webSockets: [],
-    mappings: [], subscriptions: [], rules: [], schedulers: [], outputs: [], unsupported: [], literals: {},
+    mappings: [], subscriptions: [], rules: [], schedulers: [], outputs: [], services: [], serviceArrows: [], cloudFormation: {}, unsupported: [], literals: {},
   };
   const parameter = (name: string, value: string, description?: string) => {
     if (!bp.parameters.some((p) => p.name === name)) bp.parameters.push({ name, default: value, ...(description ? { description } : {}) });
@@ -297,14 +315,26 @@ export function buildBlueprint(model: AppModel, config: Config, catalog: Catalog
   const allowedDomain = () => parameter('AllowedDomain', '*', 'The domain to allow connections from');
 
   // ---- what this output can't express ---------------------------------------------------------
+  const carries = (emit: Record<string, unknown> | undefined) => cloudFormation || (carry !== '' && carry !== 'sam' && emit?.[carry] !== undefined);
   const skippedResources = new Set<string>();
   for (const r of model.resources) {
     if (SUPPORTED_KINDS.has(r.kind)) continue;
+    if (carries(catalog.kind(r.kind)?.emit)) {
+      bp.services.push({ resource: r, kind: catalog.kind(r.kind)! });
+      continue;
+    }
     skippedResources.add(r.id);
     const title = catalog.kind(r.kind)?.title ?? r.kind;
     const reason = `'${r.label}' (${title}) is not part of the ${target} output yet, so it is left out.`;
     bp.unsupported.push({ resourceId: r.id, reason });
     diagnostics.add({ code: UNSUPPORTED_CODE, severity: 'warning', message: reason, hint: `Use target 'sam' for this diagram, or add the resource to your own ${target} code.`, shapes: r.shapes }, r.ignored);
+  }
+  for (const c of model.containers) {
+    const kind = catalog.kind(c.kind);
+    if (!kind?.emitContainer) continue;
+    const reason = `The box '${c.label}' (${kind.title}) is not part of the ${target} output, so what is inside is created outside it.`;
+    bp.unsupported.push({ resourceId: c.id, reason });
+    diagnostics.add({ code: UNSUPPORTED_CODE, severity: 'warning', message: reason, shapes: c.shapes });
   }
   const connections: Connection[] = [];
   for (const c of model.connections) {
@@ -312,6 +342,11 @@ export function buildBlueprint(model: AppModel, config: Config, catalog: Catalog
     const to = ctx.resource(c.to);
     if (!skippedResources.has(from.id) && !skippedResources.has(to.id) && SUPPORTED_ARROWS.has(`${from.kind}->${to.kind}`)) {
       connections.push(c);
+      continue;
+    }
+    if (!skippedResources.has(from.id) && !skippedResources.has(to.id) && carries(catalog.rule(from.kind, to.kind)?.emit)) {
+      connections.push(c);
+      bp.serviceArrows.push(c);
       continue;
     }
     const reason = `The arrow from '${from.label}' to '${to.label}' is not part of the ${target} output yet, so its permissions and triggers are left out.`;
@@ -432,16 +467,11 @@ export function buildBlueprint(model: AppModel, config: Config, catalog: Catalog
   const specOf = new Map<string, FunctionSpec>();
   for (const r of resources.filter((x) => x.kind === FUNCTION)) {
     const s = r.settings;
-    const language = languageOf(r, config);
+    const language = languageOf(r, ctx);
     const dir = `${config.handlers.directory}/${r.logicalId}`;
-    const code: FunctionSpec['code'] =
-      language === 'typescript' && config.build === 'webpack'
-        ? { folder: `build/${r.logicalId}`, handler: `${r.logicalId}.Handler` }
-        : language === 'typescript'
-          ? { entry: `${dir}/${r.logicalId}.ts`, export: 'Handler' }
-          : { folder: dir, handler: 'handler.handler' };
+    const code: FunctionSpec['code'] = language?.artifact(r, config).code ?? { folder: dir, handler: 'handler.handler' };
     const spec: FunctionSpec = {
-      resource: r, id: r.logicalId, roleId: `${r.logicalId}Role`, language, runtime: runtimeOf(r, config), dir, code,
+      resource: r, id: r.logicalId, roleId: `${r.logicalId}Role`, language: language?.name ?? 'other', runtimeFamily: language?.cdkRuntimeFamily ?? 'OTHER', runtime: runtimeOf(r, ctx), dir, code,
       timeout: timeoutOf(r), memory: typeof s['memory'] === 'number' ? s['memory'] : DEFAULT_MEMORY,
       tags: tagMap(r), env: globalEnv.map((e) => ({ ...e })), managedPolicies: ['service-role/AWSLambdaBasicExecutionRole'], policies: [],
       tracing: insights !== false || xrayLayer !== undefined, layers: [],
@@ -514,6 +544,7 @@ export function buildBlueprint(model: AppModel, config: Config, catalog: Catalog
     diagnostics.add({ code: UNSUPPORTED_CODE, severity: 'warning', message: reason, shapes: c.shapes });
   };
   for (const c of connections) {
+    if (bp.serviceArrows.includes(c)) continue; // Below.
     const from = ctx.resource(c.from);
     const to = ctx.resource(c.to);
     const pair = `${from.kind}->${to.kind}`;
@@ -618,7 +649,108 @@ export function buildBlueprint(model: AppModel, config: Config, catalog: Catalog
       }
     }
   }
+  carryServices(bp, ctx, (emit) => (emit?.[carry] ?? (cloudFormation ? 'cloudformation' : undefined)) === 'cloudformation', (fn, name, value) => env(fn, name, value), parameter, leftOut, target);
   return bp;
+}
+
+/** `{ Ref: X }`, `{ 'Fn::GetAtt': [X, 'Arn'] }` or `{ 'Fn::Sub': text }` as an `Fn::Sub` string; undefined for anything else. */
+export function cfnToSub(value: unknown): Sub | undefined {
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return String(value).replace(/\$\{/g, '${!');
+  if (!isPlainObject(value) || Object.keys(value).length !== 1) return undefined;
+  if (typeof value['Ref'] === 'string') return `\${${value['Ref']}}`;
+  if (typeof value['Fn::Sub'] === 'string') return value['Fn::Sub'];
+  const att = value['Fn::GetAtt'];
+  if (typeof att === 'string') return `\${${att}}`;
+  if (Array.isArray(att) && att.every((x) => typeof x === 'string')) return `\${${att.join('.')}}`;
+  return undefined;
+}
+
+/**
+ * Services outside the nine kinds describe themselves with `emit.sam`. What that writes is carried over
+ * where it does not need the SAM transform: environment variables of functions, and plain CloudFormation.
+ */
+function carryServices(
+  bp: Blueprint,
+  ctx: ModelContext,
+  asCloudFormation: (emit: Record<string, unknown> | undefined) => boolean,
+  setEnv: (fn: Resource, name: string, value: Sub) => void,
+  parameter: (name: string, value: string, description?: string) => void,
+  leftOut: (c: Connection, why: string) => void,
+  target: string,
+): void {
+  const functions = new Map(bp.functions.map((f) => [f.id, f.resource]));
+  /**
+   * Applies what one emitter wrote, or says what in it has no meaning outside SAM. An output that writes
+   * the service itself (`emit` is a function there) takes only the environment variables.
+   */
+  const carry = (t: TemplateBuilder, others: Set<string>, cloudFormation: boolean): string[] => {
+    const problems: string[] = [];
+    const variables: Array<[Resource, string, Sub]> = [];
+    const parameters: Array<[string, string, string | undefined]> = [];
+    const resources: Array<[string, Record<string, unknown>]> = [];
+    const outputs: Blueprint['outputs'] = [];
+    for (const [section, content] of Object.entries(cloudFormation ? t.template : {})) {
+      if (section === 'Parameters' && isPlainObject(content)) {
+        for (const [name, p] of Object.entries(content)) {
+          if (isPlainObject(p) && p['Type'] === 'String' && p['Default'] !== undefined) parameters.push([name, String(p['Default']), typeof p['Description'] === 'string' ? p['Description'] : undefined]);
+          else problems.push(`the parameter ${name} is not a text with a default`);
+        }
+      } else if (section === 'Outputs' && isPlainObject(content)) {
+        for (const [name, o] of Object.entries(content)) {
+          const value = isPlainObject(o) ? cfnToSub(o['Value']) : undefined;
+          if (!isPlainObject(o) || value === undefined || Object.keys(o).some((k) => k !== 'Value' && k !== 'Description')) problems.push(`the output ${name} is more than a reference or a text`);
+          else outputs.push({ name, value, ...(typeof o['Description'] === 'string' ? { description: o['Description'] } : {}) });
+        }
+      } else if (section !== 'Resources') problems.push(`it writes ${section}, which only a template has`);
+    }
+    for (const [id, body] of Object.entries(isPlainObject(t.template['Resources']) ? t.template['Resources'] : {})) {
+      if (!isPlainObject(body)) continue;
+      const fn = functions.get(id);
+      if (fn) {
+        const properties = isPlainObject(body['Properties']) ? body['Properties'] : {};
+        const environment = isPlainObject(properties['Environment']) ? properties['Environment'] : {};
+        const extra = [...Object.keys(body).filter((k) => k !== 'Properties'), ...Object.keys(properties).filter((k) => k !== 'Environment')];
+        if (cloudFormation && extra.length > 0) problems.push(`it sets ${extra.join(' and ')} of the function ${id} through SAM`);
+        for (const [name, value] of Object.entries(isPlainObject(environment['Variables']) ? environment['Variables'] : {})) {
+          const text = cfnToSub(value);
+          if (text === undefined) problems.push(`the value of the variable ${name} is a CloudFormation expression`);
+          else variables.push([fn, name, text]);
+        }
+      } else if (!cloudFormation) continue;
+      else if (others.has(id)) problems.push(`it changes ${id}, which this output writes itself`);
+      else if (String(body['Type'] ?? '').startsWith('AWS::Serverless::')) problems.push(`${id} is a SAM resource`);
+      else resources.push([id, body]);
+    }
+    if (problems.length > 0) return problems;
+    for (const [fn, name, value] of variables) setEnv(fn, name, value);
+    for (const p of parameters) parameter(...p);
+    for (const o of outputs) if (!bp.outputs.some((x) => x.name === o.name)) bp.outputs.push(o);
+    // Emitted parts of one resource add up, as they do in a template.
+    const all = new TemplateBuilder();
+    all.merge(['Resources'], bp.cloudFormation);
+    for (const [id, body] of resources) all.merge(['Resources', id], body);
+    bp.cloudFormation = (all.template['Resources'] ?? {}) as Blueprint['cloudFormation'];
+    return [];
+  };
+  const services = new Set(bp.services.map((s) => s.resource.id));
+  const others = new Set(ctx.model.resources.filter((r) => !services.has(r.id)).map((r) => r.logicalId));
+  for (const { resource, kind } of bp.services) {
+    if (!asCloudFormation(kind.emit)) continue;
+    const t = new TemplateBuilder();
+    kind.emit?.sam?.(resource, createEmitContext(ctx, t));
+    const problems = carry(t, others, true);
+    if (problems.length === 0) continue;
+    const reason = `'${resource.label}' (${kind.title}) is only partly in the ${target} output: ${problems.join('; ')}.`;
+    bp.unsupported.push({ resourceId: resource.id, reason });
+    ctx.diag(UNSUPPORTED_CODE, reason, [resource]);
+  }
+  for (const c of bp.serviceArrows) {
+    const t = new TemplateBuilder();
+    const emit = ctx.catalog.rule(ctx.resource(c.from).kind, ctx.resource(c.to).kind)?.emit;
+    emit?.sam?.(c, createEmitContext(ctx, t));
+    const problems = carry(t, others, asCloudFormation(emit));
+    if (problems.length > 0) leftOut(c, problems.join('; '));
+  }
 }
 
 /** One piece of a `Fn::Sub` string. */

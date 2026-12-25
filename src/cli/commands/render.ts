@@ -3,7 +3,6 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { diffModels, formatModelDiff } from '../../core/diff';
 import { formatChangeSet } from '../../core/format';
-import { defaultCatalog } from '../../core/kinds';
 import type { AppModel, ChangeSet } from '../../core/model';
 import { changeSetFromModels, listPages, pageOrder, renderHtmlReport, renderMermaid, renderSvg } from '../../core/render';
 import { planProject, readDiagram, resolveInside } from '../../node/project';
@@ -42,7 +41,7 @@ const render: Command = {
     const format = wanted as Format;
     const trusted = ctx.flags['plugins'] === true;
     const after = planProject({ root: ctx.cwd, ...(ctx.args.length > 0 ? { diagrams: ctx.args } : {}), ...(trusted ? { plugins: true } : {}) });
-    const catalog = defaultCatalog();
+    const { catalog } = after;
     const model: AppModel = after.model;
 
     let before: AppModel | undefined;

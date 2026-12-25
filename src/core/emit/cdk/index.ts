@@ -14,8 +14,9 @@ import { Diagnostics } from '../../diagnostics';
 import type { Catalog } from '../../kinds/registry';
 import { AppModel } from '../../model';
 import { toCamelCase } from '../../names';
+import { isPlainObject } from '../../util';
 import {
-  Blueprint, buildBlueprint, KeySpec, parseSub, RuleSpec, StatementSpec, Sub, SubRef, Unsupported, ENVIRONMENT_DEFAULT,
+  Blueprint, buildBlueprint, cfnToSub, KeySpec, parseSub, RuleSpec, StatementSpec, Sub, SubRef, Unsupported, ENVIRONMENT_DEFAULT,
 } from './blueprint';
 import { commentText, Raw, raw, ts, tsString, tsTemplateText } from './code';
 
@@ -391,9 +392,8 @@ function writeStack(bp: Blueprint, options: CdkOptions): string {
       if (isFunctionReference(bp, e.value)) later.push({ field, name: e.name, value: e.value });
       else environment[e.name] = w.sub(e.value);
     }
-    const family = f.runtime.startsWith('nodejs') ? 'NODEJS' : f.runtime.startsWith('python') ? 'PYTHON' : 'OTHER';
     const common = {
-      runtime: raw(`new lambda.Runtime(${tsString(f.runtime)}, lambda.RuntimeFamily.${family})`),
+      runtime: raw(`new lambda.Runtime(${tsString(f.runtime)}, lambda.RuntimeFamily.${f.runtimeFamily})`),
       architecture: f.architecture ? raw(`lambda.Architecture.${f.architecture === 'arm64' ? 'ARM_64' : 'X86_64'}`) : undefined,
       memorySize: f.memory,
       timeout: seconds(f.timeout),
@@ -430,6 +430,18 @@ function writeStack(bp: Blueprint, options: CdkOptions): string {
   }
   // Environment variables that name another function are set once every function exists.
   for (const e of later) w.add(`${I}${e.field}.addEnvironment(${tsString(e.name)}, ${w.sub(e.value).code});`);
+
+  // ---- other services ---------------------------------------------------------------------------
+  const others = Object.entries(bp.cloudFormation);
+  if (others.length > 0) w.section('Other services, as the CloudFormation resources they are');
+  for (const [id, { Type, Properties, ...rest }] of others) {
+    const label = bp.services.find((s) => s.resource.logicalId === id)?.resource.label;
+    const field = w.field(id, 'cdk.CfnResource', undefined, label === undefined ? undefined : `'${label}'`);
+    w.add(`${I}${field} = new cdk.CfnResource(this, ${tsString(id)}, ${ts({ type: String(Type), properties: cfnValue(w, Properties) }, I)});`);
+    // DependsOn, DeletionPolicy and the like.
+    for (const [key, value] of Object.entries(rest)) w.add(`${I}${field}.addOverride(${tsString(key)}, ${ts(cfnValue(w, value), I)});`);
+    w.add(keep(field, id));
+  }
 
   // ---- HTTP routes ------------------------------------------------------------------------------
   if (bp.httpApi && bp.httpApi.routes.length > 0) w.section('HTTP routes');
@@ -711,6 +723,15 @@ function isFunctionReference(bp: Blueprint, value: Sub): boolean {
   return parseSub(value).some((p) => 'ref' in p && bp.functions.some((f) => f.id === p.ref));
 }
 
+/** A CloudFormation value as TypeScript. References become CDK expressions; other functions stay as they are, which CDK allows. */
+function cfnValue(w: Writer, value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((v) => cfnValue(w, v));
+  if (!isPlainObject(value)) return value;
+  const text = cfnToSub(value);
+  if (text !== undefined) return w.sub(text);
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, cfnValue(w, v)]));
+}
+
 function permission(w: Writer, id: string, functionId: string, principal: string, source: Record<string, unknown>): string {
   const fn = w.known.get(functionId)!.expr;
   const name = w.local(id);
@@ -802,7 +823,7 @@ const TSCONFIG_SCAFFOLD = `${JSON.stringify(
 
 /** Builds the CDK app aws-viz wants for a model. Pure: returns file contents, writes nothing. */
 export function emitCdk(model: AppModel, config: Config, catalog: Catalog, diagnostics: Diagnostics, options: CdkOptions = {}): CdkOutput {
-  const bp = buildBlueprint(model, config, catalog, diagnostics, 'CDK');
+  const bp = buildBlueprint(model, config, catalog, diagnostics, 'CDK', 'cdk');
   return {
     generated: { [CDK_GENERATED_STACK]: writeStack(bp, options) },
     scaffolds: { [CDK_STACK]: STACK_SCAFFOLD, [CDK_APP]: APP_SCAFFOLD, [CDK_JSON]: CDK_JSON_SCAFFOLD, [CDK_TSCONFIG]: TSCONFIG_SCAFFOLD },

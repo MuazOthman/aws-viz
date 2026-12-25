@@ -136,7 +136,7 @@ Bugs found and fixed while building that the plan did not list:
 | E-01 Workspaces and packages | ◐ | One package; decision D1 |
 | E-02, E-03 Service definitions | ✔ | `src/core/kinds` |
 | E-04, E-05 Shape properties and arrow options | ✔ | `src/core/settings.ts`, `src/core/build.ts` |
-| E-06 Plugins | ✔ | `examples/plugin-example`, outside the package |
+| E-06 Plugins | ✔ | Services, targets and languages: [extending.md](extending.md) and `examples/plugin-*`, outside the package |
 | E-07 Containers and grouping | ✔ | `src/core/kinds/aws/network.ts` |
 | E-08 VPC networking | ✔ | same |
 | E-09 Multiple stacks | ✔ | `src/core/emit/stacks.ts` |

@@ -189,12 +189,12 @@ const COMMON = ['logicalId', 'description', 'external', 'tags', 'cost'];
       $schema: { type: 'string' },
       version: { const: 1, description: 'Version of this file format.' },
       diagrams: { type: 'array', items: { type: 'string' }, description: 'The diagram files, relative to this file. Defaults to every diagram in the folder.' },
-      target: { enum: ['sam', 'cdk', 'terraform'], description: 'What to generate.' },
+      target: { anyOf: [{ enum: catalog.targets.map((t) => t.name) }, { type: 'string' }], description: 'What to generate. A plugin can add others.' },
       template: { type: 'string', description: 'Name of the template file. Default: template.yaml.' },
       handlers: {
         type: 'object',
         additionalProperties: false,
-        properties: { language: { enum: ['typescript', 'python'] }, directory: { type: 'string', description: 'Where handlers live. Default: src/handlers.' } },
+        properties: { language: { anyOf: [{ enum: catalog.languages.map((l) => l.name) }, { type: 'string' }], description: 'Language of functions that set no runtime. A plugin can add others.' }, directory: { type: 'string', description: 'Where handlers live. Default: src/handlers.' } },
       },
       build: { enum: ['esbuild', 'webpack'], description: 'How TypeScript handlers are bundled. Projects made with aws-viz 0.0.x keep webpack.' },
       cors: { type: 'boolean', description: 'Configure CORS on the HTTP API. Default: true.' },
@@ -224,7 +224,7 @@ const COMMON = ['logicalId', 'description', 'external', 'tags', 'cost'];
           globals: { type: 'object' },
         },
       },
-      plugins: { type: 'array', items: { type: 'string' }, description: 'npm packages that add kinds, connections or review rules. Loaded only with --plugins or in a trusted workspace.' },
+      plugins: { type: 'array', items: { type: 'string' }, description: 'npm packages that add kinds, connections, review rules, languages or targets. Loaded only with --plugins or in a trusted workspace.' },
       rules: { type: 'object', description: 'Turn diagnostics off, or change their severity.', additionalProperties: { enum: ['off', 'error', 'warning', 'info'] } },
     },
   };

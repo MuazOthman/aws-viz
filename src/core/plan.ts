@@ -3,18 +3,18 @@ import type { Config } from './config';
 import { emitContracts, emitOpenApi, mayWriteOpenApi, OPENAPI_FILE } from './contracts';
 import { Diagnostics } from './diagnostics';
 import { emitHandlers, PROJECT_FILES } from './emit/handlers';
-import { emitCdk } from './emit/cdk';
 import { emitSam } from './emit/sam';
-import { emitTerraform } from './emit/terraform';
+import { createTargetContext } from './targets/context';
 import { splitStacks } from './emit/stacks';
 import { applyEnvironments, configFor } from './environments';
+import { withBuiltInOutputs } from './kinds';
 import type { Catalog } from './kinds/registry';
 import { FUNCTION, languageOf } from './kinds/aws/helpers';
 import { allGenerated, emptyLock, LOCK_FILE_NAME, LockFile, parseLock, serialiseLock } from './lock';
 import { flattenTemplate, isSetList, mergeTemplate } from './merge';
 import { AppModel, ChangeSet, FileChange, Grant, ResourceChange, ValueChange } from './model';
 import { parseDrawio, ParsedDiagram } from './parser/drawio';
-import { deepEqual, getAt, isPlainObject, pathOf, sha256, stableStringify } from './util';
+import { deepEqual, getAt, isPlainObject, pathOf, sha256, stableStringify, uniq } from './util';
 import { emitYaml, readYaml } from './yaml/cfn';
 import { applyEdits, EditError } from './yaml/edit';
 
@@ -43,6 +43,8 @@ export interface PlanInput {
 }
 
 export interface Plan {
+  /** The kinds, rules, languages and targets the plan was made with, plugins included. */
+  catalog: Catalog;
   model: AppModel;
   changeSet: ChangeSet;
   /** Path → new content, for every file to create or edit. */
@@ -156,7 +158,7 @@ function mergePackageJson(text: string | undefined, wanted: { dependencies: Reco
 
 /** Plans every change for a project. Pure: reads through `input.read`, and returns what to write. */
 export function plan(input: PlanInput): Plan {
-  const { catalog } = input;
+  const catalog = withBuiltInOutputs(input.catalog);
   const inputs: Record<string, string | null> = {};
   const read = (path: string): string | undefined => {
     const text = input.read(path);
@@ -174,6 +176,23 @@ export function plan(input: PlanInput): Plan {
   if (config.build === undefined) {
     config.build = lock ? lock.project.build : templateText !== undefined && read('webpack.config.ts') !== undefined ? 'webpack' : 'esbuild';
   }
+
+  const unknown = (setting: string, value: string, what: string, names: string[]) =>
+    diagnostics.add({
+      code: 'AVZ411',
+      message: `'${setting}' is '${value}', which is not a ${what} aws-viz knows. It knows ${names.join(', ')}.`,
+      hint: `If a plugin adds it, name the plugin in 'plugins' and pass --plugins.`,
+    });
+  // Nothing is written after an error; the defaults only let the rest of the plan be worked out.
+  if (!catalog.target(config.target)) {
+    unknown('target', config.target, 'target', catalog.targets.map((t) => t.name));
+    config.target = 'sam';
+  }
+  if (!catalog.language(config.handlers.language)) {
+    unknown('handlers.language', config.handlers.language, 'language', catalog.languages.map((l) => l.name));
+    config.handlers = { ...config.handlers, language: 'typescript' };
+  }
+  const target = catalog.target(config.target)!;
 
   const parsed: ParsedDiagram[] = input.diagrams.map((d) => parseDrawio(d.text, d.file, diagnostics));
   const model = buildModel(lock ? { diagrams: parsed, config, catalog, lock, diagnostics } : { diagrams: parsed, config, catalog, diagnostics });
@@ -439,7 +458,7 @@ export function plan(input: PlanInput): Plan {
     files.push(change);
   };
 
-  const writesTemplate = config.target === 'sam';
+  const writesTemplate = target.mergesTemplate === true;
   if (writesTemplate && !templateBroken && newTemplate !== undefined) put(config.template, newTemplate, 'shared', templateText);
   for (const [file, f] of Object.entries(stackFiles)) if (writesTemplate && !templateBroken && f.next !== undefined) put(file, f.next, 'shared', f.text);
   // A nested stack that is no longer drawn loses its template file.
@@ -456,23 +475,10 @@ export function plan(input: PlanInput): Plan {
   const handlers = emitHandlers(model, config, catalog);
   // Other targets replace the SAM template with their own files. The template is still built above,
   // because the plan (resources, permissions, conflicts) is worked out from it.
-  if (config.target === 'cdk') {
-    // Keeping the HTTP API as an OpenAPI body means a project that was deployed with SAM keeps its API address.
-    const cdk = emitCdk(model, config, catalog, diagnostics, { httpApi: templateText !== undefined ? 'openapi' : 'routes' });
-    Object.assign(handlers.generated, cdk.generated);
-    Object.assign(handlers.scaffolds, cdk.scaffolds);
-    Object.assign(handlers.dependencies, cdk.dependencies);
-    Object.assign(handlers.devDependencies, cdk.devDependencies);
-    delete handlers.scripts['build'];
-    Object.assign(handlers.scripts, cdk.scripts);
-  } else if (config.target === 'terraform') {
-    const terraform = emitTerraform(model, config, catalog, diagnostics);
-    Object.assign(handlers.generated, terraform.generated);
-    Object.assign(handlers.scaffolds, terraform.scaffolds);
-    delete handlers.scripts['build'];
-  }
-  if (config.target !== 'sam' && model.containers.some((c) => c.kind === 'stack')) {
-    diagnostics.add({ code: 'AVZ413', severity: 'warning', message: `Stack boxes are only used by the SAM target; with target '${config.target}' everything goes into one stack.`, shapes: model.containers.filter((c) => c.kind === 'stack').flatMap((c) => c.shapes) });
+  const output = target.emit(createTargetContext(target, model, config, catalog, diagnostics, sam, read));
+  for (const part of ['generated', 'scaffolds', 'dependencies', 'devDependencies', 'scripts'] as const) Object.assign(handlers[part], output[part]);
+  if (!target.stacks && model.containers.some((c) => c.kind === 'stack')) {
+    diagnostics.add({ code: 'AVZ413', severity: 'warning', message: `Stack boxes are not used by target '${target.name}'; everything goes into one stack.`, shapes: model.containers.filter((c) => c.kind === 'stack').flatMap((c) => c.shapes) });
   }
   const contracts = emitContracts(model, catalog, read, { config });
   diagnostics.addAll(contracts.diagnostics);
@@ -504,7 +510,7 @@ export function plan(input: PlanInput): Plan {
     const previous = lock?.files[path];
     if (existing === undefined) {
       // Tests and sample events are offered once; a handler is recreated if it is missing, because the build needs it.
-      const optional = /(\.test\.ts|test_handler\.py|requirements\.txt|pytest\.ini)$/.test(path) || path.startsWith('events/');
+      const optional = handlers.optional.includes(path);
       if (optional && previous) {
         newLock.files[path] = previous;
         continue;
@@ -515,18 +521,21 @@ export function plan(input: PlanInput): Plan {
       newLock.files[path] = previous && previous.owner === 'user' ? previous : { owner: 'user', scaffoldHash: `sha256-${sha256(existing)}` };
     }
   }
-  const hasTypescript = model.resources.some((r) => r.kind === FUNCTION && languageOf(r, config) === 'typescript');
+  const functions = model.resources.filter((r) => r.kind === FUNCTION);
+  const languages = uniq(functions.map((r) => languageOf(r, { config, catalog })).filter((l) => l !== undefined));
   // A CDK app is TypeScript and needs its packages, whatever language the functions are in.
-  if (hasTypescript || config.target === 'cdk') {
+  const npm = target.npm === true || languages.some((l) => l.npm);
+  if (npm) {
     const pkgText = read('package.json');
     const merged = mergePackageJson(pkgText, handlers, config.build === 'webpack');
     if (merged !== undefined) put('package.json', merged, 'shared', pkgText);
-    if (input.scaffoldProject !== false && config.build !== 'webpack') {
-      for (const [path, content] of Object.entries(PROJECT_FILES)) if (read(path) === undefined) put(path, content, 'user', undefined);
-    }
   }
-  if (!hasTypescript && config.target !== 'cdk' && input.scaffoldProject !== false && model.resources.some((r) => r.kind === FUNCTION) && read('.gitignore') === undefined) {
-    put('.gitignore', PROJECT_FILES['.gitignore'], 'user', undefined);
+  if (input.scaffoldProject !== false) {
+    if (npm && config.build !== 'webpack' && read('tsconfig.json') === undefined) put('tsconfig.json', PROJECT_FILES['tsconfig.json'], 'user', undefined);
+    if ((npm ? config.build !== 'webpack' : functions.length > 0) && read('.gitignore') === undefined) {
+      const lines = uniq(languages.flatMap((l) => l.gitignore ?? []));
+      put('.gitignore', PROJECT_FILES['.gitignore'] + lines.map((l) => `${l}\n`).join(''), 'user', undefined);
+    }
   }
 
   // ---- lock file ----------------------------------------------------------------------------
@@ -587,7 +596,7 @@ export function plan(input: PlanInput): Plan {
     inputHash: sha256(stableStringify(inputs)),
     summary: { resources: model.resources.length, connections: model.connections.length, diagrams: newLock.diagrams },
   };
-  return { model, changeSet, writes, deletes, lock: newLock, blocked, inputs, adopted, template: sam.template };
+  return { catalog, model, changeSet, writes, deletes, lock: newLock, blocked, inputs, adopted, template: sam.template };
 }
 
 /** True when a plan would change nothing but the bookkeeping of a first run. */
