@@ -109,8 +109,8 @@ describe('nested stacks (E-09)', () => {
     fresh.generate();
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aws-viz-stacks-'));
     try {
-      for (const f of Object.keys(fresh.files).filter((x) => x.endsWith('.yaml'))) fs.writeFileSync(path.join(dir, f), fresh.files[f]);
-      const r = spawnSync('cfn-lint', ['--format', 'parseable', ...Object.keys(fresh.files).filter((x) => x.endsWith('.yaml')).map((f) => path.join(dir, f))], { encoding: 'utf-8' });
+      for (const f of Object.keys(fresh.files).filter((x) => /^template.*\.yaml$/.test(x))) fs.writeFileSync(path.join(dir, f), fresh.files[f]);
+      const r = spawnSync('cfn-lint', ['--format', 'parseable', ...Object.keys(fresh.files).filter((x) => /^template.*\.yaml$/.test(x)).map((f) => path.join(dir, f))], { encoding: 'utf-8' });
       expect(r.stdout.split('\n').filter((l) => /:E\d{4}:/.test(l))).toEqual([]);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });

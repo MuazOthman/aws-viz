@@ -13,6 +13,7 @@ import type { Plan } from '../../core/plan';
 import { applyPlan } from '../../node/apply';
 import { CONFIG_FILE_NAME, findDiagrams, loadConfig, planProject, ProjectOptions, readProjectFile } from '../../node/project';
 import { Command, CommandContext, EXIT, FlagSpec, list } from '../command';
+import { getPattern, listPatterns } from '../../core/patterns';
 import { STARTER_DIAGRAM } from '../starter';
 
 const PLAN_FLAGS: Record<string, FlagSpec> = {
@@ -134,8 +135,9 @@ const generate: Command = {
 const init: Command = {
   name: 'init',
   summary: 'Create a config, a starter diagram and project files',
-  usage: 'aws-viz init [--language typescript|python] [--yes]',
+  usage: 'aws-viz init [--pattern <name>] [--language typescript|python] [--yes]',
   flags: {
+    pattern: { type: 'string', value: 'name', doc: "Start from a ready-made architecture instead of the starter diagram. 'aws-viz patterns' lists them." },
     language: { type: 'string', value: 'name', doc: 'typescript (default) or python.' },
     yes: { type: 'boolean', short: 'y', doc: 'Write without asking.' },
   },
@@ -145,7 +147,20 @@ const init: Command = {
     const existing = findDiagrams(ctx.cwd);
     const diagram = existing[0] ?? 'architecture.drawio';
     const files: Record<string, string> = {};
-    if (existing.length === 0) files[diagram] = STARTER_DIAGRAM;
+    let starter = STARTER_DIAGRAM;
+    if (ctx.flags['pattern'] !== undefined) {
+      const pattern = getPattern(String(ctx.flags['pattern']));
+      if (!pattern) {
+        ctx.err(`'${String(ctx.flags['pattern'])}' is not a pattern. The patterns are: ${listPatterns().map((p) => p.name).join(', ')}.\n`);
+        return EXIT.problems;
+      }
+      if (existing.length > 0) {
+        ctx.err(`This folder already has a diagram (${existing[0]}), so the pattern was not used. To look at it: aws-viz patterns ${pattern.name}\n`);
+        return EXIT.problems;
+      }
+      starter = pattern.diagram;
+    }
+    if (existing.length === 0) files[diagram] = starter;
     if (!fs.existsSync(path.join(ctx.cwd, CONFIG_FILE_NAME))) {
       files[CONFIG_FILE_NAME] =
         JSON.stringify(

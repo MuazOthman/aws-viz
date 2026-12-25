@@ -17,7 +17,8 @@
     "build:site": "node playground/build.mjs",
     "test:site": "node playground/build.mjs && node playground/test.mjs",
     "check:cdk": "node scripts/check-cdk.js",
-    "check:terraform": "node scripts/check-terraform.js"
+    "check:terraform": "node scripts/check-terraform.js",
+    "shape-library": "node scripts/build-shape-library.js"
   },
   "repository": "https://github.com/MuazOthman/aws-viz.git",
   "author": "Muaz Othman <muazweb@gmail.com>",

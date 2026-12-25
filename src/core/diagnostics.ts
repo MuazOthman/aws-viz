@@ -88,6 +88,12 @@ export const CODES: Record<string, { severity: Severity; meaning: string }> = {
   AVZ602: { severity: 'warning', meaning: 'Arrow is a guess and needs confirming' },
   AVZ603: { severity: 'warning', meaning: 'Something in the template could not be expressed in the diagram' },
   AVZ604: { severity: 'error', meaning: 'Template could not be imported' },
+  AVZ621: { severity: 'error', meaning: 'Schema file does not exist' },
+  AVZ622: { severity: 'error', meaning: 'Schema file cannot be used' },
+  AVZ623: { severity: 'info', meaning: 'Parts of a schema are not checked by the generated validator' },
+  AVZ624: { severity: 'warning', meaning: 'Part of a schema is typed as unknown' },
+  AVZ625: { severity: 'info', meaning: 'Two schemas have the same name, so one was renamed' },
+  AVZ626: { severity: 'warning', meaning: 'openapi.yaml exists and was not written by aws-viz' },
   AVZ701: { severity: 'warning', meaning: 'Usage value for the cost estimate could not be read' },
   AVZ702: { severity: 'warning', meaning: 'Usage name is not known for this kind' },
 };

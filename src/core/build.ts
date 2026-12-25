@@ -356,6 +356,8 @@ export function buildModel(input: BuildInput): AppModel {
       }
       for (const [k, v] of Object.entries(cell.properties)) {
         if (META_PROPERTIES.has(k) || k.startsWith('x-')) continue;
+        // An empty property is the same as no property.
+        if (v === '') continue;
         if (looksSecret(k, v)) {
           diagnostics.add({
             code: 'AVZ207',

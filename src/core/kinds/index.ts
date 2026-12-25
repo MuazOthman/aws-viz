@@ -1,3 +1,4 @@
+import { withContractSettings } from '../contracts/settings';
 import { Catalog, Plugin } from './registry';
 import { network } from './aws/network';
 import { serverless } from './aws/serverless';
@@ -20,5 +21,6 @@ export function defaultCatalog(extra: Plugin[] = []): Catalog {
   const catalog = new Catalog();
   for (const p of builtInPlugins) catalog.register(p);
   for (const p of extra) catalog.register(p);
-  return catalog;
+  // Shapes and arrows that carry events accept schema=<file>, for generated types and validators.
+  return withContractSettings(catalog);
 }

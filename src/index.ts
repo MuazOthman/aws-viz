@@ -47,6 +47,11 @@ export { pipelineTemplate, OIDC_TRUST_POLICY, PIPELINE_EXPLANATION, emitAlarms, 
 export { emitCdk, checkSwitch } from './core/emit/cdk';
 export { emitTerraform } from './core/emit/terraform';
 
+export { emitOpenApi, emitContracts } from './core/contracts';
+export { buildShapeLibrary } from './core/library';
+export { PATTERNS, listPatterns, getPattern } from './core/patterns';
+export { buildHistory, formatHistory, renderHistoryHtml } from './core/history';
+
 // ---- File access ----------------------------------------------------------------------------
 export { planProject, loadConfig, findDiagrams, ProjectError } from './node/project';
 export { applyPlan, ApplyError } from './node/apply';

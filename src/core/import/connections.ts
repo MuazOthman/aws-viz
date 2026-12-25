@@ -488,6 +488,9 @@ function policies(s: ImportState): void {
         if (s.between(target.logicalId, fn.logicalId).length === 0) unresolved.push(text);
         continue;
       }
+      // Writing to the queue that a trigger names as dlq= is part of that trigger's arrow.
+      const failureQueue = target.kind === QUEUE && any(st.actions, /^sqs:SendMessage$/) && st.actions.length === 1;
+      if (failureQueue && s.connections.some((c) => c.to === fn.logicalId && new RegExp(`(^|[;\\n])\\s*dlq=${target!.logicalId}\\s*($|[;\\n])`).test(c.label))) continue;
       let prefix = '';
       if (target.kind === BUCKET) {
         const after = text.slice(text.lastIndexOf('}') + 1);

@@ -1,5 +1,6 @@
 import { buildModel } from './build';
 import type { Config } from './config';
+import { emitContracts, emitOpenApi, mayWriteOpenApi, OPENAPI_FILE } from './contracts';
 import { Diagnostics } from './diagnostics';
 import { emitHandlers, PROJECT_FILES } from './emit/handlers';
 import { emitCdk } from './emit/cdk';
@@ -466,6 +467,14 @@ export function plan(input: PlanInput): Plan {
   }
   if (config.target !== 'sam' && model.containers.some((c) => c.kind === 'stack')) {
     diagnostics.add({ code: 'AVZ413', severity: 'warning', message: `Stack boxes are only used by the SAM target; with target '${config.target}' everything goes into one stack.`, shapes: model.containers.filter((c) => c.kind === 'stack').flatMap((c) => c.shapes) });
+  }
+  const contracts = emitContracts(model, catalog, read, { config });
+  diagnostics.addAll(contracts.diagnostics);
+  Object.assign(handlers.generated, contracts.generated);
+  const openApi = emitOpenApi(model, catalog);
+  if (openApi !== '') {
+    if (lock?.files[OPENAPI_FILE]?.owner === 'aws-viz' || mayWriteOpenApi(read(OPENAPI_FILE))) handlers.generated[OPENAPI_FILE] = openApi;
+    else diagnostics.add({ code: 'AVZ626', severity: 'warning', file: OPENAPI_FILE, message: `${OPENAPI_FILE} exists and was not written by aws-viz, so it is left as it is.`, hint: 'Move or rename your file if you want aws-viz to write the routes of the diagram there.' });
   }
   for (const path of Object.keys(handlers.generated).sort()) {
     const content = handlers.generated[path];
