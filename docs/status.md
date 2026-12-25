@@ -5,8 +5,9 @@ Decisions are in [decisions.md](decisions.md); what is yours to decide is in
 [open-questions.md](open-questions.md).
 
 **In one paragraph.** Every task in the plan's five releases was attempted in one pass. Almost all
-of it is implemented and tested offline. Nothing was deployed to AWS and nothing ran on GitHub, so
-anything that depends on either is checked only by linters, transforms, validators and stand-ins.
+of it is implemented and tested offline. Nothing was deployed to AWS, so anything that depends on AWS
+is checked only by linters, transforms, validators and stand-ins. On GitHub, only the pull request
+checks have run; the other workflows have not.
 Six tasks are not done or only partly done; they are listed first.
 
 ## Not done, or only partly
@@ -39,14 +40,11 @@ Smaller gaps inside tasks that are otherwise done:
 - **Extension (W-11):** the settings editor is a pick-list and input box, not a form panel.
 - **Playground (W-22):** no embedded draw.io editor; a static content security policy cannot be
   relaxed after the user opts in, and a weaker one was not acceptable.
-- **Plan check "CLI tested on Linux, macOS and Windows":** CI is set up to run all three, but only
-  Linux was run.
-
 ## How things were checked
 
 | Check | Result |
 |---|---|
-| Unit and behaviour tests (`yarn test`) | 983 tests in 52 files pass |
+| Unit and behaviour tests (`yarn test`) | 988 tests in 52 files pass, on Linux (Node 20, 22, 24), Windows and macOS in the pull request checks |
 | Lint and types (`yarn lint`) | Clean. Strict TypeScript; the engine may not import Node.js APIs |
 | Generated-output checks (`yarn check:output`) | All 26 sample diagrams pass all six checks: cfn-lint 1.64 with no errors; the SAM transform, then no circular dependency; every arrow changes the template; the generated project type-checks and bundles; its starter tests pass; a second run changes nothing |
 | Random tests | Planning after applying is empty; order and position of shapes never change the output; no input makes a path outside the project; damaged files never crash the parser; random YAML edits leave untouched lines byte for byte |
@@ -72,10 +70,14 @@ Nothing below has run against AWS. Each was checked as far as offline tools allo
 
 ## Not verified on GitHub
 
-The workflows parse and their structure is tested, but none has run: `build.yml`, `nightly.yml`,
+`build.yml` (lint, tests on three systems, and the generated-output checks) and the extension's
+`ci.yml` ran on the pull requests and pass. Its first run found three portability problems, which
+were fixed: a Git date format, line endings on Windows, and a Windows-only test bug.
+
+The other workflows parse and their structure is tested, but none has run: `nightly.yml`,
 `publish.yml` with beta tags, `prices.yml`, `pages.yml`, the Action (`action.yml`), the two example
 pull request workflows, the generated deployment pipeline, the scheduled drift workflow, and the
-extension's `ci.yml` and `publish.yml`.
+extension's `publish.yml`.
 
 Not opened in draw.io itself: the shape library, and diagrams written by `import`. Both are read
 back correctly by aws-viz's own parser.
@@ -93,6 +95,8 @@ Bugs found and fixed while building that the plan did not list:
 - A function that served a WebSocket route and also sent to the API depended on itself.
 - A stream trigger with a failure queue had no permission to write to that queue.
 - A queue that already exists was referenced by its name where a URL is needed.
+- A stateful resource in a nested stack, or in a CDK or Terraform project, could be removed without
+  confirmation. An automated review of the pull request found this.
 - The EventBridge Scheduler shape was registered as a service icon, so it was never recognised.
 
 ## Every task
