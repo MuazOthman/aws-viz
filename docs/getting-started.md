@@ -1,0 +1,103 @@
+# Getting started
+
+This takes an empty folder to a template that passes validation, and then to a deployed stack.
+
+## 1. Create the project
+
+```bash
+mkdir my-app
+```
+
+```bash
+cd my-app
+```
+
+```bash
+npx @muazothman/aws-viz init
+```
+
+`init` asks before it writes, then creates:
+
+| File | What it is |
+|---|---|
+| `architecture.drawio` | A starter diagram: a client, the route `GET /items`, a function and a table |
+| `aws-viz.config.json` | Settings, with a schema so your editor completes it |
+| `template.yaml` | The SAM template |
+| `src/handlers/GetItems/GetItems.ts` | Your handler. Created once; never changed again |
+| `src/generated/GetItems.ts` | Types, clients and environment names for that handler. Rewritten on every run |
+| `aws-viz.lock.json` | The identity of each shape, and what aws-viz last wrote. Commit it |
+| `package.json`, `tsconfig.json`, `.gitignore` | Created if missing |
+
+For Python handlers, run `npx @muazothman/aws-viz init --language python`.
+
+## 2. Change the diagram
+
+Open `architecture.drawio` in [draw.io](https://app.diagrams.net) or in VS Code with the Draw.io
+extension. Shapes come from the **AWS 2019** and later shape libraries (search "aws4" in draw.io).
+
+Try this: add a queue named `Jobs`, and draw an arrow from the function to it. Save, then:
+
+```bash
+npx aws-viz plan
+```
+
+```text
+  + Jobs            queue       new
+  ~ GetItems        function    + Environment.Variables.JobsQueueUrl: {"Ref":"Jobs"}
+                                1 permission change (below)
+
+  Permissions
+  + GetItems  sqs:SendMessage   on Jobs
+```
+
+Nothing has been written yet. When the plan is what you want:
+
+```bash
+npx aws-viz generate
+```
+
+Your handler file is untouched. `src/generated/GetItems.ts` now exports an SQS client and
+`env.jobsQueueUrl`, ready to import.
+
+## 3. Check it
+
+```bash
+npm install
+```
+
+```bash
+npm run typecheck
+```
+
+```bash
+npm test
+```
+
+```bash
+sam validate --lint
+```
+
+## 4. Deploy it
+
+```bash
+npx aws-viz deploy --stack-name my-app
+```
+
+`deploy` first checks that the generated files are up to date. It then runs `sam build`, creates a
+CloudFormation change set with `sam deploy`, shows it, and asks before going on. If the change set
+would replace or delete anything that holds data, it says so separately. aws-viz never holds
+credentials: this uses your own SAM CLI and AWS CLI profile.
+
+## 5. Keep it true
+
+Add this to your CI. It fails when someone changes the diagram without regenerating, or the reverse:
+
+```bash
+npx aws-viz generate --check
+```
+
+## Next
+
+- [The diagram language](diagram-language.md): properties on shapes, labels on arrows
+- [Regenerating safely](regenerating.md): renames, removals, hand edits
+- [Supported services](services.md)

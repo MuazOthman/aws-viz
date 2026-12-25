@@ -1,0 +1,71 @@
+import { deepEqual, isPlainObject } from '../util';
+
+export type Template = Record<string, unknown>;
+
+/** True for `{ Ref: x }`, `{ 'Fn::Sub': x }` and the other CloudFormation functions, which are single values. */
+export function isIntrinsic(v: unknown): boolean {
+  if (!isPlainObject(v)) return false;
+  const keys = Object.keys(v);
+  return keys.length === 1 && (keys[0] === 'Ref' || keys[0] === 'Condition' || keys[0].startsWith('Fn::'));
+}
+
+/**
+ * Collects the template aws-viz wants, and which resource each part belongs to.
+ * Emitters call this; they never write YAML themselves.
+ */
+export class TemplateBuilder {
+  readonly template: Template = {};
+  /** Logical ID in the template → Resource.id in the model. */
+  readonly owners: Record<string, string> = {};
+
+  /** Deep-merges `value` into the template at `path`. */
+  merge(path: string[], value: unknown): void {
+    let node: Record<string, unknown> = this.template;
+    for (let i = 0; i < path.length - 1; i++) {
+      if (!isPlainObject(node[path[i]])) node[path[i]] = {};
+      node = node[path[i]] as Record<string, unknown>;
+    }
+    const key = path[path.length - 1];
+    node[key] = mergeValues(node[key], value);
+  }
+
+  /** Adds or extends a resource, and records which model resource owns it. */
+  resource(ownerId: string, logicalId: string, body: Record<string, unknown>): void {
+    this.owners[logicalId] ??= ownerId;
+    this.merge(['Resources', logicalId], body);
+  }
+
+  /** Appends to a list unless an equal item is already there. */
+  push(path: string[], item: unknown): void {
+    let node: Record<string, unknown> = this.template;
+    for (let i = 0; i < path.length - 1; i++) {
+      if (!isPlainObject(node[path[i]])) node[path[i]] = {};
+      node = node[path[i]] as Record<string, unknown>;
+    }
+    const key = path[path.length - 1];
+    const list = Array.isArray(node[key]) ? (node[key] as unknown[]) : (node[key] = []);
+    if (!(list as unknown[]).some((x) => deepEqual(x, item))) (list as unknown[]).push(item);
+  }
+
+  get(path: string[]): unknown {
+    let node: unknown = this.template;
+    for (const p of path) {
+      if (!isPlainObject(node)) return undefined;
+      node = node[p];
+    }
+    return node;
+  }
+
+  has(logicalId: string): boolean {
+    return this.get(['Resources', logicalId]) !== undefined;
+  }
+}
+
+function mergeValues(a: unknown, b: unknown): unknown {
+  if (isPlainObject(a) && isPlainObject(b) && !isIntrinsic(a) && !isIntrinsic(b)) {
+    const out: Record<string, unknown> = { ...a };
+    for (const [k, v] of Object.entries(b)) out[k] = k in out ? mergeValues(out[k], v) : v;
+    return out;
+  }
+  return b;
+}

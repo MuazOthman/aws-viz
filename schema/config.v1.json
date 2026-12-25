@@ -1,0 +1,2116 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://unpkg.com/@muazothman/aws-viz/schema/config.v1.json",
+  "title": "aws-viz configuration",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "version": {
+      "const": 1,
+      "description": "Version of this file format."
+    },
+    "diagrams": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "The diagram files, relative to this file. Defaults to every diagram in the folder."
+    },
+    "target": {
+      "anyOf": [
+        {
+          "enum": [
+            "sam",
+            "cdk",
+            "terraform"
+          ]
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "description": "What to generate. A plugin can add others."
+    },
+    "template": {
+      "type": "string",
+      "description": "Name of the template file. Default: template.yaml."
+    },
+    "handlers": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "language": {
+          "anyOf": [
+            {
+              "enum": [
+                "typescript",
+                "python"
+              ]
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "Language of functions that set no runtime. A plugin can add others."
+        },
+        "directory": {
+          "type": "string",
+          "description": "Where handlers live. Default: src/handlers."
+        }
+      }
+    },
+    "build": {
+      "enum": [
+        "esbuild",
+        "webpack"
+      ],
+      "description": "How TypeScript handlers are bundled. Projects made with aws-viz 0.0.x keep webpack."
+    },
+    "cors": {
+      "type": "boolean",
+      "description": "Configure CORS on the HTTP API. Default: true."
+    },
+    "lambdaInsightsLayerVersion": {
+      "type": [
+        "integer",
+        "boolean"
+      ],
+      "description": "Version of the Lambda Insights layer to add to every function, or false for none."
+    },
+    "alarms": {
+      "type": "boolean",
+      "description": "Add CloudWatch alarms and a dashboard for functions and queues. Default: false."
+    },
+    "alarmTopic": {
+      "type": "string",
+      "description": "ARN of an SNS topic that the alarms notify."
+    },
+    "defaults": {
+      "type": "object",
+      "description": "Default settings for each kind of resource. A property on a shape wins over these.",
+      "properties": {
+        "aws.account": {
+          "type": "object",
+          "properties": {
+            "description": {
+              "type": "string",
+              "description": "A description, written to the template where the resource supports one."
+            },
+            "tags": {
+              "type": "object",
+              "description": "Tags, written as tags.name=value.",
+              "additionalProperties": true
+            },
+            "cost": {
+              "type": "object",
+              "description": "Expected usage for cost estimates, written as cost.name=value.",
+              "additionalProperties": true
+            }
+          },
+          "additionalProperties": false,
+          "description": "Defaults for every Account."
+        },
+        "aws.apigateway.endpoint": {
+          "type": "object",
+          "properties": {
+            "description": {
+              "type": "string",
+              "description": "A description, written to the template where the resource supports one."
+            },
+            "tags": {
+              "type": "object",
+              "description": "Tags, written as tags.name=value.",
+              "additionalProperties": true
+            },
+            "cost": {
+              "type": "object",
+              "description": "Expected usage for cost estimates, written as cost.name=value.",
+              "additionalProperties": true
+            },
+            "schema": {
+              "type": "string",
+              "description": "Path of a JSON Schema file for the request body, relative to the project. Used in openapi.yaml and for a generated type."
+            },
+            "response": {
+              "type": "string",
+              "description": "Path of a JSON Schema file for the response body, relative to the project. Used in openapi.yaml and for a generated type."
+            },
+            "apiType": {
+              "type": "string",
+              "description": "Worked out from the diagram; set it only to override.",
+              "enum": [
+                "http",
+                "websocket"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "description": "Defaults for every API endpoint."
+        },
+        "aws.appsync.api": {
+          "type": "object",
+          "properties": {
+            "description": {
+              "type": "string",
+              "description": "A description, written to the template where the resource supports one."
+            },
+            "tags": {
+              "type": "object",
+              "description": "Tags, written as tags.name=value.",
+              "additionalProperties": true
+            },
+            "cost": {
+              "type": "object",
+              "description": "Expected usage for cost estimates, written as cost.name=value.",
+              "additionalProperties": true
+            },
+            "schema": {
+              "type": "string",
+              "description": "Path of your GraphQL schema file. aws-viz never writes it; `sam deploy` uploads it."
+            },
+            "tracing": {
+              "type": "boolean",
+              "description": "X-Ray tracing."
+            }
+          },
+          "additionalProperties": false,
+          "description": "Defaults for every AppSync GraphQL API."
+        },
+        "aws.bedrock.model": {
+          "type": "object",
+          "properties": {
+            "description": {
+              "type": "string",
+              "description": "A description, written to the template where the resource supports one."
+            },
+            "tags": {
+              "type": "object",
+              "description": "Tags, written as tags.name=value.",
+              "additionalProperties": true
+            },
+            "cost": {
+              "type": "object",
+              "description": "Expected usage for cost estimates, written as cost.name=value.",
+              "additionalProperties": true
+            },
+            "model": {
+              "type": "string",
+              "description": "Model ID, or the ID of an inference profile. Required."
+            }
+          },
+          "additionalProperties": false,
+          "description": "Defaults for every Bedrock model."
+        },
+        "aws.cloudfront.distribution": {
+          "type": "object",
+          "properties": {
+            "description": {
+              "type": "string",
+              "description": "A description, written to the template where the resource supports one."
+            },
+            "tags": {
+              "type": "object",
+              "description": "Tags, written as tags.name=value.",
+              "additionalProperties": true
+            },
+            "cost": {
+              "type": "object",
+              "description": "Expected usage for cost estimates, written as cost.name=value.",
+              "additionalProperties": true
+            },
+            "priceClass": {
+              "type": "string",
+              "description": "Which edge locations are used: 100 is North America and Europe, all is everywhere.",
+              "enum": [
+                "100",
+                "200",
+                "all"
+              ]
+            },
+            "defaultRoot": {
+              "type": "string",
+              "description": "Object served for the root URL, when the default origin is a bucket."
+            },
+            "spa": {
+              "type": "boolean",
+              "description": "Serve /index.html for paths that do not exist, for single-page applications."
+            },
+            "domain": {
+              "type": "string",
+              "description": "Your own domain name. Needs certificate."
+            },
+            "certificate": {
+              "type": "string",
+              "description": "ARN of an ACM certificate in us-east-1 for the domain."
+            }
+          },
+          "additionalProperties": false,
+          "description": "Defaults for every CloudFront distribution."
+        },
+        "aws.cognito.userpool": {
+          "type": "object",
+          "properties": {
+            "description": {
+              "type": "string",
+              "description": "A description, written to the template where the resource supports one."
+            },
+            "tags": {
+              "type": "object",
+              "description": "Tags, written as tags.name=value.",
+              "additionalProperties": true
+            },
+            "cost": {
+              "type": "object",
+              "description": "Expected usage for cost estimates, written as cost.name=value.",
+              "additionalProperties": true
+            },
+            "signIn": {
+              "type": "string",
+              "description": "What people sign in with.",
+              "enum": [
+                "email",
+                "username"
+              ]
+            },
+            "selfSignUp": {
+              "type": "boolean",
+              "description": "People can register themselves. false means only an administrator creates users."
+            },
+            "mfa": {
+              "type": "string",
+              "description": "Multi-factor authentication with an authenticator app.",
+              "enum": [
+                "off",
+                "optional",
+                "required"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "description": "Defaults for every Cognito user pool."
+        },
+        "aws.dynamodb.table": {
+          "type": "object",
+          "properties": {
+            "description": {
+              "type": "string",
+              "description": "A description, written to the template where the resource supports one."
+            },
+            "tags": {
+              "type": "object",
+              "description": "Tags, written as tags.name=value.",
+              "additionalProperties": true
+            },
+            "cost": {
+              "type": "object",
+              "description": "Expected usage for cost estimates, written as cost.name=value.",
+              "additionalProperties": true
+            },
+            "partitionKey": {
+              "type": "string",
+              "description": "Partition key, optionally with a type: name:S, name:N or name:B."
+            },
+            "sortKey": {
+              "type": "string",
+              "description": "Sort key, optionally with a type. Use 'none' for a table without one."
+            },
+            "ttl": {
+              "type": "string",
+              "description": "Attribute that holds the expiry time."
+            },
+            "index": {
+              "type": "object",
+              "description": "Global secondary indexes, written as index.name=partitionKey or index.name=partitionKey,sortKey.",
+              "additionalProperties": true
+            },
+            "billing": {
+              "type": "string",
+              "description": "Billing mode.",
+              "enum": [
+                "on-demand",
+                "provisioned"
+              ]
+            },
+            "readCapacity": {
+              "type": "integer",
+              "description": "Read capacity units, with billing=provisioned.",
+              "minimum": 1
+            },
+            "writeCapacity": {
+              "type": "integer",
+              "description": "Write capacity units, with billing=provisioned.",
+              "minimum": 1
+            },
+            "pitr": {
+              "type": "boolean",
+              "description": "Point-in-time recovery."
+            },
+            "streamView": {
+              "type": "string",
+              "description": "What the stream carries, when something consumes it.",
+              "enum": [
+                "NEW_AND_OLD_IMAGES",
+                "NEW_IMAGE",
+                "OLD_IMAGE",
+                "KEYS_ONLY"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "description": "Defaults for every DynamoDB table."
+        },
+        "aws.ecs.service": {
+          "type": "object",
+          "properties": {
+            "description": {
+              "type": "string",
+              "description": "A description, written to the template where the resource supports one."
+            },
+            "tags": {
+              "type": "object",
+              "description": "Tags, written as tags.name=value.",
+              "additionalProperties": true
+            },
+            "cost": {
+              "type": "object",
+              "description": "Expected usage for cost estimates, written as cost.name=value.",
+              "additionalProperties": true
+            },
+            "image": {
+              "type": "string",
+              "description": "Container image to run. Required. ${AWS::AccountId} and ${AWS::Region} may be used."
+            },
+            "cpu": {
+              "type": "integer",
+              "description": "CPU units for each task: 256, 512, 1024, 2048, 4096, 8192 or 16384. 1024 is one vCPU.",
+              "minimum": 256,
+              "maximum": 16384
+            },
+            "memory": {
+              "type": "integer",
+              "description": "Memory in MB for each task. Left out, the smallest size Fargate offers for the CPU.",
+              "minimum": 512,
+              "maximum": 122880
+            },
+            "port": {
+              "type": "integer",
+              "description": "Port the container listens on.",
+              "minimum": 1,
+              "maximum": 65535
+            },
+            "count": {
+              "type": "integer",
+              "description": "How many tasks to run. Not used when a queue scales the service.",
+              "minimum": 0
+            },
+            "env": {
+              "type": "object",
+              "description": "Environment variables, written as env.NAME=value.",
+              "additionalProperties": true
+            },
+            "architecture": {
+              "type": "string",
+              "description": "Processor architecture the image was built for.",
+              "enum": [
+                "x86_64",
+                "arm64"
+              ]
+            },
+            "healthCheckPath": {
+              "type": "string",
+              "description": "Path a load balancer requests to check that a task is healthy."
+            },
+            "logRetention": {
+              "type": "integer",
+              "description": "Days the container logs are kept.",
+              "minimum": 1,
+              "maximum": 3653
+            }
+          },
+          "additionalProperties": false,
+          "description": "Defaults for every ECS service on Fargate."
+        },
+        "aws.elb.loadbalancer": {
+          "type": "object",
+          "properties": {
+            "description": {
+              "type": "string",
+              "description": "A description, written to the template where the resource supports one."
+            },
+            "tags": {
+              "type": "object",
+              "description": "Tags, written as tags.name=value.",
+              "additionalProperties": true
+            },
+            "cost": {
+              "type": "object",
+              "description": "Expected usage for cost estimates, written as cost.name=value.",
+              "additionalProperties": true
+            },
+            "public": {
+              "type": "boolean",
+              "description": "true is reachable from the internet. false is reachable only from inside the VPC."
+            },
+            "certificate": {
+              "type": "string",
+              "description": "ARN of an ACM certificate in the same region. With it the load balancer serves HTTPS and redirects HTTP to it."
+            }
+          },
+          "additionalProperties": false,
+          "description": "Defaults for every Application Load Balancer."
+        },
+        "aws.events.bus": {
+          "type": "object",
+          "properties": {
+            "description": {
+              "type": "string",
+              "description": "A description, written to the template where the resource supports one."
+            },
+            "tags": {
+              "type": "object",
+              "description": "Tags, written as tags.name=value.",
+              "additionalProperties": true
+            },
+            "cost": {
+              "type": "object",
+              "description": "Expected usage for cost estimates, written as cost.name=value.",
+              "additionalProperties": true
+            },
+            "schema": {
+              "type": "string",
+              "description": "Path of a JSON Schema file for the events this carries, relative to the project. aws-viz generates a type and a check from it for every function that sends or receives them."
+            }
+          },
+          "additionalProperties": false,
+          "description": "Defaults for every EventBridge event bus."
+        },
+        "aws.events.schedule": {
+          "type": "object",
+          "properties": {
+            "description": {
+              "type": "string",
+              "description": "A description, written to the template where the resource supports one."
+            },
+            "tags": {
+              "type": "object",
+              "description": "Tags, written as tags.name=value.",
+              "additionalProperties": true
+            },
+            "cost": {
+              "type": "object",
+              "description": "Expected usage for cost estimates, written as cost.name=value.",
+              "additionalProperties": true
+            },
+            "expression": {
+              "type": "string",
+              "description": "When to run."
+            },
+            "timezone": {
+              "type": "string",
+              "description": "Time zone for cron expressions."
+            }
+          },
+          "additionalProperties": false,
+          "description": "Defaults for every Schedule."
+        },
+        "aws.firehose.stream": {
+          "type": "object",
+          "properties": {
+            "description": {
+              "type": "string",
+              "description": "A description, written to the template where the resource supports one."
+            },
+            "tags": {
+              "type": "object",
+              "description": "Tags, written as tags.name=value.",
+              "additionalProperties": true
+            },
+            "cost": {
+              "type": "object",
+              "description": "Expected usage for cost estimates, written as cost.name=value.",
+              "additionalProperties": true
+            },
+            "bufferSeconds": {
+              "type": [
+                "integer",
+                "string"
+              ],
+              "description": "Longest time records wait before they are written. A number of seconds, or text such as \"5m\"."
+            },
+            "bufferMB": {
+              "type": "integer",
+              "description": "Most data buffered before it is written, in MB.",
+              "minimum": 1,
+              "maximum": 128
+            },
+            "compression": {
+              "type": "string",
+              "description": "Compression of the files written.",
+              "enum": [
+                "none",
+                "gzip",
+                "snappy"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "description": "Defaults for every Firehose delivery stream."
+        },
+        "aws.kinesis.stream": {
+          "type": "object",
+          "properties": {
+            "description": {
+              "type": "string",
+              "description": "A description, written to the template where the resource supports one."
+            },
+            "tags": {
+              "type": "object",
+              "description": "Tags, written as tags.name=value.",
+              "additionalProperties": true
+            },
+            "cost": {
+              "type": "object",
+              "description": "Expected usage for cost estimates, written as cost.name=value.",
+              "additionalProperties": true
+            },
+            "mode": {
+              "type": "string",
+              "description": "Capacity mode.",
+              "enum": [
+                "on-demand",
+                "provisioned"
+              ]
+            },
+            "shards": {
+              "type": "integer",
+              "description": "Number of shards, with mode=provisioned.",
+              "minimum": 1
+            },
+            "retention": {
+              "type": [
+                "integer",
+                "string"
+              ],
+              "description": "How long records are kept. The default is 24 hours. A number of seconds, or text such as \"5m\"."
+            },
+            "encryption": {
+              "type": "boolean",
+              "description": "Encrypt records with the AWS managed key for Kinesis."
+            }
+          },
+          "additionalProperties": false,
+          "description": "Defaults for every Kinesis data stream."
+        },
+        "aws.lambda.function": {
+          "type": "object",
+          "properties": {
+            "description": {
+              "type": "string",
+              "description": "A description, written to the template where the resource supports one."
+            },
+            "tags": {
+              "type": "object",
+              "description": "Tags, written as tags.name=value.",
+              "additionalProperties": true
+            },
+            "cost": {
+              "type": "object",
+              "description": "Expected usage for cost estimates, written as cost.name=value.",
+              "additionalProperties": true
+            },
+            "runtime": {
+              "type": "string",
+              "description": "Lambda runtime."
+            },
+            "memory": {
+              "type": "integer",
+              "description": "Memory in MB.",
+              "minimum": 128,
+              "maximum": 10240
+            },
+            "timeout": {
+              "type": [
+                "integer",
+                "string"
+              ],
+              "description": "Longest run time. A number of seconds, or text such as \"5m\"."
+            },
+            "concurrency": {
+              "type": "integer",
+              "description": "Reserved concurrency.",
+              "minimum": 0
+            },
+            "architecture": {
+              "type": "string",
+              "description": "Processor architecture.",
+              "enum": [
+                "x86_64",
+                "arm64"
+              ]
+            },
+            "env": {
+              "type": "object",
+              "description": "Environment variables, written as env.NAME=value.",
+              "additionalProperties": true
+            },
+            "alarm": {
+              "type": "object",
+              "description": "Alarm thresholds, or off, when alarms are turned on in the config. Function: alarm.errors, alarm.throttles, alarm.duration (20s or 80%). Queue: alarm.age (10m), alarm.dlq (messages).",
+              "additionalProperties": true
+            }
+          },
+          "additionalProperties": false,
+          "description": "Defaults for every Lambda function."
+        },
+        "aws.pipes.pipe": {
+          "type": "object",
+          "properties": {
+            "description": {
+              "type": "string",
+              "description": "A description, written to the template where the resource supports one."
+            },
+            "tags": {
+              "type": "object",
+              "description": "Tags, written as tags.name=value.",
+              "additionalProperties": true
+            },
+            "cost": {
+              "type": "object",
+              "description": "Expected usage for cost estimates, written as cost.name=value.",
+              "additionalProperties": true
+            }
+          },
+          "additionalProperties": false,
+          "description": "Defaults for every EventBridge pipe."
+        },
+        "aws.rds.cluster": {
+          "type": "object",
+          "properties": {
+            "description": {
+              "type": "string",
+              "description": "A description, written to the template where the resource supports one."
+            },
+            "tags": {
+              "type": "object",
+              "description": "Tags, written as tags.name=value.",
+              "additionalProperties": true
+            },
+            "cost": {
+              "type": "object",
+              "description": "Expected usage for cost estimates, written as cost.name=value.",
+              "additionalProperties": true
+            },
+            "engine": {
+              "type": "string",
+              "description": "Database engine.",
+              "enum": [
+                "postgres",
+                "mysql"
+              ]
+            },
+            "database": {
+              "type": "string",
+              "description": "Name of the first database."
+            },
+            "minCapacity": {
+              "type": "number",
+              "description": "Smallest capacity, in ACUs.",
+              "minimum": 0,
+              "maximum": 256
+            },
+            "maxCapacity": {
+              "type": "number",
+              "description": "Largest capacity, in ACUs.",
+              "minimum": 1,
+              "maximum": 256
+            }
+          },
+          "additionalProperties": false,
+          "description": "Defaults for every Aurora Serverless database."
+        },
+        "aws.region": {
+          "type": "object",
+          "properties": {
+            "description": {
+              "type": "string",
+              "description": "A description, written to the template where the resource supports one."
+            },
+            "tags": {
+              "type": "object",
+              "description": "Tags, written as tags.name=value.",
+              "additionalProperties": true
+            },
+            "cost": {
+              "type": "object",
+              "description": "Expected usage for cost estimates, written as cost.name=value.",
+              "additionalProperties": true
+            }
+          },
+          "additionalProperties": false,
+          "description": "Defaults for every Region."
+        },
+        "aws.s3.bucket": {
+          "type": "object",
+          "properties": {
+            "description": {
+              "type": "string",
+              "description": "A description, written to the template where the resource supports one."
+            },
+            "tags": {
+              "type": "object",
+              "description": "Tags, written as tags.name=value.",
+              "additionalProperties": true
+            },
+            "cost": {
+              "type": "object",
+              "description": "Expected usage for cost estimates, written as cost.name=value.",
+              "additionalProperties": true
+            },
+            "versioning": {
+              "type": "boolean",
+              "description": "Keep earlier versions of objects."
+            },
+            "expireAfter": {
+              "type": [
+                "integer",
+                "string"
+              ],
+              "description": "Delete objects after this long. A number of seconds, or text such as \"5m\"."
+            },
+            "public": {
+              "type": "boolean",
+              "description": "false blocks all public access explicitly. true is reported by the review."
+            }
+          },
+          "additionalProperties": false,
+          "description": "Defaults for every S3 bucket."
+        },
+        "aws.secretsmanager.secret": {
+          "type": "object",
+          "properties": {
+            "description": {
+              "type": "string",
+              "description": "A description, written to the template where the resource supports one."
+            },
+            "tags": {
+              "type": "object",
+              "description": "Tags, written as tags.name=value.",
+              "additionalProperties": true
+            },
+            "cost": {
+              "type": "object",
+              "description": "Expected usage for cost estimates, written as cost.name=value.",
+              "additionalProperties": true
+            },
+            "length": {
+              "type": "integer",
+              "description": "Length of the generated value.",
+              "minimum": 8,
+              "maximum": 4096
+            },
+            "excludePunctuation": {
+              "type": "boolean",
+              "description": "Generate letters and digits only."
+            }
+          },
+          "additionalProperties": false,
+          "description": "Defaults for every Secrets Manager secret."
+        },
+        "aws.sns.topic": {
+          "type": "object",
+          "properties": {
+            "description": {
+              "type": "string",
+              "description": "A description, written to the template where the resource supports one."
+            },
+            "tags": {
+              "type": "object",
+              "description": "Tags, written as tags.name=value.",
+              "additionalProperties": true
+            },
+            "cost": {
+              "type": "object",
+              "description": "Expected usage for cost estimates, written as cost.name=value.",
+              "additionalProperties": true
+            },
+            "schema": {
+              "type": "string",
+              "description": "Path of a JSON Schema file for the events this carries, relative to the project. aws-viz generates a type and a check from it for every function that sends or receives them."
+            },
+            "fifo": {
+              "type": "boolean",
+              "description": "First-in-first-out topic."
+            }
+          },
+          "additionalProperties": false,
+          "description": "Defaults for every SNS topic."
+        },
+        "aws.sqs.queue": {
+          "type": "object",
+          "properties": {
+            "description": {
+              "type": "string",
+              "description": "A description, written to the template where the resource supports one."
+            },
+            "tags": {
+              "type": "object",
+              "description": "Tags, written as tags.name=value.",
+              "additionalProperties": true
+            },
+            "cost": {
+              "type": "object",
+              "description": "Expected usage for cost estimates, written as cost.name=value.",
+              "additionalProperties": true
+            },
+            "schema": {
+              "type": "string",
+              "description": "Path of a JSON Schema file for the events this carries, relative to the project. aws-viz generates a type and a check from it for every function that sends or receives them."
+            },
+            "fifo": {
+              "type": "boolean",
+              "description": "First-in-first-out queue."
+            },
+            "visibility": {
+              "type": [
+                "integer",
+                "string"
+              ],
+              "description": "Visibility timeout. A number of seconds, or text such as \"5m\"."
+            },
+            "dlq": {
+              "type": [
+                "boolean",
+                "string"
+              ],
+              "description": "true creates a dead-letter queue; a name uses that queue."
+            },
+            "maxReceives": {
+              "type": "integer",
+              "description": "Deliveries before a message goes to the dead-letter queue.",
+              "minimum": 1,
+              "maximum": 1000
+            },
+            "retention": {
+              "type": [
+                "integer",
+                "string"
+              ],
+              "description": "How long messages are kept. A number of seconds, or text such as \"5m\"."
+            },
+            "alarm": {
+              "type": "object",
+              "description": "Alarm thresholds, or off, when alarms are turned on in the config. Function: alarm.errors, alarm.throttles, alarm.duration (20s or 80%). Queue: alarm.age (10m), alarm.dlq (messages).",
+              "additionalProperties": true
+            }
+          },
+          "additionalProperties": false,
+          "description": "Defaults for every SQS queue."
+        },
+        "aws.ssm.parameter": {
+          "type": "object",
+          "properties": {
+            "description": {
+              "type": "string",
+              "description": "A description, written to the template where the resource supports one."
+            },
+            "tags": {
+              "type": "object",
+              "description": "Tags, written as tags.name=value.",
+              "additionalProperties": true
+            },
+            "cost": {
+              "type": "object",
+              "description": "Expected usage for cost estimates, written as cost.name=value.",
+              "additionalProperties": true
+            },
+            "name": {
+              "type": "string",
+              "description": "Name of the parameter to create. Left out, CloudFormation chooses one."
+            },
+            "value": {
+              "type": "string",
+              "description": "Placeholder value for a parameter aws-viz creates. Plain text only: keep secrets in Secrets Manager, or in a SecureString parameter you create yourself and name with external=."
+            }
+          },
+          "additionalProperties": false,
+          "description": "Defaults for every Parameter Store parameter."
+        },
+        "aws.stepfunctions.workflow": {
+          "type": "object",
+          "properties": {
+            "description": {
+              "type": "string",
+              "description": "A description, written to the template where the resource supports one."
+            },
+            "tags": {
+              "type": "object",
+              "description": "Tags, written as tags.name=value.",
+              "additionalProperties": true
+            },
+            "cost": {
+              "type": "object",
+              "description": "Expected usage for cost estimates, written as cost.name=value.",
+              "additionalProperties": true
+            },
+            "type": {
+              "type": "string",
+              "description": "Standard workflows run for up to a year and keep history; express workflows are short and cheap.",
+              "enum": [
+                "standard",
+                "express"
+              ]
+            },
+            "definition": {
+              "type": "string",
+              "description": "Path of your own Amazon States Language file. Connected resources are passed to it as substitutions such as ${OrdersTableName}."
+            },
+            "tracing": {
+              "type": "boolean",
+              "description": "X-Ray tracing."
+            }
+          },
+          "additionalProperties": false,
+          "description": "Defaults for every Step Functions workflow."
+        },
+        "aws.vpc": {
+          "type": "object",
+          "properties": {
+            "description": {
+              "type": "string",
+              "description": "A description, written to the template where the resource supports one."
+            },
+            "tags": {
+              "type": "object",
+              "description": "Tags, written as tags.name=value.",
+              "additionalProperties": true
+            },
+            "cost": {
+              "type": "object",
+              "description": "Expected usage for cost estimates, written as cost.name=value.",
+              "additionalProperties": true
+            },
+            "cidr": {
+              "type": "string",
+              "description": "Address range of the VPC."
+            },
+            "azs": {
+              "type": "integer",
+              "description": "How many availability zones get a private subnet.",
+              "minimum": 1,
+              "maximum": 3
+            },
+            "nat": {
+              "type": "boolean",
+              "description": "true adds a NAT gateway for internet access. false reaches AWS services through VPC endpoints instead."
+            },
+            "subnets": {
+              "type": "string",
+              "description": "With external: the IDs of the subnets to use, separated by commas."
+            },
+            "publicSubnets": {
+              "type": "string",
+              "description": "With external: the IDs of the public subnets, in two availability zones, for a public load balancer."
+            }
+          },
+          "additionalProperties": false,
+          "description": "Defaults for every VPC."
+        },
+        "aws.vpc.subnet": {
+          "type": "object",
+          "properties": {
+            "description": {
+              "type": "string",
+              "description": "A description, written to the template where the resource supports one."
+            },
+            "tags": {
+              "type": "object",
+              "description": "Tags, written as tags.name=value.",
+              "additionalProperties": true
+            },
+            "cost": {
+              "type": "object",
+              "description": "Expected usage for cost estimates, written as cost.name=value.",
+              "additionalProperties": true
+            }
+          },
+          "additionalProperties": false,
+          "description": "Defaults for every Subnet group."
+        },
+        "client": {
+          "type": "object",
+          "properties": {
+            "description": {
+              "type": "string",
+              "description": "A description, written to the template where the resource supports one."
+            },
+            "tags": {
+              "type": "object",
+              "description": "Tags, written as tags.name=value.",
+              "additionalProperties": true
+            },
+            "cost": {
+              "type": "object",
+              "description": "Expected usage for cost estimates, written as cost.name=value.",
+              "additionalProperties": true
+            }
+          },
+          "additionalProperties": false,
+          "description": "Defaults for every Client."
+        }
+      },
+      "additionalProperties": {
+        "type": "object"
+      }
+    },
+    "environments": {
+      "type": "object",
+      "description": "Values that differ by environment.",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "defaults": {
+            "type": "object",
+            "description": "Default settings for each kind of resource. A property on a shape wins over these.",
+            "properties": {
+              "aws.account": {
+                "type": "object",
+                "properties": {
+                  "description": {
+                    "type": "string",
+                    "description": "A description, written to the template where the resource supports one."
+                  },
+                  "tags": {
+                    "type": "object",
+                    "description": "Tags, written as tags.name=value.",
+                    "additionalProperties": true
+                  },
+                  "cost": {
+                    "type": "object",
+                    "description": "Expected usage for cost estimates, written as cost.name=value.",
+                    "additionalProperties": true
+                  }
+                },
+                "additionalProperties": false,
+                "description": "Defaults for every Account."
+              },
+              "aws.apigateway.endpoint": {
+                "type": "object",
+                "properties": {
+                  "description": {
+                    "type": "string",
+                    "description": "A description, written to the template where the resource supports one."
+                  },
+                  "tags": {
+                    "type": "object",
+                    "description": "Tags, written as tags.name=value.",
+                    "additionalProperties": true
+                  },
+                  "cost": {
+                    "type": "object",
+                    "description": "Expected usage for cost estimates, written as cost.name=value.",
+                    "additionalProperties": true
+                  },
+                  "schema": {
+                    "type": "string",
+                    "description": "Path of a JSON Schema file for the request body, relative to the project. Used in openapi.yaml and for a generated type."
+                  },
+                  "response": {
+                    "type": "string",
+                    "description": "Path of a JSON Schema file for the response body, relative to the project. Used in openapi.yaml and for a generated type."
+                  },
+                  "apiType": {
+                    "type": "string",
+                    "description": "Worked out from the diagram; set it only to override.",
+                    "enum": [
+                      "http",
+                      "websocket"
+                    ]
+                  }
+                },
+                "additionalProperties": false,
+                "description": "Defaults for every API endpoint."
+              },
+              "aws.appsync.api": {
+                "type": "object",
+                "properties": {
+                  "description": {
+                    "type": "string",
+                    "description": "A description, written to the template where the resource supports one."
+                  },
+                  "tags": {
+                    "type": "object",
+                    "description": "Tags, written as tags.name=value.",
+                    "additionalProperties": true
+                  },
+                  "cost": {
+                    "type": "object",
+                    "description": "Expected usage for cost estimates, written as cost.name=value.",
+                    "additionalProperties": true
+                  },
+                  "schema": {
+                    "type": "string",
+                    "description": "Path of your GraphQL schema file. aws-viz never writes it; `sam deploy` uploads it."
+                  },
+                  "tracing": {
+                    "type": "boolean",
+                    "description": "X-Ray tracing."
+                  }
+                },
+                "additionalProperties": false,
+                "description": "Defaults for every AppSync GraphQL API."
+              },
+              "aws.bedrock.model": {
+                "type": "object",
+                "properties": {
+                  "description": {
+                    "type": "string",
+                    "description": "A description, written to the template where the resource supports one."
+                  },
+                  "tags": {
+                    "type": "object",
+                    "description": "Tags, written as tags.name=value.",
+                    "additionalProperties": true
+                  },
+                  "cost": {
+                    "type": "object",
+                    "description": "Expected usage for cost estimates, written as cost.name=value.",
+                    "additionalProperties": true
+                  },
+                  "model": {
+                    "type": "string",
+                    "description": "Model ID, or the ID of an inference profile. Required."
+                  }
+                },
+                "additionalProperties": false,
+                "description": "Defaults for every Bedrock model."
+              },
+              "aws.cloudfront.distribution": {
+                "type": "object",
+                "properties": {
+                  "description": {
+                    "type": "string",
+                    "description": "A description, written to the template where the resource supports one."
+                  },
+                  "tags": {
+                    "type": "object",
+                    "description": "Tags, written as tags.name=value.",
+                    "additionalProperties": true
+                  },
+                  "cost": {
+                    "type": "object",
+                    "description": "Expected usage for cost estimates, written as cost.name=value.",
+                    "additionalProperties": true
+                  },
+                  "priceClass": {
+                    "type": "string",
+                    "description": "Which edge locations are used: 100 is North America and Europe, all is everywhere.",
+                    "enum": [
+                      "100",
+                      "200",
+                      "all"
+                    ]
+                  },
+                  "defaultRoot": {
+                    "type": "string",
+                    "description": "Object served for the root URL, when the default origin is a bucket."
+                  },
+                  "spa": {
+                    "type": "boolean",
+                    "description": "Serve /index.html for paths that do not exist, for single-page applications."
+                  },
+                  "domain": {
+                    "type": "string",
+                    "description": "Your own domain name. Needs certificate."
+                  },
+                  "certificate": {
+                    "type": "string",
+                    "description": "ARN of an ACM certificate in us-east-1 for the domain."
+                  }
+                },
+                "additionalProperties": false,
+                "description": "Defaults for every CloudFront distribution."
+              },
+              "aws.cognito.userpool": {
+                "type": "object",
+                "properties": {
+                  "description": {
+                    "type": "string",
+                    "description": "A description, written to the template where the resource supports one."
+                  },
+                  "tags": {
+                    "type": "object",
+                    "description": "Tags, written as tags.name=value.",
+                    "additionalProperties": true
+                  },
+                  "cost": {
+                    "type": "object",
+                    "description": "Expected usage for cost estimates, written as cost.name=value.",
+                    "additionalProperties": true
+                  },
+                  "signIn": {
+                    "type": "string",
+                    "description": "What people sign in with.",
+                    "enum": [
+                      "email",
+                      "username"
+                    ]
+                  },
+                  "selfSignUp": {
+                    "type": "boolean",
+                    "description": "People can register themselves. false means only an administrator creates users."
+                  },
+                  "mfa": {
+                    "type": "string",
+                    "description": "Multi-factor authentication with an authenticator app.",
+                    "enum": [
+                      "off",
+                      "optional",
+                      "required"
+                    ]
+                  }
+                },
+                "additionalProperties": false,
+                "description": "Defaults for every Cognito user pool."
+              },
+              "aws.dynamodb.table": {
+                "type": "object",
+                "properties": {
+                  "description": {
+                    "type": "string",
+                    "description": "A description, written to the template where the resource supports one."
+                  },
+                  "tags": {
+                    "type": "object",
+                    "description": "Tags, written as tags.name=value.",
+                    "additionalProperties": true
+                  },
+                  "cost": {
+                    "type": "object",
+                    "description": "Expected usage for cost estimates, written as cost.name=value.",
+                    "additionalProperties": true
+                  },
+                  "partitionKey": {
+                    "type": "string",
+                    "description": "Partition key, optionally with a type: name:S, name:N or name:B."
+                  },
+                  "sortKey": {
+                    "type": "string",
+                    "description": "Sort key, optionally with a type. Use 'none' for a table without one."
+                  },
+                  "ttl": {
+                    "type": "string",
+                    "description": "Attribute that holds the expiry time."
+                  },
+                  "index": {
+                    "type": "object",
+                    "description": "Global secondary indexes, written as index.name=partitionKey or index.name=partitionKey,sortKey.",
+                    "additionalProperties": true
+                  },
+                  "billing": {
+                    "type": "string",
+                    "description": "Billing mode.",
+                    "enum": [
+                      "on-demand",
+                      "provisioned"
+                    ]
+                  },
+                  "readCapacity": {
+                    "type": "integer",
+                    "description": "Read capacity units, with billing=provisioned.",
+                    "minimum": 1
+                  },
+                  "writeCapacity": {
+                    "type": "integer",
+                    "description": "Write capacity units, with billing=provisioned.",
+                    "minimum": 1
+                  },
+                  "pitr": {
+                    "type": "boolean",
+                    "description": "Point-in-time recovery."
+                  },
+                  "streamView": {
+                    "type": "string",
+                    "description": "What the stream carries, when something consumes it.",
+                    "enum": [
+                      "NEW_AND_OLD_IMAGES",
+                      "NEW_IMAGE",
+                      "OLD_IMAGE",
+                      "KEYS_ONLY"
+                    ]
+                  }
+                },
+                "additionalProperties": false,
+                "description": "Defaults for every DynamoDB table."
+              },
+              "aws.ecs.service": {
+                "type": "object",
+                "properties": {
+                  "description": {
+                    "type": "string",
+                    "description": "A description, written to the template where the resource supports one."
+                  },
+                  "tags": {
+                    "type": "object",
+                    "description": "Tags, written as tags.name=value.",
+                    "additionalProperties": true
+                  },
+                  "cost": {
+                    "type": "object",
+                    "description": "Expected usage for cost estimates, written as cost.name=value.",
+                    "additionalProperties": true
+                  },
+                  "image": {
+                    "type": "string",
+                    "description": "Container image to run. Required. ${AWS::AccountId} and ${AWS::Region} may be used."
+                  },
+                  "cpu": {
+                    "type": "integer",
+                    "description": "CPU units for each task: 256, 512, 1024, 2048, 4096, 8192 or 16384. 1024 is one vCPU.",
+                    "minimum": 256,
+                    "maximum": 16384
+                  },
+                  "memory": {
+                    "type": "integer",
+                    "description": "Memory in MB for each task. Left out, the smallest size Fargate offers for the CPU.",
+                    "minimum": 512,
+                    "maximum": 122880
+                  },
+                  "port": {
+                    "type": "integer",
+                    "description": "Port the container listens on.",
+                    "minimum": 1,
+                    "maximum": 65535
+                  },
+                  "count": {
+                    "type": "integer",
+                    "description": "How many tasks to run. Not used when a queue scales the service.",
+                    "minimum": 0
+                  },
+                  "env": {
+                    "type": "object",
+                    "description": "Environment variables, written as env.NAME=value.",
+                    "additionalProperties": true
+                  },
+                  "architecture": {
+                    "type": "string",
+                    "description": "Processor architecture the image was built for.",
+                    "enum": [
+                      "x86_64",
+                      "arm64"
+                    ]
+                  },
+                  "healthCheckPath": {
+                    "type": "string",
+                    "description": "Path a load balancer requests to check that a task is healthy."
+                  },
+                  "logRetention": {
+                    "type": "integer",
+                    "description": "Days the container logs are kept.",
+                    "minimum": 1,
+                    "maximum": 3653
+                  }
+                },
+                "additionalProperties": false,
+                "description": "Defaults for every ECS service on Fargate."
+              },
+              "aws.elb.loadbalancer": {
+                "type": "object",
+                "properties": {
+                  "description": {
+                    "type": "string",
+                    "description": "A description, written to the template where the resource supports one."
+                  },
+                  "tags": {
+                    "type": "object",
+                    "description": "Tags, written as tags.name=value.",
+                    "additionalProperties": true
+                  },
+                  "cost": {
+                    "type": "object",
+                    "description": "Expected usage for cost estimates, written as cost.name=value.",
+                    "additionalProperties": true
+                  },
+                  "public": {
+                    "type": "boolean",
+                    "description": "true is reachable from the internet. false is reachable only from inside the VPC."
+                  },
+                  "certificate": {
+                    "type": "string",
+                    "description": "ARN of an ACM certificate in the same region. With it the load balancer serves HTTPS and redirects HTTP to it."
+                  }
+                },
+                "additionalProperties": false,
+                "description": "Defaults for every Application Load Balancer."
+              },
+              "aws.events.bus": {
+                "type": "object",
+                "properties": {
+                  "description": {
+                    "type": "string",
+                    "description": "A description, written to the template where the resource supports one."
+                  },
+                  "tags": {
+                    "type": "object",
+                    "description": "Tags, written as tags.name=value.",
+                    "additionalProperties": true
+                  },
+                  "cost": {
+                    "type": "object",
+                    "description": "Expected usage for cost estimates, written as cost.name=value.",
+                    "additionalProperties": true
+                  },
+                  "schema": {
+                    "type": "string",
+                    "description": "Path of a JSON Schema file for the events this carries, relative to the project. aws-viz generates a type and a check from it for every function that sends or receives them."
+                  }
+                },
+                "additionalProperties": false,
+                "description": "Defaults for every EventBridge event bus."
+              },
+              "aws.events.schedule": {
+                "type": "object",
+                "properties": {
+                  "description": {
+                    "type": "string",
+                    "description": "A description, written to the template where the resource supports one."
+                  },
+                  "tags": {
+                    "type": "object",
+                    "description": "Tags, written as tags.name=value.",
+                    "additionalProperties": true
+                  },
+                  "cost": {
+                    "type": "object",
+                    "description": "Expected usage for cost estimates, written as cost.name=value.",
+                    "additionalProperties": true
+                  },
+                  "expression": {
+                    "type": "string",
+                    "description": "When to run."
+                  },
+                  "timezone": {
+                    "type": "string",
+                    "description": "Time zone for cron expressions."
+                  }
+                },
+                "additionalProperties": false,
+                "description": "Defaults for every Schedule."
+              },
+              "aws.firehose.stream": {
+                "type": "object",
+                "properties": {
+                  "description": {
+                    "type": "string",
+                    "description": "A description, written to the template where the resource supports one."
+                  },
+                  "tags": {
+                    "type": "object",
+                    "description": "Tags, written as tags.name=value.",
+                    "additionalProperties": true
+                  },
+                  "cost": {
+                    "type": "object",
+                    "description": "Expected usage for cost estimates, written as cost.name=value.",
+                    "additionalProperties": true
+                  },
+                  "bufferSeconds": {
+                    "type": [
+                      "integer",
+                      "string"
+                    ],
+                    "description": "Longest time records wait before they are written. A number of seconds, or text such as \"5m\"."
+                  },
+                  "bufferMB": {
+                    "type": "integer",
+                    "description": "Most data buffered before it is written, in MB.",
+                    "minimum": 1,
+                    "maximum": 128
+                  },
+                  "compression": {
+                    "type": "string",
+                    "description": "Compression of the files written.",
+                    "enum": [
+                      "none",
+                      "gzip",
+                      "snappy"
+                    ]
+                  }
+                },
+                "additionalProperties": false,
+                "description": "Defaults for every Firehose delivery stream."
+              },
+              "aws.kinesis.stream": {
+                "type": "object",
+                "properties": {
+                  "description": {
+                    "type": "string",
+                    "description": "A description, written to the template where the resource supports one."
+                  },
+                  "tags": {
+                    "type": "object",
+                    "description": "Tags, written as tags.name=value.",
+                    "additionalProperties": true
+                  },
+                  "cost": {
+                    "type": "object",
+                    "description": "Expected usage for cost estimates, written as cost.name=value.",
+                    "additionalProperties": true
+                  },
+                  "mode": {
+                    "type": "string",
+                    "description": "Capacity mode.",
+                    "enum": [
+                      "on-demand",
+                      "provisioned"
+                    ]
+                  },
+                  "shards": {
+                    "type": "integer",
+                    "description": "Number of shards, with mode=provisioned.",
+                    "minimum": 1
+                  },
+                  "retention": {
+                    "type": [
+                      "integer",
+                      "string"
+                    ],
+                    "description": "How long records are kept. The default is 24 hours. A number of seconds, or text such as \"5m\"."
+                  },
+                  "encryption": {
+                    "type": "boolean",
+                    "description": "Encrypt records with the AWS managed key for Kinesis."
+                  }
+                },
+                "additionalProperties": false,
+                "description": "Defaults for every Kinesis data stream."
+              },
+              "aws.lambda.function": {
+                "type": "object",
+                "properties": {
+                  "description": {
+                    "type": "string",
+                    "description": "A description, written to the template where the resource supports one."
+                  },
+                  "tags": {
+                    "type": "object",
+                    "description": "Tags, written as tags.name=value.",
+                    "additionalProperties": true
+                  },
+                  "cost": {
+                    "type": "object",
+                    "description": "Expected usage for cost estimates, written as cost.name=value.",
+                    "additionalProperties": true
+                  },
+                  "runtime": {
+                    "type": "string",
+                    "description": "Lambda runtime."
+                  },
+                  "memory": {
+                    "type": "integer",
+                    "description": "Memory in MB.",
+                    "minimum": 128,
+                    "maximum": 10240
+                  },
+                  "timeout": {
+                    "type": [
+                      "integer",
+                      "string"
+                    ],
+                    "description": "Longest run time. A number of seconds, or text such as \"5m\"."
+                  },
+                  "concurrency": {
+                    "type": "integer",
+                    "description": "Reserved concurrency.",
+                    "minimum": 0
+                  },
+                  "architecture": {
+                    "type": "string",
+                    "description": "Processor architecture.",
+                    "enum": [
+                      "x86_64",
+                      "arm64"
+                    ]
+                  },
+                  "env": {
+                    "type": "object",
+                    "description": "Environment variables, written as env.NAME=value.",
+                    "additionalProperties": true
+                  },
+                  "alarm": {
+                    "type": "object",
+                    "description": "Alarm thresholds, or off, when alarms are turned on in the config. Function: alarm.errors, alarm.throttles, alarm.duration (20s or 80%). Queue: alarm.age (10m), alarm.dlq (messages).",
+                    "additionalProperties": true
+                  }
+                },
+                "additionalProperties": false,
+                "description": "Defaults for every Lambda function."
+              },
+              "aws.pipes.pipe": {
+                "type": "object",
+                "properties": {
+                  "description": {
+                    "type": "string",
+                    "description": "A description, written to the template where the resource supports one."
+                  },
+                  "tags": {
+                    "type": "object",
+                    "description": "Tags, written as tags.name=value.",
+                    "additionalProperties": true
+                  },
+                  "cost": {
+                    "type": "object",
+                    "description": "Expected usage for cost estimates, written as cost.name=value.",
+                    "additionalProperties": true
+                  }
+                },
+                "additionalProperties": false,
+                "description": "Defaults for every EventBridge pipe."
+              },
+              "aws.rds.cluster": {
+                "type": "object",
+                "properties": {
+                  "description": {
+                    "type": "string",
+                    "description": "A description, written to the template where the resource supports one."
+                  },
+                  "tags": {
+                    "type": "object",
+                    "description": "Tags, written as tags.name=value.",
+                    "additionalProperties": true
+                  },
+                  "cost": {
+                    "type": "object",
+                    "description": "Expected usage for cost estimates, written as cost.name=value.",
+                    "additionalProperties": true
+                  },
+                  "engine": {
+                    "type": "string",
+                    "description": "Database engine.",
+                    "enum": [
+                      "postgres",
+                      "mysql"
+                    ]
+                  },
+                  "database": {
+                    "type": "string",
+                    "description": "Name of the first database."
+                  },
+                  "minCapacity": {
+                    "type": "number",
+                    "description": "Smallest capacity, in ACUs.",
+                    "minimum": 0,
+                    "maximum": 256
+                  },
+                  "maxCapacity": {
+                    "type": "number",
+                    "description": "Largest capacity, in ACUs.",
+                    "minimum": 1,
+                    "maximum": 256
+                  }
+                },
+                "additionalProperties": false,
+                "description": "Defaults for every Aurora Serverless database."
+              },
+              "aws.region": {
+                "type": "object",
+                "properties": {
+                  "description": {
+                    "type": "string",
+                    "description": "A description, written to the template where the resource supports one."
+                  },
+                  "tags": {
+                    "type": "object",
+                    "description": "Tags, written as tags.name=value.",
+                    "additionalProperties": true
+                  },
+                  "cost": {
+                    "type": "object",
+                    "description": "Expected usage for cost estimates, written as cost.name=value.",
+                    "additionalProperties": true
+                  }
+                },
+                "additionalProperties": false,
+                "description": "Defaults for every Region."
+              },
+              "aws.s3.bucket": {
+                "type": "object",
+                "properties": {
+                  "description": {
+                    "type": "string",
+                    "description": "A description, written to the template where the resource supports one."
+                  },
+                  "tags": {
+                    "type": "object",
+                    "description": "Tags, written as tags.name=value.",
+                    "additionalProperties": true
+                  },
+                  "cost": {
+                    "type": "object",
+                    "description": "Expected usage for cost estimates, written as cost.name=value.",
+                    "additionalProperties": true
+                  },
+                  "versioning": {
+                    "type": "boolean",
+                    "description": "Keep earlier versions of objects."
+                  },
+                  "expireAfter": {
+                    "type": [
+                      "integer",
+                      "string"
+                    ],
+                    "description": "Delete objects after this long. A number of seconds, or text such as \"5m\"."
+                  },
+                  "public": {
+                    "type": "boolean",
+                    "description": "false blocks all public access explicitly. true is reported by the review."
+                  }
+                },
+                "additionalProperties": false,
+                "description": "Defaults for every S3 bucket."
+              },
+              "aws.secretsmanager.secret": {
+                "type": "object",
+                "properties": {
+                  "description": {
+                    "type": "string",
+                    "description": "A description, written to the template where the resource supports one."
+                  },
+                  "tags": {
+                    "type": "object",
+                    "description": "Tags, written as tags.name=value.",
+                    "additionalProperties": true
+                  },
+                  "cost": {
+                    "type": "object",
+                    "description": "Expected usage for cost estimates, written as cost.name=value.",
+                    "additionalProperties": true
+                  },
+                  "length": {
+                    "type": "integer",
+                    "description": "Length of the generated value.",
+                    "minimum": 8,
+                    "maximum": 4096
+                  },
+                  "excludePunctuation": {
+                    "type": "boolean",
+                    "description": "Generate letters and digits only."
+                  }
+                },
+                "additionalProperties": false,
+                "description": "Defaults for every Secrets Manager secret."
+              },
+              "aws.sns.topic": {
+                "type": "object",
+                "properties": {
+                  "description": {
+                    "type": "string",
+                    "description": "A description, written to the template where the resource supports one."
+                  },
+                  "tags": {
+                    "type": "object",
+                    "description": "Tags, written as tags.name=value.",
+                    "additionalProperties": true
+                  },
+                  "cost": {
+                    "type": "object",
+                    "description": "Expected usage for cost estimates, written as cost.name=value.",
+                    "additionalProperties": true
+                  },
+                  "schema": {
+                    "type": "string",
+                    "description": "Path of a JSON Schema file for the events this carries, relative to the project. aws-viz generates a type and a check from it for every function that sends or receives them."
+                  },
+                  "fifo": {
+                    "type": "boolean",
+                    "description": "First-in-first-out topic."
+                  }
+                },
+                "additionalProperties": false,
+                "description": "Defaults for every SNS topic."
+              },
+              "aws.sqs.queue": {
+                "type": "object",
+                "properties": {
+                  "description": {
+                    "type": "string",
+                    "description": "A description, written to the template where the resource supports one."
+                  },
+                  "tags": {
+                    "type": "object",
+                    "description": "Tags, written as tags.name=value.",
+                    "additionalProperties": true
+                  },
+                  "cost": {
+                    "type": "object",
+                    "description": "Expected usage for cost estimates, written as cost.name=value.",
+                    "additionalProperties": true
+                  },
+                  "schema": {
+                    "type": "string",
+                    "description": "Path of a JSON Schema file for the events this carries, relative to the project. aws-viz generates a type and a check from it for every function that sends or receives them."
+                  },
+                  "fifo": {
+                    "type": "boolean",
+                    "description": "First-in-first-out queue."
+                  },
+                  "visibility": {
+                    "type": [
+                      "integer",
+                      "string"
+                    ],
+                    "description": "Visibility timeout. A number of seconds, or text such as \"5m\"."
+                  },
+                  "dlq": {
+                    "type": [
+                      "boolean",
+                      "string"
+                    ],
+                    "description": "true creates a dead-letter queue; a name uses that queue."
+                  },
+                  "maxReceives": {
+                    "type": "integer",
+                    "description": "Deliveries before a message goes to the dead-letter queue.",
+                    "minimum": 1,
+                    "maximum": 1000
+                  },
+                  "retention": {
+                    "type": [
+                      "integer",
+                      "string"
+                    ],
+                    "description": "How long messages are kept. A number of seconds, or text such as \"5m\"."
+                  },
+                  "alarm": {
+                    "type": "object",
+                    "description": "Alarm thresholds, or off, when alarms are turned on in the config. Function: alarm.errors, alarm.throttles, alarm.duration (20s or 80%). Queue: alarm.age (10m), alarm.dlq (messages).",
+                    "additionalProperties": true
+                  }
+                },
+                "additionalProperties": false,
+                "description": "Defaults for every SQS queue."
+              },
+              "aws.ssm.parameter": {
+                "type": "object",
+                "properties": {
+                  "description": {
+                    "type": "string",
+                    "description": "A description, written to the template where the resource supports one."
+                  },
+                  "tags": {
+                    "type": "object",
+                    "description": "Tags, written as tags.name=value.",
+                    "additionalProperties": true
+                  },
+                  "cost": {
+                    "type": "object",
+                    "description": "Expected usage for cost estimates, written as cost.name=value.",
+                    "additionalProperties": true
+                  },
+                  "name": {
+                    "type": "string",
+                    "description": "Name of the parameter to create. Left out, CloudFormation chooses one."
+                  },
+                  "value": {
+                    "type": "string",
+                    "description": "Placeholder value for a parameter aws-viz creates. Plain text only: keep secrets in Secrets Manager, or in a SecureString parameter you create yourself and name with external=."
+                  }
+                },
+                "additionalProperties": false,
+                "description": "Defaults for every Parameter Store parameter."
+              },
+              "aws.stepfunctions.workflow": {
+                "type": "object",
+                "properties": {
+                  "description": {
+                    "type": "string",
+                    "description": "A description, written to the template where the resource supports one."
+                  },
+                  "tags": {
+                    "type": "object",
+                    "description": "Tags, written as tags.name=value.",
+                    "additionalProperties": true
+                  },
+                  "cost": {
+                    "type": "object",
+                    "description": "Expected usage for cost estimates, written as cost.name=value.",
+                    "additionalProperties": true
+                  },
+                  "type": {
+                    "type": "string",
+                    "description": "Standard workflows run for up to a year and keep history; express workflows are short and cheap.",
+                    "enum": [
+                      "standard",
+                      "express"
+                    ]
+                  },
+                  "definition": {
+                    "type": "string",
+                    "description": "Path of your own Amazon States Language file. Connected resources are passed to it as substitutions such as ${OrdersTableName}."
+                  },
+                  "tracing": {
+                    "type": "boolean",
+                    "description": "X-Ray tracing."
+                  }
+                },
+                "additionalProperties": false,
+                "description": "Defaults for every Step Functions workflow."
+              },
+              "aws.vpc": {
+                "type": "object",
+                "properties": {
+                  "description": {
+                    "type": "string",
+                    "description": "A description, written to the template where the resource supports one."
+                  },
+                  "tags": {
+                    "type": "object",
+                    "description": "Tags, written as tags.name=value.",
+                    "additionalProperties": true
+                  },
+                  "cost": {
+                    "type": "object",
+                    "description": "Expected usage for cost estimates, written as cost.name=value.",
+                    "additionalProperties": true
+                  },
+                  "cidr": {
+                    "type": "string",
+                    "description": "Address range of the VPC."
+                  },
+                  "azs": {
+                    "type": "integer",
+                    "description": "How many availability zones get a private subnet.",
+                    "minimum": 1,
+                    "maximum": 3
+                  },
+                  "nat": {
+                    "type": "boolean",
+                    "description": "true adds a NAT gateway for internet access. false reaches AWS services through VPC endpoints instead."
+                  },
+                  "subnets": {
+                    "type": "string",
+                    "description": "With external: the IDs of the subnets to use, separated by commas."
+                  },
+                  "publicSubnets": {
+                    "type": "string",
+                    "description": "With external: the IDs of the public subnets, in two availability zones, for a public load balancer."
+                  }
+                },
+                "additionalProperties": false,
+                "description": "Defaults for every VPC."
+              },
+              "aws.vpc.subnet": {
+                "type": "object",
+                "properties": {
+                  "description": {
+                    "type": "string",
+                    "description": "A description, written to the template where the resource supports one."
+                  },
+                  "tags": {
+                    "type": "object",
+                    "description": "Tags, written as tags.name=value.",
+                    "additionalProperties": true
+                  },
+                  "cost": {
+                    "type": "object",
+                    "description": "Expected usage for cost estimates, written as cost.name=value.",
+                    "additionalProperties": true
+                  }
+                },
+                "additionalProperties": false,
+                "description": "Defaults for every Subnet group."
+              },
+              "client": {
+                "type": "object",
+                "properties": {
+                  "description": {
+                    "type": "string",
+                    "description": "A description, written to the template where the resource supports one."
+                  },
+                  "tags": {
+                    "type": "object",
+                    "description": "Tags, written as tags.name=value.",
+                    "additionalProperties": true
+                  },
+                  "cost": {
+                    "type": "object",
+                    "description": "Expected usage for cost estimates, written as cost.name=value.",
+                    "additionalProperties": true
+                  }
+                },
+                "additionalProperties": false,
+                "description": "Defaults for every Client."
+              }
+            },
+            "additionalProperties": {
+              "type": "object"
+            }
+          },
+          "resources": {
+            "type": "object",
+            "description": "Settings for single resources, by name.",
+            "additionalProperties": {
+              "type": "object"
+            }
+          }
+        }
+      }
+    },
+    "legacy": {
+      "type": "object",
+      "description": "Options from aws-viz 0.0.x that still work.",
+      "properties": {
+        "runtimeColorMapping": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Fill colour of a function shape → runtime."
+        },
+        "apiTypeColorMapping": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Fill colour of an endpoint shape → Http or Websocket."
+        },
+        "ignoreBusNamePattern": {
+          "type": "string",
+          "description": "Event buses whose name matches are existing buses. Prefer the external property."
+        },
+        "additionalGlobalEnvironmentVariables": {
+          "type": "object"
+        },
+        "defaultTableProperties": {
+          "type": "object"
+        },
+        "lambdaXRayTracingLayer": {},
+        "globals": {
+          "type": "object"
+        }
+      }
+    },
+    "plugins": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "npm packages that add kinds, connections, review rules, languages or targets, or files of the project such as ./plugins/mine.js. They run code, so they are loaded only when asked for: see docs/extending.md."
+    },
+    "rules": {
+      "type": "object",
+      "description": "Turn diagnostics off, or change their severity.",
+      "additionalProperties": {
+        "enum": [
+          "off",
+          "error",
+          "warning",
+          "info"
+        ]
+      }
+    }
+  }
+}

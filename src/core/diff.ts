@@ -1,0 +1,93 @@
+import type { Catalog } from './kinds/registry';
+import { AppModel, Connection, Grant, Resource } from './model';
+import { normaliseLabel } from './names';
+import { deepEqual, stableStringify } from './util';
+
+export interface ModelDiff {
+  added: Resource[];
+  removed: Resource[];
+  relabelled: Array<{ before: Resource; after: Resource }>;
+  changed: Array<{ before: Resource; after: Resource; settings: Array<{ key: string; before: unknown; after: unknown }> }>;
+  connectionsAdded: Connection[];
+  connectionsRemoved: Connection[];
+  permissions: { added: Grant[]; removed: Grant[] };
+}
+
+const SKIP_SETTINGS = new Set(['cost']);
+
+/** Compares two models of the same diagram, for example the working copy and an earlier commit. */
+export function diffModels(before: AppModel, after: AppModel): ModelDiff {
+  const diff: ModelDiff = { added: [], removed: [], relabelled: [], changed: [], connectionsAdded: [], connectionsRemoved: [], permissions: { added: [], removed: [] } };
+  // Resources are paired by logical ID first, then by a shared shape, so renames are seen as renames.
+  const pairs = new Map<Resource, Resource>();
+  const usedBefore = new Set<Resource>();
+  const pair = (a: Resource, b: Resource) => {
+    pairs.set(b, a);
+    usedBefore.add(a);
+  };
+  const shapeKeys = (r: Resource) => r.shapes.map((s) => `${s.file}|${s.pageId}|${s.cellId}`);
+  for (const b of after.resources) {
+    const a = before.resources.find((x) => !usedBefore.has(x) && x.kind === b.kind && x.logicalId === b.logicalId);
+    if (a) pair(a, b);
+  }
+  for (const b of after.resources) {
+    if (pairs.has(b)) continue;
+    const keys = new Set(shapeKeys(b));
+    const a = before.resources.find((x) => !usedBefore.has(x) && x.kind === b.kind && shapeKeys(x).some((k) => keys.has(k)));
+    if (a) pair(a, b);
+  }
+  for (const b of after.resources) {
+    const a = pairs.get(b);
+    if (!a) {
+      diff.added.push(b);
+      continue;
+    }
+    if (normaliseLabel(a.label) !== normaliseLabel(b.label) || a.label !== b.label) diff.relabelled.push({ before: a, after: b });
+    const keys = [...new Set([...Object.keys(a.settings), ...Object.keys(b.settings)])].filter((k) => !SKIP_SETTINGS.has(k)).sort();
+    const settings = keys.filter((k) => !deepEqual(a.settings[k], b.settings[k])).map((key) => ({ key, before: a.settings[key], after: b.settings[key] }));
+    if (settings.length > 0) diff.changed.push({ before: a, after: b, settings });
+  }
+  diff.removed = before.resources.filter((a) => !usedBefore.has(a));
+
+  const name = (m: AppModel) => new Map(m.resources.map((r) => [r.id, r.logicalId]));
+  const nb = name(before);
+  const na = name(after);
+  // Connections are compared by the names they join, which survive a redraw.
+  const key = (c: Connection, names: Map<string, string>) => stableStringify([names.get(c.from), names.get(c.to), c.intent, c.options, c.filters]);
+  const beforeKeys = new Set(before.connections.map((c) => key(c, nb)));
+  const afterKeys = new Set(after.connections.map((c) => key(c, na)));
+  diff.connectionsAdded = after.connections.filter((c) => !beforeKeys.has(key(c, na)));
+  diff.connectionsRemoved = before.connections.filter((c) => !afterKeys.has(key(c, nb)));
+  const gkey = (g: Grant, names: Map<string, string>) => stableStringify([names.get(g.principal), g.actions, g.resources, g.conditions ?? null]);
+  const gb = before.connections.flatMap((c) => c.grants);
+  const ga = after.connections.flatMap((c) => c.grants);
+  const gbKeys = new Set(gb.map((g) => gkey(g, nb)));
+  const gaKeys = new Set(ga.map((g) => gkey(g, na)));
+  diff.permissions.added = ga.filter((g) => !gbKeys.has(gkey(g, na)));
+  diff.permissions.removed = gb.filter((g) => !gaKeys.has(gkey(g, nb)));
+  return diff;
+}
+
+export function isEmptyDiff(d: ModelDiff): boolean {
+  return d.added.length + d.removed.length + d.relabelled.length + d.changed.length + d.connectionsAdded.length + d.connectionsRemoved.length === 0;
+}
+
+export function formatModelDiff(d: ModelDiff, before: AppModel, after: AppModel, catalog: Catalog): string {
+  const lines: string[] = [];
+  const title = (r: Resource) => catalog.kind(r.kind)?.title ?? r.kind;
+  for (const r of d.added) lines.push(`  + ${r.label}  (${title(r)})`);
+  for (const r of d.removed) lines.push(`  - ${r.label}  (${title(r)})`);
+  for (const r of d.relabelled) lines.push(`  = ${r.before.label} is now "${r.after.label}"  (${title(r.after)})`);
+  for (const r of d.changed) for (const s of r.settings) lines.push(`  ~ ${r.after.label}  ${s.key}: ${JSON.stringify(s.before) ?? '(none)'} → ${JSON.stringify(s.after) ?? '(none)'}`);
+  const label = (m: AppModel, id: string) => m.resources.find((r) => r.id === id)?.label ?? id;
+  const arrow = (m: AppModel, c: Connection) => `${label(m, c.from)} → ${label(m, c.to)}${c.label ? `  [${c.label.replace(/\n/g, '; ')}]` : ''}`;
+  for (const c of d.connectionsAdded) lines.push(`  + ${arrow(after, c)}`);
+  for (const c of d.connectionsRemoved) lines.push(`  - ${arrow(before, c)}`);
+  if (d.permissions.added.length + d.permissions.removed.length > 0) {
+    lines.push('', '  Permissions');
+    for (const g of d.permissions.added) lines.push(`  + ${label(after, g.principal)}  ${g.actions.join(', ')}${g.target ? `   on ${label(after, g.target)}${g.scope ? `/${g.scope}` : ''}` : ''}`);
+    for (const g of d.permissions.removed) lines.push(`  - ${label(before, g.principal)}  ${g.actions.join(', ')}${g.target ? `   on ${label(before, g.target)}${g.scope ? `/${g.scope}` : ''}` : ''}`);
+  }
+  if (lines.length === 0) lines.push('  No differences.');
+  return lines.join('\n') + '\n';
+}

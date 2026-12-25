@@ -1,0 +1,39 @@
+<mxfile host="aws-viz" compressed="false">
+    <diagram id="appsync" name="GraphQL">
+        <mxGraphModel>
+            <root>
+                <mxCell id="0"/>
+                <mxCell id="1" parent="0"/>
+                <mxCell id="app" value="Shop App" style="outlineConnect=0;fontColor=#232F3E;gradientColor=none;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=12;fontStyle=0;aspect=fixed;pointerEvents=1;fillColor=#232F3D;shape=mxgraph.aws4.client;" vertex="1" parent="1">
+                    <mxGeometry x="60" y="60" width="78" height="78" as="geometry"/>
+                </mxCell>
+                <object id="api" label="Shop Graph" schema="graphql/schema.graphql">
+                    <mxCell style="sketch=0;outlineConnect=0;fontColor=#232F3E;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=12;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;fillColor=#E7157B;resIcon=mxgraph.aws4.appsync;" vertex="1" parent="1">
+                        <mxGeometry x="260" y="60" width="78" height="78" as="geometry"/>
+                    </mxCell>
+                </object>
+                <mxCell id="shoppers" value="Shoppers" style="sketch=0;outlineConnect=0;fontColor=#232F3E;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=12;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;fillColor=#DD344C;resIcon=mxgraph.aws4.cognito;" vertex="1" parent="1">
+                    <mxGeometry x="260" y="230" width="78" height="78" as="geometry"/>
+                </mxCell>
+                <mxCell id="products" value="Products" style="outlineConnect=0;fontColor=#232F3E;gradientColor=none;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=12;fontStyle=0;aspect=fixed;pointerEvents=1;fillColor=#C925D1;shape=mxgraph.aws4.table;" vertex="1" parent="1">
+                    <mxGeometry x="460" y="60" width="78" height="78" as="geometry"/>
+                </mxCell>
+                <mxCell id="order" value="Place Order" style="outlineConnect=0;fontColor=#232F3E;gradientColor=none;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=12;fontStyle=0;aspect=fixed;pointerEvents=1;fillColor=#ED7100;shape=mxgraph.aws4.lambda_function;" vertex="1" parent="1">
+                    <mxGeometry x="460" y="230" width="78" height="78" as="geometry"/>
+                </mxCell>
+                <mxCell id="e1" value="" style="edgeStyle=orthogonalEdgeStyle;html=1;" edge="1" parent="1" source="app" target="api">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="e2" value="" style="edgeStyle=orthogonalEdgeStyle;html=1;" edge="1" parent="1" source="shoppers" target="api">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="e3" value="read" style="edgeStyle=orthogonalEdgeStyle;html=1;" edge="1" parent="1" source="api" target="products">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="e4" value="Mutation.placeOrder" style="edgeStyle=orthogonalEdgeStyle;html=1;" edge="1" parent="1" source="api" target="order">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+            </root>
+        </mxGraphModel>
+    </diagram>
+</mxfile>

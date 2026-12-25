@@ -1,0 +1,47 @@
+name: Update prices
+
+# Refreshes src/core/cost/prices.generated.ts from the public AWS price list (no AWS credentials needed)
+# and opens a pull request when a price changed.
+
+on:
+  schedule:
+    - cron: '17 5 * * 1' # Mondays, 05:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write # push the branch the pull request is made from
+  pull-requests: write # open or update the pull request
+
+concurrency:
+  group: update-prices
+  cancel-in-progress: true
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Download the price list and rewrite the data module
+        run: node scripts/update-prices.js
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+      - name: Check that the estimator still has every price it needs
+        run: yarn jest src/__tests__/cost
+      - name: Open a pull request if prices changed
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          add-paths: src/core/cost/prices.generated.ts
+          branch: automation/update-prices
+          delete-branch: true
+          commit-message: 'Update AWS prices'
+          title: 'Update AWS prices'
+          body: |
+            `scripts/update-prices.js` found changes in the public AWS price list.
+
+            Review the diff of `src/core/cost/prices.generated.ts`: each price carries the SKU and the filter it came from.
+          labels: prices

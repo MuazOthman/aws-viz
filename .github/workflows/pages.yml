@@ -1,0 +1,66 @@
+# Builds the playground and the documentation site and publishes them with GitHub Pages.
+#
+# One-time setup by the repository owner: Settings > Pages > Build and deployment > Source: "GitHub Actions".
+# Until that is done, the deploy job fails.
+#
+# The site is static. The build (playground/build.mjs) fails if the engine needs anything from Node.js,
+# and the browser test checks that the page makes no network request after loading.
+name: Pages
+
+on:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions: {}
+
+# One deployment at a time; a newer push waits for the one that is running.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: yarn install --frozen-lockfile
+      - name: Build the playground and the documentation
+        run: node playground/build.mjs
+      - name: Test the build and the Markdown converter
+        run: yarn jest src/__tests__/browser
+      - name: Test the playground in a browser
+        # Runs once "playwright" is a devDependency of the repository.
+        run: |
+          if node -e "require.resolve('playwright')" 2>/dev/null; then
+            npx playwright install --with-deps chromium
+            node playground/test.mjs
+          else
+            echo "::warning::playwright is not installed, so the browser test of the playground was skipped."
+          fi
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: playground/dist
+
+  # Separate job, so that the build and its dependencies never run with permission to publish.
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
