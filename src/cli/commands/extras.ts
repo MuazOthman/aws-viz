@@ -67,7 +67,7 @@ export function parseLog(text: string): Commit[] {
     // After the last field come the names of the files the commit changed, each ended by a NUL.
     const file = fields[fields.length - 1].split('\u0000').map((p) => p.replace(/^\n+/, '')).find((p) => p !== '');
     if (!SHA.test(sha.trim()) || file === undefined) continue;
-    commits.push({ sha: sha.trim(), date, author, subject, path: file });
+    commits.push({ sha: sha.trim(), date: date.replace(/Z$/, '+00:00'), author, subject, path: file });
   }
   return commits;
 }

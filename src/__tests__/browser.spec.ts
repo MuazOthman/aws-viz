@@ -8,6 +8,7 @@ import { execFileSync, spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { pathToFileURL } from 'url';
 import * as vm from 'vm';
 import * as esbuild from 'esbuild';
 import * as pako from 'pako';
@@ -128,7 +129,7 @@ describe('browser build of the engine', () => {
     const run = (name: string, code: string) => {
       const entry = path.join(work, name);
       fs.writeFileSync(entry, code);
-      const script = `import(${JSON.stringify(BUILD)}).then((m) => m.bundle({ entry: ${JSON.stringify(entry)}, outfile: ${JSON.stringify(path.join(work, `${name}.js`))} })).then(() => process.exit(0), (e) => { console.error(e.message); process.exit(e instanceof Error && e.constructor.name === 'PurityError' ? 3 : 1); });`;
+      const script = `import(${JSON.stringify(pathToFileURL(BUILD).href)}).then((m) => m.bundle({ entry: ${JSON.stringify(entry)}, outfile: ${JSON.stringify(path.join(work, `${name}.js`))} })).then(() => process.exit(0), (e) => { console.error(e.message); process.exit(e instanceof Error && e.constructor.name === 'PurityError' ? 3 : 1); });`;
       return spawnSync(process.execPath, ['--input-type=module', '-e', script], { cwd: ROOT, encoding: 'utf8' });
     };
     const withModule = run('uses-fs.ts', "import { readFileSync } from 'fs';\nexport const text = (p: string) => readFileSync(p, 'utf8');\n");
