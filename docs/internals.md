@@ -32,6 +32,15 @@ in `src/cli`.
 | `src/core/merge.ts` | The three-way comparison between the lock file, the template on disk and the wanted template |
 | `src/core/plan.ts` | `plan(input)`: everything above, returning a `Plan` |
 | `src/core/format.ts`, `diff.ts` | Text for plans; comparing two models |
+| `src/core/environments.ts`, `emit/stacks.ts` | Per-environment values as lookups; splitting into nested stacks |
+| `src/core/emit/cdk`, `emit/terraform` | The other targets. `cdk/blueprint.ts` spells out what the SAM transform would add |
+| `src/core/render` | SVG, Mermaid and the HTML report |
+| `src/core/review`, `cost`, `simulate` | Architecture rules and the permission diff; cost estimates and price data; event, failure and capacity walks |
+| `src/core/import`, `drift` | Template or Terraform state → diagram; comparing diagram, code and stack |
+| `src/core/contracts`, `ops`, `report` | OpenAPI and event types; alarms and the deployment pipeline; the pull request comment |
+| `src/core/library`, `patterns`, `history`, `live` | The draw.io shape library; ready-made diagrams; Git history; live metrics on the diagram |
+| `src/mcp` | The MCP server |
+| `src/browser.ts`, `playground/`, `site/` | The browser build of the engine, the playground and the documentation site |
 | `src/core/diagram-edit.ts` | `applyDiagramEdits(text, edits)`: change a label, property or parent in a `.drawio` file |
 | `src/node` | `planProject(options)` reads a folder and plans it; `applyPlan(root, plan)` writes safely |
 | `src/cli` | `main.ts` and one file per group of commands in `commands/` |
@@ -73,5 +82,7 @@ Add a file in `src/core/kinds/aws/`, export a `Plugin` (`{ name, kinds, rules }`
 ## Tests
 
 `yarn test` runs everything in `src/**/*.spec.ts` with jest (transpile only). `yarn typecheck` checks
-types. `yarn check:output` runs `cfn-lint` and the SAM transform over every sample. Prefer behaviour
+types. `yarn check:output` runs `cfn-lint`, the SAM transform and the generated-project checks over
+every sample. `yarn check:cdk` and `yarn check:terraform` run real `cdk synth` and `terraform validate`.
+`yarn docs` regenerates the reference pages and the config schema; `yarn shape-library` the draw.io library. Prefer behaviour
 tests ("this arrow creates this subscription") built with `drawio()` and `memoryProject()` over snapshots.

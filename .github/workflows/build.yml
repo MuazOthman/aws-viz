@@ -68,3 +68,7 @@ jobs:
       # cfn-lint, the SAM transform with a cycle check, arrow coverage, then type-check, bundle and
       # test the generated project, for every sample diagram.
       - run: yarn check:output
+      - name: Generated documentation, schema and shape library are up to date
+        run: |
+          node scripts/generate-docs.js --check
+          node scripts/build-shape-library.js --check
