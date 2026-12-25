@@ -4,13 +4,14 @@ import type { Config } from '../core/config';
 import { CODES, countBySeverity } from '../core/diagnostics';
 import { formatChangeSet } from '../core/format';
 import { Catalog, defaultCatalog } from '../core/kinds';
+import { Diagnostics } from '../core/diagnostics';
 import type { ChangeSet, Diagnostic, ResourceChange } from '../core/model';
 import type { Plan } from '../core/plan';
 import { checkCapacity, explainArchitecture, formatCapacity, formatFailure, formatWalk, LIMITS, SimulationError, walkEvent, walkFailure, WalkInput } from '../core/simulate';
 import { isPlainObject, sha256, stableStringify } from '../core/util';
 import { readYaml } from '../core/yaml/cfn';
 import { applyPlan } from '../node/apply';
-import { loadConfig, planProject, ProjectError, readProjectFile, resolveInside } from '../node/project';
+import { CONFIG_FILE_NAME, loadConfig, planProject, ProjectCatalog, ProjectError, readProjectFile, resolveInside } from '../node/project';
 import { describeConventions, listServices } from './conventions';
 
 /** An error whose message is meant for the assistant: it becomes a tool result with `isError`. */
@@ -27,6 +28,8 @@ export interface ToolContext {
   /** When true the write tools are not offered and cannot be called. */
   readOnly: boolean;
   catalog: Catalog;
+  /** What was loaded when the server started. Plugins are never loaded later, whatever the config says by then. */
+  plugins?: ProjectCatalog;
 }
 
 export interface ToolResult {
@@ -71,11 +74,32 @@ function inside(ctx: ToolContext, relative: string): string {
   return posix;
 }
 
-/** Plans the project. Plugins are never loaded and stateful removals are never allowed from here. */
+/**
+ * What to say about plugins. They were loaded, or not, when the server started. An assistant can edit the
+ * config, so a name added since then is reported and not loaded: that takes a restart by a person.
+ */
+function pluginDiagnostics(ctx: ToolContext): Diagnostic[] {
+  if (!ctx.plugins) return [];
+  const { names, trusted, diagnostics } = ctx.plugins;
+  const now = loadConfig(ctx.cwd).config.plugins;
+  const out = new Diagnostics();
+  const hint = trusted ? 'Ask the user to restart the aws-viz MCP server.' : 'Plugins run code. The user can turn them on by adding --plugins to the arguments of the aws-viz MCP server.';
+  for (const name of now.filter((n) => !names.includes(n))) {
+    out.add({ code: 'AVZ412', severity: 'warning', file: CONFIG_FILE_NAME, message: `Plugin '${name}' was not loaded, because ${trusted ? 'it was added to the config after the server started' : 'plugins are off'}.`, hint });
+  }
+  if (trusted) {
+    for (const name of names.filter((n) => !now.includes(n))) {
+      out.add({ code: 'AVZ412', severity: 'warning', file: CONFIG_FILE_NAME, message: `Plugin '${name}' is no longer in the config, but is in use until the server restarts.`, hint });
+    }
+  }
+  return [...diagnostics.filter((d) => now.some((n) => d.message.startsWith(`Plugin '${n}' `))).map((d) => (trusted ? d : { ...d, hint })), ...out.items];
+}
+
+/** Plans the project with the catalog of the server. Stateful removals are never allowed from here. */
 function planOf(ctx: ToolContext, args: Record<string, unknown>, diagramText?: Record<string, string>): Plan {
   const file = optionalString(args, 'path');
   const diagrams = file !== undefined ? [inside(ctx, file)] : diagramText ? Object.keys(diagramText) : undefined;
-  return planProject({ root: ctx.cwd, plugins: false, ...(diagrams ? { diagrams } : {}), ...(diagramText ? { diagramText } : {}) });
+  return planProject({ root: ctx.cwd, catalog: ctx.catalog, pluginDiagnostics: pluginDiagnostics(ctx), ...(diagrams ? { diagrams } : {}), ...(diagramText ? { diagramText } : {}) });
 }
 
 function diagnosticJson(d: Diagnostic): Record<string, unknown> {
@@ -331,7 +355,7 @@ export function createTools(catalog: Catalog = defaultCatalog()): Tool[] {
       title: 'Write the planned changes',
       write: true,
       description:
-        'Writes the files of a plan (template.yaml, handlers, lock file). Two steps, so that nothing is applied that nobody saw. First call it without `confirm_hash`: it only plans, and returns the plan and its `inputHash`. Show that plan to the user and ask them to approve it. Then call it again with `confirm_hash` set to that `inputHash`: it plans again, refuses if anything changed since ("files changed since the plan"), and otherwise writes. It never removes or replaces a resource that holds data (tables, buckets, queues): such a plan is refused and the user must run the aws-viz command line themselves. Plugins are never loaded.',
+        'Writes the files of a plan (template.yaml, handlers, lock file). Two steps, so that nothing is applied that nobody saw. First call it without `confirm_hash`: it only plans, and returns the plan and its `inputHash`. Show that plan to the user and ask them to approve it. Then call it again with `confirm_hash` set to that `inputHash`: it plans again, refuses if anything changed since ("files changed since the plan"), and otherwise writes. It never removes or replaces a resource that holds data (tables, buckets, queues): such a plan is refused and the user must run the aws-viz command line themselves.',
       inputSchema: schema({
         path: DIAGRAM_PATH,
         confirm_hash: { type: 'string', description: 'The inputHash of the plan the user approved. Leave out to get the plan without writing.' },

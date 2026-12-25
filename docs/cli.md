@@ -354,7 +354,7 @@ defaults that were not read from your account.
 Serve aws-viz to an AI assistant (Model Context Protocol, over stdio).
 
 ```text
-aws-viz mcp [--cwd <folder>] [--read-only]
+aws-viz mcp [--cwd <folder>] [--read-only] [--plugins]
 ```
 
 Starts a Model Context Protocol server on standard input and output, for assistants such as
@@ -362,24 +362,29 @@ Claude Code. The assistant can read the drawing rules, validate a diagram, see t
 estimate cost and simulate. It can write only what you approved: 'generate' returns the plan first
 and applies it only when called again with that plan's hash.
 
-The server never loads plugins, never touches a path outside the project folder, and never removes
-a resource that holds data: for that, run 'aws-viz generate --allow-remove <name>' yourself.
+The server never touches a path outside the project folder, and never removes a resource that holds
+data: for that, run 'aws-viz generate --allow-remove <name>' yourself.
+
+Plugins run code. With --plugins, those named in aws-viz.config.json are loaded once, when the server
+starts; the assistant cannot load others. Leave it out for projects you do not trust.
 
   --read-only   Offer no tool that writes files.
+  --plugins     Load the plugins named in the config.
 
 Example configuration (.mcp.json):
-  { "mcpServers": { "aws-viz": { "command": "npx", "args": ["-y", "@muazothman/aws-viz", "mcp"] } } }
+  { "mcpServers": { "aws-viz": { "command": "npx", "args": ["-y", "@muazothman/aws-viz", "mcp", "--plugins"] } } }
 
 | Option | Meaning |
 |---|---|
 | `--read-only` | Offer only the tools that read: no generate, no import_template. |
+| `--plugins` | Load the plugins named in the config, once, at the start. Plugins run code. |
 
 ## ci
 
 Report on a pull request: comment, HTML report and check result.
 
 ```text
-aws-viz ci report --base <git-ref> [diagram...] [--out <folder>] [--labels a,b] [--fail-on errors,stale,stateful-removal]
+aws-viz ci report --base <git-ref> [diagram...] [--out <folder>] [--labels a,b] [--fail-on errors,stale,stateful-removal] [--plugins]
 ```
 
 Compares the diagram in the working tree with the one at --base and writes three files into --out:
@@ -387,8 +392,9 @@ Compares the diagram in the working tree with the one at --base and writes three
   report.html  the whole report as one file that needs no network
   result.json  { conclusion, reasons, summary }
 It prints GitHub annotations for new findings and exits 1 when the check fails, otherwise 0.
-It only reads the project: nothing but the three files is written, and plugins are never loaded,
-so it is safe to run on a pull request from a fork.
+It only reads the project: nothing but the three files is written. Without --plugins it runs no code
+from the project, so it is safe on a pull request from a fork. With --plugins it runs the plugins as
+they are in the working tree, which means code from the pull request.
 
 | Option | Meaning |
 |---|---|
@@ -399,6 +405,7 @@ so it is safe to run on a pull request from a fork.
 | `--approval-label <name>` | Label that approves removing stateful resources. Default allow-remove; '<name>:<LogicalId>' approves one. |
 | `--run-url <url>` | Address of the workflow run, linked from the comment. Default: from the GITHUB_* variables. |
 | `--region <name>` | AWS region whose prices to use for the cost section. |
+| `--plugins` | Load the plugins named in the config. Plugins run code: not for pull requests from people you do not trust. |
 
 ## pipeline
 

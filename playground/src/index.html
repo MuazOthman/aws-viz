@@ -6,6 +6,7 @@
       After the page has loaded it can make no network connection: connect-src 'none' blocks fetch,
       XMLHttpRequest, WebSocket and sendBeacon, and nothing may be framed or submitted. Scripts, styles
       and images come from this site only. The examples are scripts of this site, loaded when chosen.
+      The one exception is blob:, for a plugin file that the person chooses from their own computer.
     -->
     <meta http-equiv="Content-Security-Policy" content="__CSP__" />
     <meta name="referrer" content="no-referrer" />
@@ -60,6 +61,15 @@
           <textarea id="config" rows="8" spellcheck="false" autocomplete="off" aria-describedby="config-status"></textarea>
           <button type="button" id="config-run">Apply config</button>
           <ul id="config-status" class="findings" aria-live="polite"></ul>
+        </details>
+
+        <details id="plugins">
+          <summary>Plugins</summary>
+          <p class="hint">A plugin adds AWS services, languages or targets. It is code and runs in this page: choose only files you trust.</p>
+          <button type="button" id="plugin-choose">Choose a plugin file</button>
+          <input type="file" id="plugin-file" accept=".js,.mjs,.cjs" multiple hidden />
+          <p id="plugin-error" class="notice error" role="alert" hidden></p>
+          <ul id="plugin-list" class="findings" aria-live="polite" aria-label="Loaded plugins"></ul>
         </details>
       </section>
 

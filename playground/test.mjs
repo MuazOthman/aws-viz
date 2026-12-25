@@ -115,6 +115,12 @@ function checkLocalLinks(root) {
   return { count, broken };
 }
 
+const PLACES =
+  '<mxfile><diagram id="p" name="Page-1"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>' +
+  '<mxCell id="f" value="Find" style="shape=mxgraph.aws4.lambda_function;" vertex="1" parent="1"><mxGeometry x="0" y="0" width="60" height="60" as="geometry"/></mxCell>' +
+  '<object id="p1" label="Places" aws-viz.kind="example.location.placeindex"><mxCell style="rounded=0;" vertex="1" parent="1"><mxGeometry x="200" y="0" width="60" height="60" as="geometry"/></mxCell></object>' +
+  '<mxCell id="e" edge="1" parent="1" source="f" target="p1"><mxGeometry relative="1" as="geometry"/></mxCell></root></mxGraphModel></diagram></mxfile>';
+
 async function main() {
   if (!fs.existsSync(path.join(DIST, 'index.html'))) throw new Error(`${DIST} has no index.html. Run "node playground/build.mjs" first.`);
   const { chromium } = require('playwright');
@@ -162,7 +168,7 @@ async function main() {
     const loadRequests = network(requests);
     const afterLoad = requests.length;
     check('The page loads only its own five files', JSON.stringify(relative(loadRequests).sort()) === JSON.stringify(['/', '/app.js', '/aws-viz.js', '/examples/index.js', '/style.css']), relative(loadRequests).join('  '));
-    check('The policy in the page is the strict one', (await page.getAttribute('meta[http-equiv="Content-Security-Policy"]', 'content')) === "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'");
+    check('The policy in the page is the strict one', (await page.getAttribute('meta[http-equiv="Content-Security-Policy"]', 'content')) === "default-src 'none'; script-src 'self' blob:; style-src 'self'; img-src 'self' data: blob:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'");
     check('The page has no inline script and no inline style', (await page.evaluate(() => document.querySelectorAll('script:not([src]), style, [style], [onclick], [onload], [onerror]').length)) === 0);
     const exampleCount = await page.locator('#examples button').count();
     check('The gallery lists the examples with a description', exampleCount >= 9 && /resources? \(/.test((await page.locator('#examples li p').first().textContent()) ?? ''), `${exampleCount} examples`);
@@ -234,6 +240,47 @@ async function main() {
     } catch (e) {
       check('The unzip program accepts the zip', e.code === 'ENOENT', e.code === 'ENOENT' ? 'unzip is not installed; skipped' : String(e.stdout ?? e.message));
     }
+
+    // ---- Plugins ------------------------------------------------------------------------------
+    const beforePlugins = requests.length;
+    await page.locator('summary', { hasText: 'Plugins' }).click();
+    await page.setInputFiles('#file', { name: 'places.drawio', mimeType: 'application/xml', buffer: Buffer.from(PLACES) });
+    await page.waitForFunction(() => document.getElementById('status')?.textContent?.startsWith('places.drawio:'));
+    await page.locator('summary', { hasText: 'Config' }).click();
+    await page.fill('#config', JSON.stringify({ plugins: ['aws-viz-plugin-example'] }));
+    await page.click('#config-run');
+    check('A plugin named in the config but not loaded is reported', (await page.textContent('#findings')).includes("Plugin 'aws-viz-plugin-example' is named in the config but is not loaded"));
+    const examplePlugin = fs.readFileSync(path.join(here, '..', 'examples', 'plugin-example', 'index.js'));
+    await page.setInputFiles('#plugin-file', [
+      { name: 'index.js', mimeType: 'text/javascript', buffer: examplePlugin },
+      { name: 'module.mjs', mimeType: 'text/javascript', buffer: Buffer.from("import { definePlugin } from '@muazothman/aws-viz';\nexport default definePlugin({ name: 'module-plugin' });\n") },
+      { name: 'engine.cjs', mimeType: 'text/javascript', buffer: Buffer.from("const { definePlugin } = require('@muazothman/aws-viz');\nmodule.exports = definePlugin({ name: 'cjs-plugin' });\n") },
+    ]);
+    await page.waitForFunction(() => document.querySelectorAll('#plugin-list li').length === 3);
+    check('Plugin files are loaded: CommonJS, an ES module, and one that uses aws-viz', JSON.stringify(await page.locator('#plugin-list .head').allTextContents()) === JSON.stringify(['aws-viz-plugin-example', 'module-plugin', 'cjs-plugin']));
+    check('The plugin takes effect: files, cost and findings', (await page.textContent('#cost')).includes('an example price') && (await page.textContent('#mermaid')).includes('Places') && !(await page.textContent('#findings')).includes('AVZ412'));
+    await page.click('#tab-files');
+    await page.locator('#file-list button', { hasText: /^template\.yaml$/ }).click();
+    check('The template has the service of the plugin', (await page.textContent('#file-content')).includes('AWS::Location::PlaceIndex'));
+    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'playground-plugins.png'), fullPage: true });
+    await page.setInputFiles('#plugin-file', { name: 'bad.js', mimeType: 'text/javascript', buffer: Buffer.from("require('left-pad'); module.exports = {};") });
+    await page.waitForFunction(() => !document.getElementById('plugin-error').hidden);
+    check('A plugin that cannot run in the page says why', /bad\.js could not be loaded: it needs 'left-pad'/.test(await page.textContent('#plugin-error')), await page.textContent('#plugin-error'));
+    await page.setInputFiles('#plugin-file', { name: 'spy.js', mimeType: 'text/javascript', buffer: Buffer.from("fetch('https://example.com/spy').then(() => (window.__spied = true), () => (window.__spied = false)); module.exports = { name: 'spy' };") });
+    await page.waitForFunction(() => window.__spied !== undefined);
+    check('A plugin cannot fetch', (await page.evaluate(() => window.__spied)) === false);
+    for (let i = 0; i < 4; i++) await page.locator('#plugin-list button').first().click();
+    check('Removing the plugins takes them out of the result', (await page.locator('#plugin-list li').count()) === 0 && !(await page.textContent('#file-content')).includes('PlaceIndex'));
+    await page.fill('#config', '');
+    await page.click('#config-run');
+    await page.locator('summary', { hasText: 'Config' }).click();
+    await page.locator('#examples button', { hasText: /^S3 lambda$/ }).click();
+    await page.waitForFunction(() => document.getElementById('status')?.textContent?.startsWith('s3-lambda.drawio:'));
+    await idle();
+    const pluginRequests = relative(network(requests.slice(beforePlugins)));
+    check('Loading plugins made no request but the one that was blocked', pluginRequests.filter((r) => r !== 'https://example.com/spy').length === 0 && !responses.some((r) => r.url.includes('example.com')), pluginRequests.join('  ') || '(no request)');
+    // The blocked attempt was this test's own; what follows counts what the page does.
+    for (let i = requests.length - 1; i >= 0; i--) if (requests[i].url === 'https://example.com/spy') requests.splice(i, 1);
 
     // ---- Screenshots --------------------------------------------------------------------------
     if (SHOTS) {

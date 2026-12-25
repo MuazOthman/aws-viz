@@ -1,4 +1,5 @@
 import { BUCKET, BUS, ENDPOINT, FUNCTION, QUEUE, TABLE, TOPIC } from '../kinds/aws/helpers';
+import { hookError } from '../kinds/hooks';
 import { compareStrings, deepEqual, isPlainObject } from '../util';
 import { findPolicyConnections, findStrongConnections, findWeakConnections } from './connections';
 import { asList, ImportState, pointer, referencesIn } from './state';
@@ -157,6 +158,20 @@ const RECOVER: Record<string, (s: ImportState, r: RawResource) => Record<string,
   [BUS]: () => ({}),
 };
 
+/** Settings of a shape: from the definition of its kind, or else the built-in reader. */
+function settingsFor(s: ImportState, r: RawResource, kind: string): Record<string, string> {
+  const hook = s.catalog.kind(kind)?.import;
+  if (!hook?.settings) return RECOVER[kind]?.(s, r) ?? {};
+  try {
+    const out = new Settings(s, r.id);
+    for (const [key, value] of Object.entries(hook.settings({ id: r.id, type: r.type, properties: r.properties }))) out.set(key, value, `The setting '${key}'`);
+    return out.values;
+  } catch (e) {
+    s.notImported(`The settings of '${r.id}' were not read, because the plugin that adds its kind failed: ${hookError(e)}.`);
+    return {};
+  }
+}
+
 /** A queue written by the `dlq=true` setting: `<Queue>DLQ`, nothing but retention, used by nothing else. */
 function foldDeadLetterQueues(s: ImportState): void {
   const uses = new Map<string, number>();
@@ -223,7 +238,7 @@ export function importTemplate(template: unknown, options: ImportOptions): Impor
       kind,
       label: r.id,
       cfnType: r.type,
-      properties: RECOVER[kind]?.(s, r) ?? {},
+      properties: settingsFor(s, r, kind),
       managed: true,
       folded: [],
       pointer: pointer('Resources', r.id),

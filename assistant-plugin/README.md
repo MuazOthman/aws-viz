@@ -14,7 +14,7 @@ the checking:
 | File | What it does |
 |---|---|
 | `.claude-plugin/plugin.json` | Names the plugin |
-| `.mcp.json` | Starts the aws-viz MCP server: `npx -y @muazothman/aws-viz mcp` |
+| `.mcp.json` | Starts the aws-viz MCP server: `npx -y @muazothman/aws-viz mcp --plugins` |
 | `commands/design.md` | `/aws-viz:design <request>`: draw, validate, fix, show the plan, ask |
 | `commands/review.md` | `/aws-viz:review`: security, reliability, cost and clarity findings |
 | `commands/explain.md` | `/aws-viz:explain`: plain-language description; follow an event or a failure |
@@ -30,7 +30,7 @@ claude --plugin-dir ./assistant-plugin
 Or add only the server to a project, in `.mcp.json`:
 
 ```json
-{ "mcpServers": { "aws-viz": { "command": "npx", "args": ["-y", "@muazothman/aws-viz", "mcp"] } } }
+{ "mcpServers": { "aws-viz": { "command": "npx", "args": ["-y", "@muazothman/aws-viz", "mcp", "--plugins"] } } }
 ```
 
 The server works in the folder it is started in. Use `--cwd <folder>` for another one, and
@@ -50,8 +50,16 @@ Writing: `generate`, `import_template`.
 - **Remove data.** A plan that removes or replaces a table, bucket, queue or other resource that
   holds data is refused. Run `aws-viz generate --allow-remove <name>` yourself if you mean it.
 - **Leave the project folder.** Every path is checked, including through symbolic links.
-- **Run plugins.** aws-viz plugins named in `aws-viz.config.json` are code, and the server never loads them.
+- **Load a plugin that you did not start it with.** See below.
 - **Deploy.** It writes files. `sam build` and `sam deploy` stay with you.
+
+## aws-viz plugins
+
+aws-viz plugins named in `aws-viz.config.json` are code from the project. With `--plugins`, which is in the
+configuration above, the server loads them once, when it starts, with your permissions. Claude Code asks
+whether you trust a folder before it starts anything in it: say no to a project you don't trust, or take
+`--plugins` out of the arguments. An assistant can edit the config, but a plugin it adds is reported and
+not loaded until you restart the server.
 
 Simulation, review and cost results are models and estimates built from the diagram. They do not run
 your code and read nothing from your AWS account.

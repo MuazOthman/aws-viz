@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import { formatDiagnostics } from '../../core/diagnostics';
 import { defaultCatalog } from '../../core/kinds';
 import {
   DEFAULT_LIVE_MINUTES,
@@ -116,7 +117,9 @@ export function liveCommands(deps: LiveDeps = {}): Command[] {
       const awsOptions = { ...(deps.run ? { run: deps.run } : {}), ...(text(ctx.flags['region']) ? { region: text(ctx.flags['region'])! } : {}), ...(text(ctx.flags['profile']) ? { profile: text(ctx.flags['profile'])! } : {}), now };
 
       const loaded = loadConfig(ctx.cwd);
-      const catalog = defaultCatalog(loadPlugins(ctx.cwd, loaded.config.plugins, ctx.flags['plugins'] === true).plugins);
+      const plugins = loadPlugins(ctx.cwd, loaded.config.plugins, ctx.flags['plugins'] === true);
+      if (plugins.diagnostics.length > 0) ctx.err(`${formatDiagnostics(plugins.diagnostics)}\n`);
+      const catalog = defaultCatalog(plugins.plugins);
       const plan = planProject({ root: ctx.cwd, catalog, ...(ctx.args.length > 0 ? { diagrams: ctx.args } : {}) });
       const model = plan.model;
       const order = pageOrder(plan.changeSet.summary.diagrams.map((file) => ({ file, text: readDiagram(resolveInside(ctx.cwd, file)) })));
@@ -125,7 +128,7 @@ export function liveCommands(deps: LiveDeps = {}): Command[] {
 
       // What is asked decides where the answer is kept: the same question within a minute is not asked twice.
       const estimate = estimateMetricCount(model, catalog);
-      const question = { region: awsOptions.region ?? '', profile: awsOptions.profile ?? '', minutes, spend: wantSpend, trace: traceId ?? '', shapes: model.resources.map((r) => `${r.kind} ${r.logicalId}`) };
+      const question = { region: awsOptions.region ?? '', profile: awsOptions.profile ?? '', minutes, spend: wantSpend, trace: traceId ?? '', metrics: estimate, shapes: model.resources.map((r) => `${r.kind} ${r.logicalId}`) };
       const cacheFile = liveCacheFile(stack, question, deps.cacheDir);
       const maxAge = watch !== undefined ? Math.min(LIVE_CACHE_SECONDS, watch) : LIVE_CACHE_SECONDS;
       const useCache = ctx.flags['no-cache'] !== true;
@@ -161,12 +164,13 @@ export function liveCommands(deps: LiveDeps = {}): Command[] {
           if (traceId !== undefined) entry.trace = await getTrace(traceId, awsOptions);
           if (useCache) writeLiveCache(cacheFile, entry);
         }
-        const queries = metricQueries(model, catalog, entry.physicalIds, { minutes });
-        const notes = [...entry.notes];
+        const problems: string[] = [];
+        const queries = metricQueries(model, catalog, entry.physicalIds, { minutes, problems });
+        const notes = [...entry.notes, ...problems];
         const missing = model.resources.filter((r) => catalog.kind(r.kind)?.cfnTypes !== undefined && r.kind !== 'aws.apigateway.endpoint' && !r.settings['external'] && !Object.prototype.hasOwnProperty.call(entry!.physicalIds, r.logicalId));
         if (missing.length > 0) notes.push(`Not found in the stack under their logical ID, so without numbers: ${missing.map((r) => r.label).join(', ')}. Deploy the diagram, or check the stack name.`);
         if (fromCache) notes.push(`These are the results read ${shortSeconds((at.getTime() - Date.parse(entry.fetchedAt)) / 1000)} ago; AWS was not asked again. Pass --no-cache to ask now.`);
-        const snapshot = summarise(model, entry.results, { now: at.toISOString(), minutes, stack, queries, notes, ...(entry.spend ? { spend: entry.spend } : {}) });
+        const snapshot = summarise(model, entry.results, { now: at.toISOString(), minutes, stack, queries, catalog, notes, ...(entry.spend ? { spend: entry.spend } : {}) });
         const trace: TracePath | undefined = traceId !== undefined ? tracePath(model, entry.physicalIds, entry.trace, traceId) : undefined;
         if (outPath !== undefined) fs.writeFileSync(outPath, renderLiveHtml(model, snapshot, { catalog, pageOrder: order, ...(trace ? { trace } : {}), ...(watch !== undefined ? { refreshSeconds: watch } : {}) }));
         if (json) ctx.out(JSON.stringify(trace ? { ...snapshot, trace } : snapshot, null, watch !== undefined ? undefined : 2) + '\n');

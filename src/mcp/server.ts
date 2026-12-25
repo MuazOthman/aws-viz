@@ -1,16 +1,20 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as readline from 'readline';
-import { defaultCatalog } from '../core/kinds';
+import { Writable } from 'stream';
 import type { Catalog } from '../core/kinds';
 import { isPlainObject } from '../core/util';
+import { loadCatalog } from '../node/project';
 import { createTools, runTool, Tool, ToolContext } from './tools';
 
 /**
  * A Model Context Protocol server for aws-viz: JSON-RPC 2.0 over stdio, one message per line.
  * `handle` is pure (a message in, a response or nothing out); `runStdio` is the thin loop around it.
  *
- * What the server will not do, whatever it is asked: load plugins, touch a path outside the project
+ * Plugins are loaded once, when the server starts, and only if it was started with `plugins`. No tool can
+ * turn them on or load another one.
+ *
+ * What the server will not do, whatever it is asked: load a plugin later, touch a path outside the project
  * folder, apply a plan that was not returned first, or remove a resource that holds data.
  */
 
@@ -33,6 +37,9 @@ export interface ServerOptions {
   cwd: string;
   /** Hide and refuse the tools that write files. */
   readOnly?: boolean;
+  /** Load the plugins named in the config, now. They run code. */
+  plugins?: boolean;
+  /** Use this catalog and load nothing. */
   catalog?: Catalog;
   version?: string;
 }
@@ -58,12 +65,15 @@ export const INSTRUCTIONS =
   'Simulation, cost and review results are models and estimates built from the diagram: they do not run the user\'s code or read their AWS account.';
 
 export function createServer(options: ServerOptions): ServerContext {
-  const catalog = options.catalog ?? defaultCatalog();
+  const cwd = fs.realpathSync(path.resolve(options.cwd));
+  const loaded = options.catalog ? undefined : loadCatalog(cwd, options.plugins === true);
+  const catalog = options.catalog ?? loaded!.catalog;
   const readOnly = options.readOnly === true;
   return {
-    cwd: fs.realpathSync(path.resolve(options.cwd)),
+    cwd,
     readOnly,
     catalog,
+    ...(loaded ? { plugins: loaded } : {}),
     version: options.version ?? packageVersion(),
     tools: createTools(catalog).filter((t) => !readOnly || !t.write),
   };
@@ -156,6 +166,26 @@ export function handleLine(line: string, ctx: ServerContext): string | undefined
   }
   const response = handle(message, ctx);
   return response ? JSON.stringify(response) : undefined;
+}
+
+/**
+ * Starts a server on standard input and output and serves until the input ends. A plugin that prints
+ * would break the protocol, so from here on everything else that is written to standard output goes to
+ * standard error.
+ */
+export async function serveStdio(options: ServerOptions): Promise<void> {
+  const write = process.stdout.write;
+  const output = new Writable({
+    write: (chunk, encoding, done) => void write.call(process.stdout, chunk, encoding, done),
+  });
+  process.stdout.write = ((...args: Parameters<typeof write>) => process.stderr.write(...args)) as typeof write;
+  try {
+    const ctx = createServer(options);
+    for (const d of ctx.plugins?.trusted ? ctx.plugins.diagnostics : []) process.stderr.write(`aws-viz: ${d.message}\n`);
+    await runStdio(ctx, process.stdin, output);
+  } finally {
+    process.stdout.write = write;
+  }
 }
 
 /**

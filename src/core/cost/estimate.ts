@@ -9,11 +9,13 @@
  * Pure and deterministic: the same model, region and price data always give the same estimate.
  */
 import { BUCKET, BUS, CLIENT, DEFAULT_MEMORY, ENDPOINT, FUNCTION, QUEUE, SCHEDULE, TABLE, TOPIC } from '../kinds/aws/helpers';
+import { hookError } from '../kinds/hooks';
+import type { CostHookContext, KindCost } from '../kinds/hooks';
 import type { Catalog } from '../kinds/registry';
 import type { AppModel, Connection, Diagnostic, Resource } from '../model';
 import { compareStrings, nearest } from '../util';
 import { loadPrices, missingPrices, PriceData, RegionPrices, UNVERIFIED_PRICES_WARNING } from './prices';
-import { COST_USAGE, HOURS_PER_MONTH, parseUsage, usageSpec } from './usage';
+import { HOURS_PER_MONTH, parseUsage, usageOf, usageSpec } from './usage';
 
 export const DEFAULT_COST_REGION = 'us-east-1';
 
@@ -21,6 +23,7 @@ export const DEFAULT_COST_REGION = 'us-east-1';
 export const COST_CODES = {
   AVZ701: { severity: 'warning', meaning: 'Usage value for the cost estimate could not be read' },
   AVZ702: { severity: 'warning', meaning: 'Usage name is not known for this kind' },
+  AVZ703: { severity: 'warning', meaning: 'A plugin could not work out a cost' },
 } as const;
 
 export interface CostRow {
@@ -162,14 +165,14 @@ export function estimateCost(model: AppModel, options: CostOptions): CostEstimat
     const values: Record<string, number> = {};
     usage.set(r.id, values);
     if (typeof given !== 'object' || given === null) continue;
-    const specs = COST_USAGE[r.kind];
+    const specs = usageOf(r.kind, catalog);
     for (const key of Object.keys(given as Record<string, unknown>).sort()) {
       const raw = (given as Record<string, unknown>)[key];
       if (!specs) {
         diagnostics.push({ code: 'AVZ702', severity: 'warning', message: `cost.${key} on ${name(r)} is not used: aws-viz has no price model for this kind of resource.`, shapes: r.shapes });
         continue;
       }
-      const spec = usageSpec(r.kind, key);
+      const spec = usageSpec(r.kind, key, catalog);
       if (!spec) {
         const names = specs.map((s) => s.name);
         const guess = nearest(key, [...names, ...specs.flatMap((s) => s.aliases ?? [])]);
@@ -191,7 +194,12 @@ export function estimateCost(model: AppModel, options: CostOptions): CostEstimat
     }
   }
   const own = (r: Resource, metric: string): number | undefined => usage.get(r.id)?.[metric];
-  const spec = (r: Resource, metric: string) => usageSpec(r.kind, metric);
+  const spec = (r: Resource, metric: string) => usageSpec(r.kind, metric, catalog);
+
+  /** Says once that something a plugin was asked for could not be used. */
+  const problem = (what: string, on: Resource) => {
+    if (!diagnostics.some((d) => d.code === 'AVZ703' && d.message === what)) diagnostics.push({ code: 'AVZ703', severity: 'warning', message: what, hint: 'This comes from a plugin. Report it to its author.', shapes: on.shapes });
+  };
 
   // ---- How usage flows along arrows ------------------------------------------------------------
   const batchOf = (c: Connection) => (typeof c.options['batch'] === 'number' && c.options['batch'] > 0 ? c.options['batch'] : 10);
@@ -201,6 +209,20 @@ export function estimateCost(model: AppModel, options: CostOptions): CostEstimat
   function feed(c: Connection, to: Resource, metric: string): Feed | undefined {
     const from = byId.get(c.from)!;
     const one = (fromMetric: string, how: string, divide = 1): Feed => ({ connection: c, from, fromMetric, divide, how });
+    const hook = catalog.rule(from.kind, to.kind)?.cost;
+    if (hook) {
+      try {
+        const f = hook.feeds(c, from, to).find((x) => x.metric === metric);
+        if (!f) return undefined;
+        const times = f.times ?? 1;
+        if (!spec(from, f.from)) throw new Error(`'${f.from}' is not a usage name of ${name(from)}`);
+        if (!Number.isFinite(times) || times <= 0) throw new Error(`times is ${times}, not a number above 0`);
+        return one(f.from, f.how ?? (times === 1 ? `one for each of the ${f.from} of ${name(from)}` : `${formatCount(times)} for each of the ${f.from} of ${name(from)}`), 1 / times);
+      } catch (e) {
+        problem(`The usage carried by the arrow from ${name(from)} to ${name(to)} could not be worked out, so it is not counted: ${hookError(e)}.`, to);
+        return undefined;
+      }
+    }
     const filtered = Object.keys(c.filters).length > 0 ? ', ignoring its filter' : '';
     if (to.kind === FUNCTION && metric === 'requests') {
       if (from.kind === ENDPOINT) {
@@ -487,15 +509,63 @@ export function estimateCost(model: AppModel, options: CostOptions): CostEstimat
     },
   };
 
+  /** A price model from the catalog. Undefined, with a diagnostic, when it could not be used. */
+  function fromCatalog(r: Resource, cost: KindCost): Result | string | undefined {
+    const ctx: CostHookContext = { region, prices: p, hoursPerMonth: HOURS_PER_MONTH, resource: (id) => byId.get(id)!, incoming, outgoing };
+    try {
+      const answer = cost.estimate(r, ctx);
+      if (typeof answer === 'string') return answer;
+      const used = new Map<string, Volume>();
+      const excluded = [...(answer.excluded ?? [])];
+      const read = (wanted: string): Volume => {
+        const s = spec(r, wanted);
+        if (!s) throw new Error(`'${wanted}' is not one of its usage names`);
+        const done = used.get(s.name);
+        if (done) return done;
+        const fixed = (n: number, note: string): Volume => ({ v: [n, n, n], basis: 'usage', note });
+        const given = own(r, s.name);
+        const text = (n: number) => (s.type === 'size' ? formatSize(n) : s.type === 'duration' ? `${n} ms` : s.type === 'storage' ? `${formatCount(n)} GB` : `${formatCount(n)} a month`);
+        let value: Volume;
+        if (s.type === 'rate') {
+          value = given === undefined && !s.levels && s.default !== undefined && feeds(r, s.name).length === 0 ? fixed(s.default, `${text(s.default)} (assumed: set cost.${s.name})`) : vol(r, s.name);
+        } else if (given !== undefined) value = fixed(given, `${text(given)} (cost.${s.name})`);
+        else if (s.default !== undefined) value = fixed(s.default, `${text(s.default)} (assumed: set cost.${s.name})`);
+        else if (s.levels) value = { v: [...s.levels], basis: 'range', note: `${s.levels.map(text).join(' / ')}: cost.${s.name} is not set, so low, medium and high are shown` };
+        else {
+          value = fixed(0, `not set, so it is not counted (cost.${s.name})`);
+          excluded.push(`${s.name}: set cost.${s.name} to include it`);
+        }
+        used.set(s.name, value);
+        return value;
+      };
+      const usdAt = each((i) => answer.usd((wanted) => read(wanted).v[i]));
+      if (!usdAt.every((n) => Number.isFinite(n) && n >= 0)) throw new Error(`the price model gave ${usdAt.join(', ')}`);
+      return {
+        cost: usdAt,
+        basis: basisOf(...used.values()),
+        assumptions: [...[...used].map(([key, u]) => `${key[0].toUpperCase()}${key.slice(1)}: ${u.note}.`), ...(answer.assumptions ?? []), `Prices from a plugin, not checked by aws-viz: ${cost.priceSource}`],
+        excluded,
+      };
+    } catch (e) {
+      problem(`The cost of ${name(r)} could not be worked out: ${hookError(e)}.`, r);
+      return undefined;
+    }
+  }
+
   // ---- Rows ------------------------------------------------------------------------------------
   const rows: CostRow[] = resources.map((r) => {
     const base = { resourceId: r.id, logicalId: r.logicalId, label: r.label, kind: r.kind };
+    const hook = catalog.kind(r.kind)?.cost;
     const model = Object.prototype.hasOwnProperty.call(models, r.kind) ? models[r.kind] : undefined;
-    if (!model) {
+    const priced = hook ? fromCatalog(r, hook) : undefined;
+    if (hook && (priced === undefined || typeof priced === 'string')) {
+      return { ...base, estimated: false, low: 0, medium: 0, high: 0, basis: 'none' as const, assumptions: [`Not estimated: ${typeof priced === 'string' ? priced.replace(/\.$/, '') : 'the price model of the plugin failed'}. It is not in the total.`] };
+    }
+    if (!hook && !model) {
       const title = catalog.kind(r.kind)?.title ?? r.kind;
       return { ...base, estimated: false, low: 0, medium: 0, high: 0, basis: 'none' as const, assumptions: [`Not estimated: aws-viz has no price model for ${title} yet. It is not in the total.`] };
     }
-    const result = model(r);
+    const result = hook ? (priced as Result) : model!(r);
     const assumptions = [...result.assumptions];
     if (typeof r.settings['external'] === 'string') assumptions.push('This resource already exists (external), so the charge may be on another bill.');
     return {
@@ -513,6 +583,8 @@ export function estimateCost(model: AppModel, options: CostOptions): CostEstimat
   const sum = (pick: (r: CostRow) => number) => round(rows.filter((r) => r.estimated).reduce((total, r) => total + pick(r), 0));
   const warnings: string[] = [];
   if (!data.verified || data.source === 'manual') warnings.push(UNVERIFIED_PRICES_WARNING);
+  const fromPlugins = rows.filter((r) => r.estimated && catalog.kind(r.kind)?.cost).map((r) => r.label);
+  if (fromPlugins.length > 0) warnings.push(`Prices from plugins, which aws-viz has not checked, are used for: ${fromPlugins.join(', ')}.`);
   return {
     region,
     priceDate: data.date,

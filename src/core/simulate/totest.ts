@@ -50,6 +50,7 @@ const text = (v: unknown): string => (typeof v === 'string' ? v : JSON.stringify
 export function eventForStep(step: WalkStep): unknown {
   const key = step.trigger ?? 'invoke';
   const known = isPlainObject(step.event) ? step.event : {};
+  if (step.sample) return clone(Object.keys(known).length > 0 ? known : step.sample);
   const sample = clone(SAMPLE_EVENTS[key] ?? {}) as Record<string, unknown>;
   const record = (): Record<string, unknown> => ((sample['Records'] as Array<Record<string, unknown>> | undefined) ?? [{}])[0];
   const str = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined);

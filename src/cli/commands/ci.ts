@@ -2,14 +2,14 @@ import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { diffModels, formatModelDiff } from '../../core/diff';
-import { defaultCatalog } from '../../core/kinds';
+import type { Catalog } from '../../core/kinds';
 import type { AppModel, Diagnostic } from '../../core/model';
 import { extractDrawioFromPng } from '../../core/parser/drawio';
 import { changeSetFromModels, pageOrder, renderHtmlReport } from '../../core/render';
 import type { HtmlReportInput } from '../../core/render';
 import { annotations, buildPrComment, decideCheck, DEFAULT_APPROVAL_LABEL, DEFAULT_FAIL_ON, FAIL_ON, formatAnnotations, logLine, parseFailOn, safeUrl, splitFindings, summarise } from '../../core/report';
 import { review } from '../../core/review';
-import { loadConfig, planProject, ProjectError, readDiagram, resolveInside } from '../../node/project';
+import { loadCatalog, loadConfig, planProject, ProjectError, readDiagram, resolveInside } from '../../node/project';
 import { Command, EXIT, list } from '../command';
 
 const EMPTY_DIAGRAM = '<mxfile><diagram id="empty" name="Page-1"><mxGraphModel><root/></mxGraphModel></diagram></mxfile>';
@@ -39,7 +39,7 @@ function readLabels(value: string | boolean | string[] | undefined): string[] {
 }
 
 /** The cost module is loaded when it is there; the report is complete without it. */
-function costFor(model: AppModel, before: AppModel, env: NodeJS.ProcessEnv, wantedRegion: string | undefined): { markdown?: string; html?: HtmlReportInput['cost']; note?: string } {
+function costFor(model: AppModel, before: AppModel, catalog: Catalog, env: NodeJS.ProcessEnv, wantedRegion: string | undefined): { markdown?: string; html?: HtmlReportInput['cost']; note?: string } {
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const cost = require('../../core/cost') as typeof import('../../core/cost');
@@ -47,7 +47,6 @@ function costFor(model: AppModel, before: AppModel, env: NodeJS.ProcessEnv, want
     const has = (r: string | undefined): r is string => r !== undefined && Object.prototype.hasOwnProperty.call(prices.regions, r);
     const fromEnv = env['AWS_REGION'] || env['AWS_DEFAULT_REGION'];
     const region = has(wantedRegion) ? wantedRegion : has(fromEnv) ? fromEnv : cost.DEFAULT_COST_REGION;
-    const catalog = defaultCatalog();
     const now = cost.estimateCost(model, { region, catalog, prices });
     const earlier = cost.estimateCost(before, { region, catalog, prices });
     const range = now.totals.low !== now.totals.high;
@@ -75,7 +74,7 @@ function costFor(model: AppModel, before: AppModel, env: NodeJS.ProcessEnv, want
 const report: Command = {
   name: 'ci',
   summary: 'Report on a pull request: comment, HTML report and check result',
-  usage: 'aws-viz ci report --base <git-ref> [diagram...] [--out <folder>] [--labels a,b] [--fail-on errors,stale,stateful-removal]',
+  usage: 'aws-viz ci report --base <git-ref> [diagram...] [--out <folder>] [--labels a,b] [--fail-on errors,stale,stateful-removal] [--plugins]',
   flags: {
     base: { type: 'string', value: 'git-ref', doc: 'The commit, branch or tag the pull request is compared with.' },
     out: { type: 'string', value: 'folder', doc: `Folder in the project for comment.md, report.html and result.json. Default ${DEFAULT_OUT}.` },
@@ -84,6 +83,7 @@ const report: Command = {
     'approval-label': { type: 'string', value: 'name', doc: `Label that approves removing stateful resources. Default ${DEFAULT_APPROVAL_LABEL}; '<name>:<LogicalId>' approves one.` },
     'run-url': { type: 'string', value: 'url', doc: 'Address of the workflow run, linked from the comment. Default: from the GITHUB_* variables.' },
     region: { type: 'string', value: 'name', doc: 'AWS region whose prices to use for the cost section.' },
+    plugins: { type: 'boolean', doc: 'Load the plugins named in the config. Plugins run code: not for pull requests from people you do not trust.' },
   },
   help:
     'Compares the diagram in the working tree with the one at --base and writes three files into --out:\n' +
@@ -91,8 +91,9 @@ const report: Command = {
     '  report.html  the whole report as one file that needs no network\n' +
     '  result.json  { conclusion, reasons, summary }\n' +
     'It prints GitHub annotations for new findings and exits 1 when the check fails, otherwise 0.\n' +
-    'It only reads the project: nothing but the three files is written, and plugins are never loaded,\n' +
-    'so it is safe to run on a pull request from a fork.',
+    'It only reads the project: nothing but the three files is written. Without --plugins it runs no code\n' +
+    'from the project, so it is safe on a pull request from a fork. With --plugins it runs the plugins as\n' +
+    'they are in the working tree, which means code from the pull request.',
   run(ctx) {
     if (ctx.args[0] !== 'report') {
       ctx.err(`Usage: ${report.usage}\n`);
@@ -134,9 +135,10 @@ const report: Command = {
     }
     const pathPrefix = prefix.out.toString('utf-8').trim();
 
-    // ---- The diagram now and at the base. Plugins are code from the pull request: never loaded.
+    // ---- The diagram now and at the base. Plugins are code from the pull request: loaded once, and only when asked.
+    const { catalog, diagnostics: pluginDiagnostics } = loadCatalog(ctx.cwd, ctx.flags['plugins'] === true);
     const diagramArgs = ctx.args.slice(1);
-    const after = planProject({ root: ctx.cwd, ...(diagramArgs.length > 0 ? { diagrams: diagramArgs } : {}), plugins: false });
+    const after = planProject({ root: ctx.cwd, ...(diagramArgs.length > 0 ? { diagrams: diagramArgs } : {}), catalog, pluginDiagnostics });
     const diagrams = after.changeSet.summary.diagrams;
     const diagramText: Record<string, string> = {};
     for (const file of diagrams) {
@@ -146,8 +148,7 @@ const report: Command = {
       if (shown.ok) text = file.toLowerCase().endsWith('.png') ? extractDrawioFromPng(new Uint8Array(shown.out)) ?? EMPTY_DIAGRAM : shown.out.toString('utf-8');
       diagramText[file] = text;
     }
-    const before = planProject({ root: ctx.cwd, diagrams, diagramText, plugins: false });
-    const catalog = defaultCatalog();
+    const before = planProject({ root: ctx.cwd, diagrams, diagramText, catalog, pluginDiagnostics: pluginDiagnostics.filter((d) => d.severity !== 'error') });
     const config = loadConfig(ctx.cwd).config;
     const changeSet = changeSetFromModels(before.model, after.model, catalog);
 
@@ -162,7 +163,7 @@ const report: Command = {
     const env = ctx.env;
     const fromEnv = env['GITHUB_SERVER_URL'] && env['GITHUB_REPOSITORY'] && env['GITHUB_RUN_ID'] ? `${env['GITHUB_SERVER_URL']}/${env['GITHUB_REPOSITORY']}/actions/runs/${env['GITHUB_RUN_ID']}` : undefined;
     const runUrl = safeUrl(typeof ctx.flags['run-url'] === 'string' ? ctx.flags['run-url'] : fromEnv);
-    const cost = costFor(after.model, before.model, env, typeof ctx.flags['region'] === 'string' ? ctx.flags['region'] : undefined);
+    const cost = costFor(after.model, before.model, catalog, env, typeof ctx.flags['region'] === 'string' ? ctx.flags['region'] : undefined);
     const planText = `${diagrams.join(', ')} compared with ${ref}\n\n${formatModelDiff(diffModels(before.model, after.model), before.model, after.model, catalog)}`;
 
     const parts = { model: after.model, before: before.model, changeSet, review: findings, reviewBefore: findingsBefore, pendingFiles };

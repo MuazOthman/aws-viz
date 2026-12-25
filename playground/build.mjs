@@ -11,7 +11,10 @@
  * The build FAILS when the engine or the page needs a Node.js built-in module or global. That failure
  * is the check that everything reachable from src/browser.ts is pure.
  *
- * Usage: node playground/build.mjs [--out <folder>] [--no-docs] [--quiet]
+ * Plugins given with --plugin (a file or an installed package, repeatable) become part of app.js and are
+ * loaded in every visit. They must run in a browser, like the engine. The public playground has none.
+ *
+ * Usage: node playground/build.mjs [--out <folder>] [--plugin <file or package>]... [--no-docs] [--quiet]
  */
 import { builtinModules } from 'node:module';
 import { createRequire } from 'node:module';
@@ -29,7 +32,9 @@ const esbuild = require('esbuild');
  * The policy of the playground page.
  *
  *   default-src 'none'          nothing is allowed unless a line below allows it
- *   script-src 'self'           the page's two scripts and the example modules; no inline script, no eval
+ *   script-src 'self' blob:     the page's two scripts and the example modules; no inline script, no eval.
+ *                               blob: is for a plugin file the person chooses; only script that already runs can
+ *                               make such an address, so text from a diagram can't
  *   style-src 'self'            one style sheet; no inline style
  *   img-src 'self' data: blob:  the diagram is shown as an <img> with a blob: address; data: is the empty icon
  *   connect-src 'none'          no fetch, XMLHttpRequest, WebSocket, EventSource or sendBeacon, to any address
@@ -40,7 +45,7 @@ const esbuild = require('esbuild');
  * Because of connect-src 'none', an example is loaded as a module of this site (script-src 'self') when it
  * is chosen: a GET of a static file, which carries nothing from the page.
  */
-export const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'";
+export const CSP = "default-src 'none'; script-src 'self' blob:; style-src 'self'; img-src 'self' data: blob:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'";
 
 /** Browsers the bundles are written for. */
 const TARGET = ['es2020'];
@@ -118,7 +123,7 @@ function checkGlobals(text) {
  * Bundles one entry point for the browser and checks that the result is pure.
  * `externals` maps an import name to the path the browser loads instead.
  */
-export async function bundle({ entry, outfile, externals = {}, forbidInputs = [] }) {
+export async function bundle({ entry, outfile, externals = {}, forbidInputs = [], extraPlugins = [] }) {
   const found = [];
   const base = {
     absWorkingDir: ROOT,
@@ -135,6 +140,7 @@ export async function bundle({ entry, outfile, externals = {}, forbidInputs = []
     tsconfigRaw: '{}',
     plugins: [
       noNodeBuiltins(found),
+      ...extraPlugins,
       {
         name: 'externals',
         setup(build) {
@@ -155,7 +161,8 @@ export async function bundle({ entry, outfile, externals = {}, forbidInputs = []
   const problems = [];
   const globals = checkGlobals(checkText);
   problems.push(...globals.problems);
-  if (/\b__require\b/.test(checkText) || checkText.includes('Dynamic require of')) problems.push('The bundle calls require() at run time, which a browser does not have.');
+  // esbuild's wrapper of a CommonJS file is itself called __require; it asks for nothing at run time.
+  if (/\b__require\b/.test(checkText.replace(/=> function __require\(\)/g, '')) || checkText.includes('Dynamic require of')) problems.push('The bundle calls require() at run time, which a browser does not have.');
   const inputs = Object.keys(check.metafile.inputs);
   for (const input of inputs) {
     const hit = forbidInputs.find((f) => input === f || input.startsWith(`${f}/`));
@@ -180,6 +187,34 @@ export async function bundle({ entry, outfile, externals = {}, forbidInputs = []
 /** The engine as one browser module. */
 export function bundleEngine(outfile) {
   return bundle({ entry: 'src/browser.ts', outfile, forbidInputs: ['src/node', 'src/cli', 'src/mcp', 'src/legacy.ts', 'src/index.ts', 'src/testing.ts'] });
+}
+
+/**
+ * Gives the page the module 'aws-viz-plugins', with the plugins of the build, and gives those plugins the
+ * page's own engine when they import aws-viz.
+ */
+function pagePlugins(wanted, engineFile) {
+  const fromHere = createRequire(path.join(process.cwd(), 'package.json'));
+  const files = wanted.map((name) => {
+    const local = path.resolve(process.cwd(), name);
+    try {
+      return { name, file: fromHere.resolve(fs.existsSync(local) ? local : name) };
+    } catch (e) {
+      throw new Error(`The plugin '${name}' was not found: ${e.message.split('\n')[0]}`);
+    }
+  });
+  return {
+    name: 'page-plugins',
+    setup(build) {
+      build.onResolve({ filter: /^aws-viz-plugins$/ }, (args) => ({ path: args.path, namespace: 'page-plugins' }));
+      build.onLoad({ filter: /.*/, namespace: 'page-plugins' }, () => ({
+        resolveDir: ROOT,
+        contents: `${files.map((f, i) => `import * as p${i} from ${JSON.stringify(f.file)};`).join('\n')}\nexport default [${files.map((f, i) => `{ file: ${JSON.stringify(f.name)}, plugin: p${i} }`).join(', ')}];\n`,
+      }));
+      build.onResolve({ filter: /^@muazothman\/aws-viz$/ }, () => ({ path: 'engine', namespace: 'page-engine' }));
+      build.onLoad({ filter: /.*/, namespace: 'page-engine' }, () => ({ resolveDir: ROOT, contents: `export * from ${JSON.stringify(engineFile)};` }));
+    },
+  };
 }
 
 const compare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
@@ -245,7 +280,7 @@ async function buildExamples(outDir) {
 }
 
 /** Builds the whole site into `outDir`. */
-export async function build({ outDir = path.join(here, 'dist'), docs = true, clean = false } = {}) {
+export async function build({ outDir = path.join(here, 'dist'), docs = true, clean = false, plugins = [] } = {}) {
   outDir = path.resolve(outDir);
   if (fs.existsSync(outDir) && fs.readdirSync(outDir).length > 0) {
     if (!clean) throw new Error(`${outDir} is not empty. Pass --clean to replace its contents.`);
@@ -257,8 +292,9 @@ export async function build({ outDir = path.join(here, 'dist'), docs = true, cle
   const app = await bundle({
     entry: 'playground/src/app.ts',
     outfile: path.join(outDir, 'app.js'),
-    externals: { 'aws-viz-engine': './aws-viz.js', 'aws-viz-examples': './examples/index.js' },
+    externals: { 'aws-viz-engine': './aws-viz.js', './aws-viz.js': './aws-viz.js', 'aws-viz-examples': './examples/index.js' },
     forbidInputs: ['src'],
+    extraPlugins: [pagePlugins(plugins, './aws-viz.js')],
   });
   const examples = await buildExamples(outDir);
 
@@ -272,7 +308,7 @@ export async function build({ outDir = path.join(here, 'dist'), docs = true, cle
     const site = await import(pathToFileURL(path.join(ROOT, 'site/build.mjs')).href);
     pages = site.buildDocs({ outDir: path.join(outDir, 'docs') });
   }
-  return { outDir, engine, app, examples, docs: pages };
+  return { outDir, engine, app, examples, plugins, docs: pages };
 }
 
 const kb = (n) => `${(n / 1024).toFixed(1)} KB`;
@@ -280,13 +316,16 @@ const kb = (n) => `${(n / 1024).toFixed(1)} KB`;
 async function main(argv) {
   const value = (flag) => (argv.includes(flag) ? argv[argv.indexOf(flag) + 1] : undefined);
   const out = value('--out');
-  const result = await build({ ...(out ? { outDir: out } : {}), docs: !argv.includes('--no-docs'), clean: out === undefined || argv.includes('--clean') });
+  const plugins = argv.flatMap((a, i) => (a === '--plugin' ? [argv[i + 1]] : []));
+  if (plugins.some((p) => p === undefined || p.startsWith('--'))) throw new Error('--plugin needs a file or the name of a package.');
+  const result = await build({ ...(out ? { outDir: out } : {}), docs: !argv.includes('--no-docs'), plugins, clean: out === undefined || argv.includes('--clean') });
   if (argv.includes('--quiet')) return;
   const lines = [
     `Built ${path.relative(process.cwd(), result.outDir) || '.'}`,
     `  aws-viz.js  ${kb(result.engine.bytes)} (${kb(result.engine.gzipBytes)} gzipped), budget ${kb(ENGINE_BUDGET_BYTES)}, from ${result.engine.inputs.length} files`,
     `  app.js      ${kb(result.app.bytes)} (${kb(result.app.gzipBytes)} gzipped)`,
     `  examples    ${result.examples.length}`,
+    ...(result.plugins.length > 0 ? [`  plugins     ${result.plugins.join(', ')}`] : []),
     ...(result.docs ? [`  docs        ${result.docs.pages.length} pages${result.docs.warnings.length > 0 ? `, ${result.docs.warnings.length} warnings` : ''}`] : []),
     '  No Node.js built-in module or global is needed by either script.',
     ...result.engine.featureTests.map((t) => `  Allowed feature test: ${t.file} asks "typeof ${t.global}" before using it.`),

@@ -83,6 +83,64 @@ describe('action.yml and the example workflows', () => {
     }
   });
 
+  describe('plugins', () => {
+    const script = (action.runs.steps as Step[]).find((s) => s.run?.includes('ci report'))!;
+    let dir: string;
+    beforeEach(() => {
+      dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'aws-viz-action-')));
+      fs.mkdirSync(path.join(dir, 'bin'));
+      fs.mkdirSync(path.join(dir, 'repo'));
+      // Stand-ins that write down how they were called.
+      for (const name of ['npx', 'npm']) fs.writeFileSync(path.join(dir, 'bin', name), `#!/bin/bash\necho "${name} $PWD $*" >> "${dir}/calls"\n`, { mode: 0o755 });
+      spawnSync('git', ['init', '-q'], { cwd: path.join(dir, 'repo') });
+    });
+    afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+    const run = (config: string | undefined, env: Record<string, string>, files: string[] = []) => {
+      const repo = path.join(dir, 'repo');
+      if (config !== undefined) fs.writeFileSync(path.join(repo, 'aws-viz.config.json'), config);
+      for (const f of files) fs.writeFileSync(path.join(repo, f), '{}');
+      const r = spawnSync('bash', ['-c', script.run!], {
+        encoding: 'utf-8',
+        env: { PATH: `${dir}/bin:${process.env.PATH}`, HOME: dir, GITHUB_WORKSPACE: repo, RUNNER_TEMP: dir, GITHUB_OUTPUT: `${dir}/out`, GITHUB_STEP_SUMMARY: `${dir}/summary`, AWS_VIZ_VERSION: '1.2.3', AWS_VIZ_WORKDIR: '.', AWS_VIZ_BASE: 'main', AWS_VIZ_FAIL_ON: '', AWS_VIZ_LABELS: '', AWS_VIZ_APPROVAL_LABEL: '', AWS_VIZ_PR_NUMBER: '1', AWS_VIZ_PLUGINS: 'auto', AWS_VIZ_OWN_CODE: 'false', ...env },
+      });
+      const calls = fs.existsSync(`${dir}/calls`) ? fs.readFileSync(`${dir}/calls`, 'utf-8') : '';
+      return { code: r.status, out: r.stdout + r.stderr, on: / --plugins\b/.test(calls), installed: calls.includes(`npm ${repo} ci`), ran: calls.includes('npx ') };
+    };
+    const PACKAGE = JSON.stringify({ plugins: ['aws-viz-plugin-x'] });
+    const FILE = JSON.stringify({ plugins: ['./x.js'] });
+    const own = { AWS_VIZ_OWN_CODE: 'true' };
+
+    it('are loaded for the repository itself, and never for a fork unless that was asked for', () => {
+      expect(run(PACKAGE, {}, ['package-lock.json'])).toMatchObject({ code: 0, ran: true, on: false, installed: false });
+      expect(run(PACKAGE, { AWS_VIZ_OWN_CODE: '' })).toMatchObject({ on: false, installed: false });
+      expect(run(PACKAGE, { ...own, AWS_VIZ_PLUGINS: 'false' })).toMatchObject({ on: false, installed: false });
+      expect(run(PACKAGE, own)).toMatchObject({ code: 0, on: true, installed: true });
+      expect(action.inputs['plugins'].default).toBe('auto');
+      expect(script.env!['AWS_VIZ_OWN_CODE']).toBe("${{ github.event_name == 'push' || (github.event.pull_request.head.repo.full_name && github.event.pull_request.head.repo.full_name == github.repository) }}");
+    });
+
+    it('that are files need no install', () => {
+      expect(run(FILE, own, ['package-lock.json'])).toMatchObject({ on: true, installed: false });
+    });
+
+    it('that are packages without a lock file give a warning', () => {
+      const r = run(PACKAGE, own);
+      expect(r).toMatchObject({ code: 0, on: true, installed: false });
+      expect(r.out).toContain('::warning title=aws-viz::The project names plugins');
+    });
+
+    it('change nothing for a project that names none, or whose config cannot be read', () => {
+      expect(run(undefined, own, ['package-lock.json'])).toMatchObject({ code: 0, ran: true, on: false, installed: false });
+      expect(run('{ nope', own)).toMatchObject({ code: 0, ran: true, on: false });
+      expect(run('{"plugins":"x"}', own)).toMatchObject({ code: 0, ran: true, on: false });
+    });
+
+    it('take only the three values', () => {
+      expect(run(PACKAGE, { ...own, AWS_VIZ_PLUGINS: 'yes' })).toMatchObject({ code: 1, ran: false });
+    });
+  });
+
   it('pins the actions it uses to the majors this repository uses', () => {
     const used = allSteps.map(([, s]) => s.uses).filter((u): u is string => u !== undefined);
     expect(used.length).toBeGreaterThanOrEqual(7);

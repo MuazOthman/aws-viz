@@ -116,6 +116,22 @@ export function loadPlugins(root: string, names: string[], trusted: boolean): { 
   return { plugins, diagnostics: diagnostics.items };
 }
 
+/** A catalog with the plugins of a project, for a program that plans it more than once. */
+export interface ProjectCatalog {
+  catalog: Catalog;
+  /** Names in the config when it was read, whether or not they could be loaded. */
+  names: string[];
+  trusted: boolean;
+  diagnostics: Diagnostic[];
+}
+
+/** Reads the config once and loads its plugins once, if the project is trusted. */
+export function loadCatalog(root: string, trusted: boolean): ProjectCatalog {
+  const names = loadConfig(root).config.plugins;
+  const loaded = loadPlugins(root, names, trusted);
+  return { catalog: defaultCatalog(loaded.plugins), names, trusted, diagnostics: loaded.diagnostics };
+}
+
 export interface ProjectOptions extends Omit<PlanInput, 'diagrams' | 'config' | 'catalog' | 'read'> {
   root: string;
   /** Diagram files, relative to the project folder. Defaults to the config, then to every diagram in the folder. */
@@ -124,13 +140,15 @@ export interface ProjectOptions extends Omit<PlanInput, 'diagrams' | 'config' | 
   catalog?: Catalog;
   /** Load plugins named in the config. Off unless the project is trusted. */
   plugins?: boolean;
+  /** With `catalog`: what was found when its plugins were loaded. An error blocks the plan. */
+  pluginDiagnostics?: Diagnostic[];
   /** Replaces the content of a diagram, for example with an earlier version from Git. */
   diagramText?: Record<string, string>;
 }
 
 /** Reads a project from disk and plans it. This is the only place planning touches the file system. */
 export function planProject(options: ProjectOptions): Plan {
-  const { root, diagrams: wanted, config: givenConfig, catalog: givenCatalog, plugins: usePlugins, diagramText, ...rest } = options;
+  const { root, diagrams: wanted, config: givenConfig, catalog: givenCatalog, plugins: usePlugins, pluginDiagnostics, diagramText, ...rest } = options;
   const loaded = givenConfig ? { config: givenConfig, diagnostics: [] as Diagnostic[] } : loadConfig(root);
   const config = loaded.config;
   const files = wanted && wanted.length > 0 ? wanted : config.diagrams.length > 0 ? config.diagrams : findDiagrams(root);
@@ -144,7 +162,7 @@ export function planProject(options: ProjectOptions): Plan {
     if (!fs.existsSync(full)) throw new ProjectError(`Diagram '${relative}' does not exist.`);
     return { file: relative, text: readDiagram(full) };
   });
-  const loadedPlugins = givenCatalog ? { plugins: [], diagnostics: [] } : loadPlugins(root, config.plugins, usePlugins === true);
+  const loadedPlugins = givenCatalog ? { plugins: [], diagnostics: pluginDiagnostics ?? [] } : loadPlugins(root, config.plugins, usePlugins === true);
   const catalog = givenCatalog ?? defaultCatalog(loadedPlugins.plugins);
   const result = plan({ ...rest, diagrams, config, catalog, read: (p) => readProjectFile(root, p) });
   const extra = [...loaded.diagnostics, ...loadedPlugins.diagnostics];

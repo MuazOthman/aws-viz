@@ -10,7 +10,7 @@ describe('assistant plugin', () => {
     const manifest = JSON.parse(read('.claude-plugin/plugin.json'));
     expect(manifest).toMatchObject({ name: 'aws-viz', version: expect.stringMatching(/^\d+\.\d+\.\d+$/), description: expect.any(String) });
     const mcp = JSON.parse(read('.mcp.json'));
-    expect(mcp.mcpServers['aws-viz']).toEqual({ command: 'npx', args: ['-y', '@muazothman/aws-viz', 'mcp'] });
+    expect(mcp.mcpServers['aws-viz']).toEqual({ command: 'npx', args: ['-y', '@muazothman/aws-viz', 'mcp', '--plugins'] });
     const pkg = JSON.parse(fs.readFileSync(path.join(root, '..', 'package.json'), 'utf-8'));
     expect(mcp.mcpServers['aws-viz'].args[1]).toBe(pkg.name);
   });

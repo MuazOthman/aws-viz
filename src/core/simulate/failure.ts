@@ -1,3 +1,4 @@
+import { hookError } from '../kinds/hooks';
 import type { Catalog } from '../kinds/registry';
 import { BUCKET, BUS, CLIENT, ENDPOINT, FUNCTION, QUEUE, SCHEDULE, TABLE, TOPIC } from '../kinds/aws/helpers';
 import { kindWord } from '../format';
@@ -18,6 +19,7 @@ export const FAILURE_RULES = {
   'stream-retry': { text: 'A stream trigger retries a failing batch until its records expire (24 hours for DynamoDB Streams) unless a retry count is set, and the shard is blocked meanwhile: later records wait. Afterwards the batch is skipped; an on-failure destination receives details of the batch, not the records.', source: LIMITS.dynamoStreamRetention.source },
   'sdk-call': { text: 'A call from a function to an unavailable service fails after the SDK has retried it (3 attempts by default). Unless the code catches the error, the invocation fails.', source: LIMITS.sdkAttempts.source },
   'eventbridge-target': { text: 'EventBridge retries delivery to a target it cannot reach for up to 24 hours and 185 times, unless the rule sets other values. After that the event goes to the dead-letter queue of the rule if it has one, and is dropped otherwise.', source: LIMITS.eventBridgeRetries.source },
+  plugin: { text: 'Behaviour described by the plugin that adds this connection; aws-viz has not checked it.', source: 'The plugin' },
   'no-rule': { text: 'aws-viz has no documented rule for this kind of source, so nothing is claimed about retries.', source: 'None' },
   'source-silent': { text: 'A source that is unavailable produces no events, so its triggers do not fire. Nothing is retried, because nothing was sent.', source: 'Follows from the diagram' },
   'client-error': { text: 'A caller outside the system receives the error and decides whether to try again.', source: 'Follows from the diagram' },
@@ -78,6 +80,20 @@ export function walkFailure(model: AppModel, catalog: Catalog, input: FailureInp
   const asyncRetries = `Lambda makes ${sourced(asyncNumbers[0])}, so the function runs 3 times in all`;
   const noDestination = 'aws-viz sets no failure destination on functions; add one in template.yaml to keep failed events';
 
+  /** A line from the rule in the catalog. False when it has none. */
+  const fromCatalog = (path: Resource[], c: Connection, src: Resource, to: Resource, summary: string): boolean => {
+    const hook = catalog.rule(src.kind, to.kind)?.simulate;
+    if (!hook?.failure) return false;
+    try {
+      const { retries, saved, lost, source } = hook.failure(c, src, to);
+      lines.push({ path: ids(path), via: c.id, summary, retries, saved, lost, rule: 'plugin', ruleText: `${FAILURE_RULES.plugin.text} Source: ${source}`, numbers: [] });
+      return true;
+    } catch (e) {
+      notes.add(`The plugin that connects ${q(src.label)} to ${q(to.label)} failed: ${hookError(e)}.`);
+      return false;
+    }
+  };
+
   /** `fn` fails every time. `chain` runs from `fn` to the broken component. */
   const failFunction = (fn: Resource, chain: Resource[], why: string): void => {
     const triggers = g.inc(fn);
@@ -85,6 +101,7 @@ export function walkFailure(model: AppModel, catalog: Catalog, input: FailureInp
     for (const c of triggers) {
       const src = g.resource(c.from);
       const path = [src, ...chain];
+      if (fromCatalog(path, c, src, fn, `${q(src.label)} hands over to ${q(fn.label)}, which ${why}.`)) continue;
       switch (src.kind) {
         case ENDPOINT:
           add(path, c, 'apigateway-sync', {
@@ -227,6 +244,8 @@ export function walkFailure(model: AppModel, catalog: Catalog, input: FailureInp
         }, [attempts]);
         assumptions.add('A function that receives an error from something it calls is assumed not to catch it, so it fails as well.');
         failFunction(src, [src, broken], `fails because ${q(broken.label)} is unavailable`);
+      } else if (fromCatalog([src, broken], c, src, broken, `${q(src.label)} cannot deliver to ${q(broken.label)}, which is unavailable.`)) {
+        continue;
       } else if (src.kind === TOPIC) {
         const tries = documented('snsManagedRetries', 'SNS delivery attempts');
         const days = documented('snsManagedRetryDays', 'how long SNS retries delivery');
@@ -264,6 +283,12 @@ export function walkFailure(model: AppModel, catalog: Catalog, input: FailureInp
         }, []);
       }
     }
+    let kept: string | undefined;
+    try {
+      kept = catalog.kind(broken.kind)?.simulate?.whileUnavailable?.(broken);
+    } catch (e) {
+      notes.add(`What ${q(broken.label)} keeps while it is unavailable is not known, because the plugin failed: ${hookError(e)}.`);
+    }
     for (const c of g.out(broken)) {
       const to = g.resource(c.to);
       let saved = 'Nothing is buffered.';
@@ -278,6 +303,7 @@ export function walkFailure(model: AppModel, catalog: Catalog, input: FailureInp
         saved = `Changes already made stay in the stream for ${sourced(expiry)} and are delivered when it is back.`;
       } else if (broken.kind === SCHEDULE) saved = 'Missed ticks are not replayed.';
       else if (broken.kind === BUCKET) saved = 'Objects already stored stay; events for them are not sent again.';
+      if (kept !== undefined) saved = kept;
       add([broken, to], c, 'source-silent', {
         summary: `While ${q(broken.label)} is unavailable, ${q(to.label)} receives nothing from it.`,
         retries: 'None: nothing was sent.',

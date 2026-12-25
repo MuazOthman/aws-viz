@@ -76,12 +76,13 @@ Add a file in `src/core/kinds/aws/`, export a `Plugin` (`{ name, kinds, rules }`
 
 ## Extending aws-viz
 
-Four things can be added, all through one `Plugin` object and without changing the engine. What is built
+Five things can be added, all through one `Plugin` object and without changing the engine. What is built
 in uses the same definitions. [extending.md](extending.md) is the guide, with an example of each.
 
 | To add | Set on the plugin | Chosen with |
 |---|---|---|
 | An AWS service or construct | `kinds`, `rules` | The shape, or `aws-viz.kind` |
+| Its cost, simulation, metrics and import | `cost`, `simulate`, `live`, `import` on a kind or a rule (`src/core/kinds/hooks.ts`) | With the service |
 | An infrastructure-as-code framework | `targets` | `target` in the config |
 | A programming language for functions | `languages` | `handlers.language`, or the runtime of a shape |
 | An architecture rule | `reviewRules` | Always on |

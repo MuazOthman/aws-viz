@@ -1,4 +1,8 @@
-import type { Catalog } from '../kinds/registry';
+import { hookError } from '../kinds/hooks';
+import { normaliseConfig } from '../config';
+import { createContext } from '../context';
+import { Diagnostics } from '../diagnostics';
+import type { Catalog, ModelContext } from '../kinds/registry';
 import { BUCKET, BUS, CLIENT, ENDPOINT, FUNCTION, QUEUE, SCHEDULE, TABLE, TOPIC } from '../kinds/aws/helpers';
 import { parseHttpRoute } from '../labels';
 import { AppModel, Connection, Resource } from '../model';
@@ -44,6 +48,8 @@ export interface WalkStep {
   event?: Record<string, unknown>;
   /** For a step that invokes a function: the kind of event the function receives (a key of SAMPLE_EVENTS). */
   trigger?: string;
+  /** The event a function receives according to the rule that adds the arrow, when it is not one of SAMPLE_EVENTS. */
+  sample?: Record<string, unknown>;
 }
 
 export interface Walk {
@@ -92,6 +98,8 @@ interface Decision {
   assumed?: boolean;
   /** The payload the target continues with. Absent when nothing follows from this arrow. */
   next?: Payload;
+  /** What the target receives, when a rule from the catalog says so. */
+  received?: Record<string, unknown>;
 }
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined);
@@ -123,6 +131,14 @@ export function triggerKey(c: Connection, from: Resource): string {
 export function deliveryOf(c: Connection, g: Graph): Delivery {
   const from = g.resource(c.from);
   const to = g.resource(c.to);
+  const hook = g.catalog.rule(from.kind, to.kind)?.simulate;
+  if (hook?.delivery) {
+    try {
+      return hook.delivery(c, from, to);
+    } catch (e) {
+      return { mode: 'async', retries: `not known: the plugin failed (${hookError(e)})` };
+    }
+  }
   const asyncRetries = `${sourced(documented('lambdaAsyncRetries', 'retries'))} when the function fails`;
   const asyncDrop = 'the event is discarded: the diagram has no failure destination for the function';
   if (from.kind === FUNCTION) {
@@ -183,6 +199,17 @@ export function deliveryOf(c: Connection, g: Graph): Delivery {
 
 function decide(c: Connection, from: Resource, to: Resource, payload: Payload, g: Graph): Decision {
   const same: Payload = { known: payload.known, data: payload.data };
+  const hook = g.catalog.rule(from.kind, to.kind)?.simulate;
+  if (hook?.follow) {
+    try {
+      const d = hook.follow(c, payload.known ? clone(payload.data) : undefined, from, to);
+      const outcome = d.outcome ?? 'delivered';
+      const next: Payload = d.event ? { known: true, data: clone(d.event) } : same;
+      return { outcome, reason: d.reason, ...(d.assumed ? { assumed: true } : {}), ...(outcome === 'delivered' && d.event ? { received: d.event } : {}), ...(outcome === 'delivered' && !d.ends ? { next } : {}) };
+    } catch (e) {
+      return { outcome: 'delivered', assumed: true, reason: `The plugin that adds this arrow failed (${hookError(e)}), so it is assumed to go through.`, next: same };
+    }
+  }
   const unknownNote = 'Its content is decided by your code, so this was assumed';
   switch (from.kind) {
     case FUNCTION: {
@@ -302,6 +329,7 @@ export function walkEvent(model: AppModel, catalog: Catalog, input: WalkInput): 
     else assume.set(r.id, input.assume![name]);
   }
 
+  let context: ModelContext | undefined;
   const record = (c: Connection, from: Resource, to: Resource, depth: number, d: Decision, payload: Payload): WalkStep => {
     const step: WalkStep = {
       index: steps.length + 1, depth,
@@ -309,8 +337,21 @@ export function walkEvent(model: AppModel, catalog: Catalog, input: WalkInput): 
       via: c.id, outcome: d.outcome, reason: d.reason, delivery: deliveryOf(c, g),
     };
     if (d.assumed) step.assumed = true;
-    if (d.outcome === 'delivered' && payload.known) step.event = clone(payload.data);
-    if (to.kind === FUNCTION) step.trigger = triggerKey(c, from);
+    if (d.received) step.event = clone(d.received);
+    else if (d.outcome === 'delivered' && payload.known) step.event = clone(payload.data);
+    if (to.kind === FUNCTION) {
+      step.trigger = triggerKey(c, from);
+      const trigger = catalog.rule(from.kind, to.kind)?.trigger;
+      if (trigger) {
+        try {
+          const sample = trigger(c, (context ??= createContext(model, normaliseConfig(undefined), catalog, new Diagnostics())))?.sample;
+          if (typeof sample === 'string') step.trigger = sample;
+          else if (sample) step.sample = clone(sample);
+        } catch (e) {
+          notes.add(`The event that ${q(to.label)} receives from ${q(from.label)} is not known, because the plugin failed: ${hookError(e)}.`);
+        }
+      }
+    }
     steps.push(step);
     return step;
   };

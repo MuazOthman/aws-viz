@@ -36,6 +36,12 @@ inputs:
       works for pull requests from the same repository. For forks, set 'false' and use the two workflows in
       examples/workflows/aws-viz-pr.yml.
     default: 'true'
+  plugins:
+    description: >-
+      Load the plugins named in aws-viz.config.json. Plugins are code of the project, as it is in the pull
+      request. 'auto' loads them for pull requests from this repository and for pushes, and not for pull
+      requests from forks. 'true' always loads them, 'false' never does.
+    default: auto
   labels:
     description: Labels on the pull request, as a JSON list. The label allow-remove approves removing stateful resources.
     default: ${{ toJSON(github.event.pull_request.labels.*.name) }}
@@ -79,7 +85,9 @@ runs:
         AWS_VIZ_LABELS: ${{ inputs.labels }}
         AWS_VIZ_APPROVAL_LABEL: ${{ inputs.approval-label }}
         AWS_VIZ_PR_NUMBER: ${{ github.event.pull_request.number }}
-        # The package needs no install scripts; none are run.
+        AWS_VIZ_PLUGINS: ${{ inputs.plugins }}
+        AWS_VIZ_OWN_CODE: ${{ github.event_name == 'push' || (github.event.pull_request.head.repo.full_name && github.event.pull_request.head.repo.full_name == github.repository) }}
+        # Neither aws-viz nor a plugin needs install scripts; none are run.
         npm_config_ignore_scripts: 'true'
         npm_config_update_notifier: 'false'
         npm_config_fund: 'false'
@@ -113,7 +121,34 @@ runs:
         if [[ -n "$AWS_VIZ_LABELS" && "$AWS_VIZ_LABELS" != "null" ]]; then args+=("--labels=$AWS_VIZ_LABELS"); fi
         if [[ -n "$AWS_VIZ_APPROVAL_LABEL" ]]; then args+=("--approval-label=$AWS_VIZ_APPROVAL_LABEL"); fi
 
-        # npm is run outside the checkout, so that an .npmrc in the pull request is not read.
+        # Plugins are code. Without a clear yes, none is loaded and nothing is installed from the project.
+        plugins=false
+        case "$AWS_VIZ_PLUGINS" in
+          true) plugins=true ;;
+          auto) if [[ "$AWS_VIZ_OWN_CODE" == "true" ]]; then plugins=true; fi ;;
+          false) ;;
+          *) fail "The input 'plugins' must be auto, true or false." ;;
+        esac
+        if [[ "$plugins" == "true" ]]; then
+          # Which plugins the config names: none, files of the project only, or packages too.
+          named="$(cd -- "$project" && node -e '
+            let names = [];
+            try { names = JSON.parse(require("fs").readFileSync("aws-viz.config.json", "utf8")).plugins; } catch {}
+            names = Array.isArray(names) ? names.filter((n) => typeof n === "string") : [];
+            process.stdout.write(names.length === 0 ? "none" : names.every((n) => /^[.\/]/.test(n)) ? "files" : "packages");
+          ')"
+          if [[ "$named" != "none" ]]; then args+=("--plugins"); fi
+          # A package has to be installed. Projects with npm need no step of their own for it.
+          if [[ "$named" == "packages" && ! -d "$project/node_modules" ]]; then
+            if [[ -f "$project/package-lock.json" ]]; then
+              (cd -- "$project" && npm ci --no-audit) || fail "The dependencies of the project, which hold its plugins, could not be installed."
+            else
+              echo "::warning title=aws-viz::The project names plugins but has no node_modules folder and no package-lock.json. Install its dependencies in a step before this one."
+            fi
+          fi
+        fi
+
+        # npm is run outside the checkout, so that an .npmrc in the pull request does not decide which aws-viz runs.
         cd -- "$RUNNER_TEMP"
         set +e
         npx --yes "@muazothman/aws-viz@${AWS_VIZ_VERSION}" "${args[@]}"

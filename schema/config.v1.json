@@ -2098,7 +2098,7 @@
       "items": {
         "type": "string"
       },
-      "description": "npm packages that add kinds, connections, review rules, languages or targets. Loaded only with --plugins or in a trusted workspace."
+      "description": "npm packages that add kinds, connections, review rules, languages or targets, or files of the project such as ./plugins/mine.js. They run code, so they are loaded only when asked for: see docs/extending.md."
     },
     "rules": {
       "type": "object",

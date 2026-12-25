@@ -1,22 +1,24 @@
 #!/usr/bin/env node
 import * as fs from 'fs';
 import * as path from 'path';
-import { createServer, runStdio } from './server';
+import { serveStdio } from './server';
 
-/** `node dist/mcp/main.js [--cwd <folder>] [--read-only]`: the server on its own, without the rest of the CLI. */
-export function parseArguments(argv: string[]): { cwd: string; readOnly: boolean; problem?: string } {
+/** `node dist/mcp/main.js [--cwd <folder>] [--read-only] [--plugins]`: the server on its own, without the rest of the CLI. */
+export function parseArguments(argv: string[]): { cwd: string; readOnly: boolean; plugins: boolean; problem?: string } {
   let cwd = '.';
   let readOnly = false;
+  let plugins = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--read-only') readOnly = true;
+    else if (a === '--plugins') plugins = true;
     else if (a === '--cwd' || a === '-C') {
-      if (argv[i + 1] === undefined) return { cwd, readOnly, problem: '--cwd needs a folder.' };
+      if (argv[i + 1] === undefined) return { cwd, readOnly, plugins, problem: '--cwd needs a folder.' };
       cwd = argv[++i];
     } else if (a.startsWith('--cwd=')) cwd = a.slice('--cwd='.length);
-    else return { cwd, readOnly, problem: `Unknown option '${a}'. Options: --cwd <folder>, --read-only.` };
+    else return { cwd, readOnly, plugins, problem: `Unknown option '${a}'. Options: --cwd <folder>, --read-only, --plugins.` };
   }
-  return { cwd, readOnly };
+  return { cwd, readOnly, plugins };
 }
 
 if (require.main === module) {
@@ -27,6 +29,6 @@ if (require.main === module) {
     process.stderr.write(`${options.problem ?? `'${cwd}' is not a folder.`}\n`);
     process.exitCode = 1;
   } else {
-    void runStdio(createServer({ cwd, readOnly: options.readOnly }));
+    void serveStdio({ cwd, readOnly: options.readOnly, plugins: options.plugins });
   }
 }

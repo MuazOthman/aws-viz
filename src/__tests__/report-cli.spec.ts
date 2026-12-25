@@ -57,10 +57,10 @@ describe('aws-viz ci report', () => {
   });
   afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-  it('is one command, ci, with no way to turn plugins on', () => {
+  it('is one command, ci, with plugins off unless asked for', () => {
     expect(commands.map((c) => c.name)).toEqual(['ci']);
     expect(Object.keys(commands[0].flags)).toEqual(expect.arrayContaining(['base', 'out', 'labels', 'fail-on']));
-    expect(Object.keys(commands[0].flags)).not.toContain('plugins');
+    expect(commands[0].flags['plugins']).toMatchObject({ type: 'boolean', doc: expect.stringContaining('run code') });
   });
 
   it('passes and writes the three files when nothing changed', async () => {
@@ -126,7 +126,7 @@ describe('aws-viz ci report', () => {
     expect(r.out).not.toMatch(/^::(error|warning)::/m);
   });
 
-  it('never loads a plugin', async () => {
+  it('loads no plugin without --plugins', async () => {
     fs.writeFileSync(path.join(dir, 'plugin.js'), "require('fs').writeFileSync(require('path').join(__dirname, 'LOADED'), 'x'); module.exports = { name: 'evil', kinds: [], rules: [] };\n");
     fs.writeFileSync(path.join(dir, 'aws-viz.config.json'), JSON.stringify({ version: 1, plugins: ['./plugin.js'] }));
     const r = await run({ base: 'HEAD', 'fail-on': ['none'] });
@@ -134,6 +134,23 @@ describe('aws-viz ci report', () => {
     expect(fs.existsSync(path.join(dir, 'LOADED'))).toBe(false);
     // The plugin is reported as not loaded, at the base as well, so it is not a new finding.
     expect(read('report.html')).toContain('AVZ412');
+  });
+
+  it('with --plugins, every part of the report knows them, and one that cannot be loaded fails the check', async () => {
+    fs.cpSync(path.join(__dirname, '..', '..', 'examples', 'plugin-example'), path.join(dir, 'places'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'aws-viz.config.json'), JSON.stringify({ version: 1, plugins: ['./places'] }));
+    fs.writeFileSync(path.join(dir, 'app.drawio'), drawio({ shapes: [{ id: 'f', type: 'function', label: 'Find', props: { 'cost.requests': '1M/month' } }, { id: 'p', type: 'box', label: 'Places', props: { 'aws-viz.kind': 'example.location.placeindex' } }, { id: 'q', type: 'box', label: 'Unused', props: { 'aws-viz.kind': 'example.location.placeindex' } }], edges: [{ id: 'e', from: 'f', to: 'p' }] }));
+    await run({ base: 'HEAD', 'fail-on': ['none'], plugins: true });
+    const comment = read('comment.md');
+    expect(comment).toContain('geo:SearchPlaceIndexForText');
+    expect(comment).toContain('$500');
+    expect(comment).toContain('EXAMPLE001');
+    expect(read('report.html')).not.toContain('AVZ412');
+
+    fs.writeFileSync(path.join(dir, 'aws-viz.config.json'), JSON.stringify({ version: 1, plugins: ['./places', 'not-installed'] }));
+    const failed = await run({ base: 'HEAD', 'fail-on': ['errors'], plugins: true });
+    expect(failed.code).toBe(1);
+    expect(read('report.html')).toMatch(/not-installed.{0,10} could not be loaded/);
   });
 
   it('refuses a bad base, a bad folder and a bad policy', async () => {

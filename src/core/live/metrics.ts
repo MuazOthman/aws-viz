@@ -5,7 +5,9 @@
  * with the user's own AWS CLI. Nothing here reads the clock: `now` is always given.
  */
 import { BUCKET, BUS, ENDPOINT, FUNCTION, QUEUE, TABLE, TOPIC } from '../kinds/aws/helpers';
+import { hookError } from '../kinds/hooks';
 import type { Catalog } from '../kinds/registry';
+import type { KindLive } from '../kinds/hooks';
 import type { AppModel, Resource } from '../model';
 
 export type MetricUnit = 'count' | 'ms' | 'seconds' | 'units';
@@ -27,6 +29,8 @@ export interface MetricQuery {
   /** Seconds. One period covers the whole window, so each metric comes back as one or two numbers. */
   period: number;
   unit: MetricUnit;
+  /** For a metric from the catalog that counts failures: the key of the total, or true. */
+  failureOf?: string | true;
 }
 
 /** One entry of `MetricDataResults`, as GetMetricData returns it, with when it was fetched. */
@@ -170,7 +174,7 @@ function normaliseMinutes(minutes: number): number {
  * The GetMetricData queries for every shape that is deployed (has a physical ID) and has metrics.
  * `physicalIds` maps logical IDs to physical IDs, as `aws cloudformation describe-stack-resources` gives them.
  */
-export function metricQueries(model: AppModel, catalog: Catalog, physicalIds: Record<string, string>, options: { minutes: number }): MetricQuery[] {
+export function metricQueries(model: AppModel, catalog: Catalog, physicalIds: Record<string, string>, options: { minutes: number; problems?: string[]; /** Count only: act as if every helper resource were deployed. */ pretend?: boolean }): MetricQuery[] {
   const period = normaliseMinutes(options.minutes) * 60;
   const out: MetricQuery[] = [];
   const own = (logicalId: string): string | undefined => (Object.prototype.hasOwnProperty.call(physicalIds, logicalId) && typeof physicalIds[logicalId] === 'string' && physicalIds[logicalId] !== '' ? physicalIds[logicalId] : undefined);
@@ -181,6 +185,21 @@ export function metricQueries(model: AppModel, catalog: Catalog, physicalIds: Re
       out.push({ id: `q${index}_${key}`, resourceId: r.id, logicalId: r.logicalId, key, label, namespace, metricName, dimensions: Object.entries(dimensions).map(([Name, Value]) => ({ Name, Value })), stat, period, unit });
     };
     const physical = own(r.logicalId);
+    const hook = catalog.kind(r.kind)?.live;
+    if (hook) {
+      if (physical === undefined) return;
+      try {
+        const specs = hook.metrics(r, physical, (id) => own(id) ?? (options.pretend ? id : undefined));
+        for (const m of specs) if (!/^[a-z0-9_]{1,60}$/.test(m.key) || specs.filter((x) => x.key === m.key).length > 1) throw new Error(`'${m.key}' is not a usable key: use lowercase letters, digits and underscores, once each`);
+        for (const m of specs) {
+          add(m.key, m.label, m.namespace, m.metricName, m.dimensions, m.stat, m.unit);
+          if (m.failureOf !== undefined) out[out.length - 1].failureOf = m.failureOf;
+        }
+      } catch (e) {
+        options.problems?.push(`No numbers for ${r.label}: the plugin that adds its kind failed (${hookError(e)}).`);
+      }
+      return;
+    }
     switch (r.kind) {
       case FUNCTION: {
         if (physical === undefined) return;
@@ -280,7 +299,7 @@ export function estimateMetricCount(model: AppModel, catalog: Catalog): number {
     seen.set(base, n);
     pretend[n === 1 ? base : `${base}${n}`] = 'rule';
   }
-  return metricQueries(model, catalog, pretend, { minutes: DEFAULT_LIVE_MINUTES }).length;
+  return metricQueries(model, catalog, pretend, { minutes: DEFAULT_LIVE_MINUTES, pretend: true }).length;
 }
 
 /** The `--metric-data-queries` value for a batch of queries. */
@@ -454,6 +473,36 @@ function judge(r: Resource, values: Map<string, number>, isDlq: boolean): Verdic
   return v;
 }
 
+/** The verdict for a kind whose metrics come from the catalog. */
+function judgeFromCatalog(r: Resource, values: Map<string, number>, metrics: LiveMetric[], queries: MetricQuery[], live: KindLive): Verdict {
+  if (values.size === 0) return judge(r, values, false);
+  const shown = metrics.filter((m) => m.value !== undefined);
+  const headline = shown.slice(0, 2).map((m) => `${m.label}: ${formatMetric(m)}`).join(' · ');
+  if (live.judge) {
+    try {
+      const j = live.judge(Object.fromEntries(values), r);
+      if (!['ok', 'warning', 'error', 'unknown'].includes(j.health)) throw new Error(`'${String(j.health)}' is not a health`);
+      return { health: j.health, headline: j.headline ?? headline, reasons: [...(j.reasons ?? [])] };
+    } catch (e) {
+      return { health: 'unknown', headline, reasons: [`The plugin that adds this kind could not judge the numbers: ${hookError(e)}.`] };
+    }
+  }
+  const counted = queries.filter((x) => x.failureOf !== undefined && values.has(x.key));
+  if (counted.length === 0) return { health: 'unknown', headline, reasons: ['No metric with data says whether this is healthy; the numbers are shown as they are.'] };
+  const v: Verdict = { health: 'ok', headline, reasons: [] };
+  for (const f of counted) {
+    const total = typeof f.failureOf === 'string' ? f.failureOf : undefined;
+    const failed = values.get(f.key)!;
+    if (failed <= LIVE_THRESHOLDS.anyAbove) continue;
+    const of = total !== undefined ? values.get(total) : undefined;
+    const share = of !== undefined && of > 0 ? failed / of : undefined;
+    const bad = share !== undefined && share > LIVE_THRESHOLDS.errorRate;
+    v.health = worse(v.health, bad ? 'error' : 'warning');
+    v.reasons.push(bad ? `${f.label}: ${shortCount(failed)} of ${shortCount(of!)}, ${Math.round(share! * 1000) / 10}%, above ${LIVE_THRESHOLDS.errorRate * 100}%.` : `${f.label}: ${shortCount(failed)} in the window.`);
+  }
+  return v;
+}
+
 /** How several numbers of one metric in the window become one: totals add up, the rest take the worst. */
 function combine(stat: string, values: number[]): number | undefined {
   const usable = values.filter((x) => typeof x === 'number' && Number.isFinite(x));
@@ -475,6 +524,8 @@ export interface SummariseOptions {
   stack?: string;
   /** The queries the results answer. With them, labels in the snapshot are the ones of the queries. */
   queries?: MetricQuery[];
+  /** Needed for the health of kinds whose metrics come from a plugin. */
+  catalog?: Catalog;
   spend?: Omit<LiveSpend, 'notInDiagram' | 'ageSeconds'>;
   notes?: string[];
 }
@@ -509,8 +560,9 @@ export function summarise(model: AppModel, results: MetricResult[], options: Sum
       if (value !== undefined) values.set(key, value);
       metrics.push({ key, label: q?.label ?? known?.label ?? key, ...(value !== undefined ? { value } : {}), unit: q?.unit ?? known?.unit ?? 'count', stat, asOf, ageSeconds: ageOf(now, asOf) });
     }
-    const quiet = NO_LIVE_METRICS[r.kind];
-    const verdict: Verdict = quiet !== undefined && metrics.length === 0 ? { health: 'unknown', headline: 'no metrics', reasons: [quiet] } : judge(r, values, r.kind === QUEUE && isDeadLetterQueue(model, r));
+    const live = options.catalog?.kind(r.kind)?.live;
+    const quiet = live ? undefined : NO_LIVE_METRICS[r.kind];
+    const verdict: Verdict = quiet !== undefined && metrics.length === 0 ? { health: 'unknown', headline: 'no metrics', reasons: [quiet] } : live && metrics.length > 0 ? judgeFromCatalog(r, values, metrics, (options.queries ?? []).filter((x) => x.resourceId === r.id), live) : judge(r, values, r.kind === QUEUE && isDeadLetterQueue(model, r));
     if (metrics.length === 0 && quiet === undefined) verdict.reasons = ['No numbers were requested for this shape: it is not in the stack under its logical ID, or aws-viz has no metrics for its kind.'];
     const asOf = metrics.reduce((oldest, m) => (m.asOf < oldest ? m.asOf : oldest), now);
     const out: LiveResource = { resourceId: r.id, logicalId: r.logicalId, label: r.label, kind: r.kind, health: verdict.health, headline: verdict.headline, reasons: verdict.reasons, metrics, asOf, ageSeconds: ageOf(now, asOf) };

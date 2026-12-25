@@ -1,4 +1,5 @@
 import { BUCKET, BUS, CLIENT, ENDPOINT, FUNCTION, QUEUE, SCHEDULE, TABLE, TOPIC } from '../kinds/aws/helpers';
+import { hookError } from '../kinds/hooks';
 import { parseHttpRoute } from '../labels';
 import { cleanString, toLogicalId } from '../names';
 import { compareStrings, deepEqual, isPlainObject } from '../util';
@@ -488,6 +489,8 @@ function policies(s: ImportState): void {
         if (s.between(target.logicalId, fn.logicalId).length === 0) unresolved.push(text);
         continue;
       }
+      // Reading what triggers the function, for a kind the function can't point at.
+      if (s.catalog.rule(target.kind, fn.kind)?.import && !s.canConnect(fn, target) && s.between(target.logicalId, fn.logicalId).length > 0) continue;
       // Writing to the queue that a trigger names as dlq= is part of that trigger's arrow.
       const failureQueue = target.kind === QUEUE && any(st.actions, /^sqs:SendMessage$/) && st.actions.length === 1;
       if (failureQueue && s.connections.some((c) => c.to === fn.logicalId && new RegExp(`(^|[;\\n])\\s*dlq=${target!.logicalId}\\s*($|[;\\n])`).test(c.label))) continue;
@@ -572,6 +575,28 @@ function browserUploads(s: ImportState): void {
   }
 }
 
+/** Arrows that the rules of the catalog recognise themselves. */
+function arrowsFromCatalog(s: ImportState): void {
+  for (const rule of s.catalog.rules) {
+    if (!rule.import) continue;
+    try {
+      const resources = [...s.raw.values()].map((r) => ({ id: r.id, type: r.type, properties: r.properties }));
+      for (const a of rule.import.arrows(resources, (value) => referencesIn(value).map((r) => r.id))) {
+        const from = s.shapeFor(a.from);
+        const to = s.shapeFor(a.to);
+        if (!s.raw.has(a.evidence)) throw new Error(`'${a.evidence}' is not a resource of the template`);
+        if (from?.kind !== rule.from || to?.kind !== rule.to) {
+          s.notImported(`An arrow from '${a.from}' to '${a.to}' (${a.because}) was left out: they are not a ${s.catalog.kind(rule.from)?.title ?? rule.from} and a ${s.catalog.kind(rule.to)?.title ?? rule.to} of this template.`);
+          continue;
+        }
+        s.fold(a.evidence, s.connect(from, to, a.label ?? '', { kind: 'event', detail: a.because, pointer: pointer('Resources', a.evidence) }));
+      }
+    } catch (e) {
+      s.notImported(`Arrows from ${rule.from} to ${rule.to} were not looked for, because the plugin that adds them failed: ${hookError(e)}.`);
+    }
+  }
+}
+
 export function findStrongConnections(s: ImportState): void {
   functionEvents(s);
   eventSourceMappings(s);
@@ -579,6 +604,7 @@ export function findStrongConnections(s: ImportState): void {
   queuePolicies(s);
   apis(s);
   eventRules(s);
+  arrowsFromCatalog(s);
   lambdaPermissions(s);
   claimRoles(s);
   browserUploads(s);

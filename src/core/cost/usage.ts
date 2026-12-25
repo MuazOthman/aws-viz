@@ -3,6 +3,7 @@
  * and how the values are read. The table is data, so the documentation is generated from it.
  */
 import { BUCKET, BUS, ENDPOINT, FUNCTION, QUEUE, SCHEDULE, TABLE, TOPIC } from '../kinds/aws/helpers';
+import type { Catalog } from '../kinds/registry';
 
 /** A month is 730 hours everywhere in the estimate (8,760 hours a year / 12). */
 export const HOURS_PER_MONTH = 730;
@@ -34,7 +35,7 @@ const K = 1e3;
 const M = 1e6;
 const B = 1e9;
 
-/** Usage names by kind. A kind that is not here has no price model. */
+/** Usage names by kind, for the built-in price models. A plugin gives those of its kinds in `cost.usage`. */
 export const COST_USAGE: Record<string, UsageSpec[]> = {
   [FUNCTION]: [
     { name: 'requests', aliases: ['invocations'], type: 'rate', doc: 'Invocations.', example: 'cost.requests=2M/month', levels: [100 * K, 10 * M, B] },
@@ -64,10 +65,15 @@ export const COST_USAGE: Record<string, UsageSpec[]> = {
   ],
 };
 
+/** Usage names of a kind: those of its definition in the catalog, or else the built-in ones. */
+export function usageOf(kind: string, catalog?: Catalog): UsageSpec[] | undefined {
+  return catalog?.kind(kind)?.cost?.usage ?? (Object.prototype.hasOwnProperty.call(COST_USAGE, kind) ? COST_USAGE[kind] : undefined);
+}
+
 /** Finds a usage name or alias for a kind, ignoring case. */
-export function usageSpec(kind: string, name: string): UsageSpec | undefined {
+export function usageSpec(kind: string, name: string, catalog?: Catalog): UsageSpec | undefined {
   const n = name.toLowerCase();
-  return (COST_USAGE[kind] ?? []).find((s) => s.name.toLowerCase() === n || (s.aliases ?? []).some((a) => a.toLowerCase() === n));
+  return (usageOf(kind, catalog) ?? []).find((s) => s.name.toLowerCase() === n || (s.aliases ?? []).some((a) => a.toLowerCase() === n));
 }
 
 const SCALE: Record<string, number> = { k: K, thousand: K, m: M, mn: M, million: M, b: B, bn: B, billion: B };

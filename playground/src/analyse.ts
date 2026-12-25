@@ -3,7 +3,7 @@
  * example gallery is built and in tests.
  */
 import * as engine from 'aws-viz-engine';
-import type { Config, Diagnostic, PageRef, Plan, Severity } from 'aws-viz-engine';
+import type { Catalog, Config, Diagnostic, PageRef, Plan, Plugin, Severity } from 'aws-viz-engine';
 
 export interface Finding {
   source: 'diagram' | 'review' | 'config';
@@ -17,6 +17,8 @@ export interface Finding {
 export interface Analysis {
   file: string;
   config: Config;
+  /** What the engine knows, plugins included. */
+  catalog: Catalog;
   plan: Plan;
   /** Pages in the order the file has them. */
   pages: PageRef[];
@@ -70,15 +72,20 @@ export function diagramName(name: string | undefined): string {
 }
 
 /** Plans an empty project from one diagram and collects everything the page shows. */
-export function analyse(input: { name?: string; text: string; config?: Config }): Analysis {
+export function analyse(input: { name?: string; text: string; config?: Config; plugins?: Plugin[] }): Analysis {
   const file = diagramName(input.name);
   const config = input.config ?? engine.normaliseConfig(undefined);
-  const catalog = engine.defaultCatalog();
+  const plugins = input.plugins ?? [];
+  const catalog = engine.defaultCatalog(plugins);
   const diagrams = [{ file, text: input.text }];
   const plan = engine.plan({ diagrams, config, catalog, read: () => undefined });
   const reviewFindings = engine.review({ model: plan.model, config, catalog, template: plan.template });
 
-  const findings = [...plan.changeSet.diagnostics.map((d) => toFinding(d, 'diagram')), ...reviewFindings.map((d) => toFinding(d, 'review'))];
+  // The page can't read an npm package, so a name in the config loads nothing by itself.
+  const missing = config.plugins
+    .filter((name) => !plugins.some((p) => p.name === name))
+    .map((name): Finding => ({ source: 'config', severity: 'warning', code: 'AVZ412', message: `Plugin '${name}' is named in the config but is not loaded in this page.`, hint: 'Choose its file under Plugins.' }));
+  const findings = [...missing, ...plan.changeSet.diagnostics.map((d) => toFinding(d, 'diagram')), ...reviewFindings.map((d) => toFinding(d, 'review'))];
   const diagnosticsText = engine.formatDiagnostics(plan.changeSet.diagnostics);
   const findingsText = [diagnosticsText === '' ? 'No problems were found while reading the diagram.' : `Reading the diagram\n${diagnosticsText}`, engine.formatReview(reviewFindings, catalog).trimEnd()]
     .filter((t) => t !== '')
@@ -87,6 +94,7 @@ export function analyse(input: { name?: string; text: string; config?: Config })
   const analysis: Analysis = {
     file,
     config,
+    catalog,
     plan,
     pages: engine.pageOrder(diagrams),
     findings,
@@ -109,7 +117,7 @@ export function analyse(input: { name?: string; text: string; config?: Config })
 /** Draws one page with aws-viz's own renderer. The result is a standalone SVG document. */
 export function drawPage(analysis: Analysis, page: PageRef | undefined, options: { cost?: boolean } = {}): string {
   return engine.renderSvg(analysis.plan.model, {
-    catalog: engine.defaultCatalog(),
+    catalog: analysis.catalog,
     showDiagnostics: true,
     pageOrder: analysis.pages,
     ...(page ? { file: page.file, pageId: page.pageId } : {}),
@@ -119,7 +127,7 @@ export function drawPage(analysis: Analysis, page: PageRef | undefined, options:
 
 /** One line for the gallery: what the diagram holds, counted by kind. */
 export function describeModel(analysis: Analysis): string {
-  const catalog = engine.defaultCatalog();
+  const catalog = analysis.catalog;
   const counts = new Map<string, number>();
   for (const r of analysis.plan.model.resources) {
     const title = catalog.kind(r.kind)?.title ?? r.kind;

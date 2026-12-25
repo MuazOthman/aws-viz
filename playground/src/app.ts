@@ -3,9 +3,12 @@
  * page with `textContent`, and the picture is shown through an <img>, where SVG cannot run script.
  */
 import { extractDrawioFromPng } from 'aws-viz-engine';
+import type { Plugin } from 'aws-viz-engine';
 import examples from 'aws-viz-examples';
+import builtInPlugins from 'aws-viz-plugins';
 import { deflateRaw } from 'pako';
 import { analyse, Analysis, drawPage, Finding, readConfig } from './analyse';
+import { checkPlugin, loadPluginText } from './plugins';
 import { createZip } from './zip';
 
 const byId = <T extends HTMLElement>(id: string): T => {
@@ -31,8 +34,9 @@ interface State {
   page: number;
   file?: string;
   pictureUrl?: string;
+  plugins: Array<{ file: string; plugin: Plugin; chosen: boolean }>;
 }
-const state: State = { page: 0 };
+const state: State = { page: 0, plugins: [] };
 
 // ---------------------------------------------------------------------------------------------
 // Tabs
@@ -181,7 +185,7 @@ function run(): void {
   else showFindings(configStatus, configResult.problems, 'The config is valid.');
   if (!state.source) return;
   try {
-    state.analysis = analyse({ name: state.source.name, text: state.source.text, config: configResult.config });
+    state.analysis = analyse({ name: state.source.name, text: state.source.text, config: configResult.config, plugins: state.plugins.map((p) => p.plugin) });
     if (state.page >= state.analysis.pages.length) state.page = 0;
     showError(undefined);
   } catch (e) {
@@ -245,6 +249,73 @@ byId('paste-run').addEventListener('click', () => {
   const text = byId<HTMLTextAreaElement>('paste').value;
   if (text.trim() === '') showError('Paste the text of a draw.io file first.');
   else open('pasted.drawio', text);
+});
+
+// ---------------------------------------------------------------------------------------------
+// Plugins
+
+function showPlugins(): void {
+  byId('plugin-list').replaceChildren(
+    ...state.plugins.map((entry) => {
+      const { plugin } = entry;
+      const parts = [
+        [plugin.kinds?.length, 'kinds'],
+        [plugin.rules?.length, 'arrows'],
+        [plugin.reviewRules?.length, 'review rules'],
+        [plugin.languages?.length, 'languages'],
+        [plugin.targets?.length, 'targets'],
+      ].filter(([n]) => n);
+      const li = element('li', undefined, 'info');
+      li.append(element('span', plugin.name, 'head'), element('p', `${entry.file}: ${parts.map(([n, what]) => `${n} ${what}`).join(', ') || 'adds nothing'}.`, 'more'));
+      if (entry.chosen) {
+        const button = element('button', 'Remove');
+        button.type = 'button';
+        button.setAttribute('aria-label', `Remove ${plugin.name}`);
+        button.addEventListener('click', () => {
+          state.plugins = state.plugins.filter((p) => p !== entry);
+          showPlugins();
+          run();
+        });
+        li.append(button);
+      }
+      return li;
+    }),
+  );
+}
+
+function showPluginError(message: string | undefined): void {
+  const box = byId('plugin-error');
+  box.textContent = message ?? '';
+  box.hidden = message === undefined;
+}
+
+for (const { file, plugin } of builtInPlugins) {
+  try {
+    state.plugins.push({ file, plugin: checkPlugin(plugin, file), chosen: false });
+  } catch (e) {
+    showPluginError(`${file} could not be loaded: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+if (state.plugins.length > 0) byId<HTMLDetailsElement>('plugins').open = true;
+showPlugins();
+
+const pluginInput = byId<HTMLInputElement>('plugin-file');
+byId('plugin-choose').addEventListener('click', () => pluginInput.click());
+pluginInput.addEventListener('change', async () => {
+  const files = Array.from(pluginInput.files ?? []);
+  pluginInput.value = '';
+  showPluginError(undefined);
+  for (const file of files) {
+    try {
+      const plugin = await loadPluginText(await file.text(), file.name);
+      // Choosing a plugin again replaces it, so that its author can try a change.
+      state.plugins = [...state.plugins.filter((p) => p.plugin.name !== plugin.name), { file: file.name, plugin, chosen: true }];
+    } catch (e) {
+      showPluginError(`${file.name} could not be loaded: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+  showPlugins();
+  run();
 });
 
 byId('config-run').addEventListener('click', run);

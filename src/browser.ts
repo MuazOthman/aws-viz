@@ -18,6 +18,10 @@ export { defineLanguage } from './core/languages/types';
 export type { LanguageDefinition, FunctionDescription, FunctionTrigger, FunctionTarget, FunctionContract, CodeArtifact, HandlerOutput } from './core/languages/types';
 export { defineTarget } from './core/targets';
 export type { TargetDefinition, TargetContext, TargetOutput } from './core/targets';
+export type {
+  KindCost, KindCostResult, CostHookContext, CostFeed, RuleCost, KindSimulation, RuleSimulation, CapacityCheck, ArrowOutcome, KindLive, LiveMetricSpec,
+  KindImport, RuleImport, ImportSource, ImportedArrow, TerraformImport, TerraformImportContext, TerraformStateResource,
+} from './core/kinds';
 export type { SdkSpec, SdkLanguageSpec, TriggerSpec, KindEmit, RuleEmit, TerraformEmitContext, TerraformPart } from './core/kinds';
 export { parseSub, cfnToSub } from './core/emit/cdk/blueprint';
 export type { Blueprint } from './core/emit/cdk/blueprint';

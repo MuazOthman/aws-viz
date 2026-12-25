@@ -179,8 +179,8 @@ unasked; `--check` is the CI mode.
 reads the change set with `aws cloudformation describe-change-set`, asks, then executes it. It was
 tested with stand-ins for `sam` and `aws`, not against AWS.
 
-**D35. Plugins are off unless asked for** (`--plugins`, or a trusted workspace in VS Code). The
-GitHub Action, the MCP server and the playground never load them.
+**D35. Plugins are off unless asked for** (`--plugins`, or a trusted workspace in VS Code). How
+the GitHub Action, the MCP server and the playground ask is in D46 to D48.
 
 **D42. Languages and targets are definitions, like services.** TypeScript, Python, SAM, CDK and Terraform
 are registered in the catalog through the interfaces a plugin uses, so there is one way to add another.
@@ -193,6 +193,27 @@ checking with the real tools; they are reported as AVZ413, as before.
 
 **D44. A VPC box is reported by CDK and Terraform.** It used to be dropped without a message, which
 created its functions outside the VPC.
+
+**D45. What a plugin says about cost, simulation, metrics and import sits on the kind or the arrow**
+(`cost`, `simulate`, `live`, `import`), beside `emit`, so that everything about a service is in one place.
+An answer that can't be used, or a hook that throws, takes out only its own part and is reported. Numbers
+from a plugin are marked as not checked by aws-viz. aws-viz still filters secrets out of what a plugin
+reads from Terraform state. The built-in services keep their own code for these four.
+
+**D46. The GitHub Action loads plugins for the repository's own branches, not for forks** (`plugins: auto`).
+Whoever can push a branch can already run code in a workflow, so this adds no right; a fork can't, so for a
+fork it takes `plugins: true`. The action installs a project's packages only if it needs a plugin from
+them, with `npm ci` and without install scripts. `aws-viz ci report` itself still needs `--plugins`.
+
+**D47. The MCP server loads plugins once, at the start, with `--plugins`.** The configurations we document
+have it. No tool can turn plugins on, and one added to the config later waits for a restart, because an
+assistant can edit the config: otherwise it could run code nobody approved. While plugins are on, standard
+output belongs to the protocol and everything else printed goes to standard error.
+
+**D48. The playground runs a plugin file the person chooses,** and can be built with plugins inside. For
+this its policy allows scripts with a `blob:` address, which only script that already runs can create.
+`connect-src 'none'` stays and also holds for plugins. A plugin could still send the browser to another
+address, so the page says to choose only files you trust. The public playground has no plugins built in.
 
 ## Releases and CI
 

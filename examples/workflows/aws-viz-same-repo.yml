@@ -37,3 +37,4 @@ jobs:
         # with:
         #   working-directory: services/api
         #   fail-on: errors,stale,stateful-removal
+        #   plugins: 'false'    # plugins named in aws-viz.config.json are loaded unless you say this

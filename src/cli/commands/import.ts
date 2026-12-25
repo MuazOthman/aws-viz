@@ -60,7 +60,9 @@ export function importCommands(deps: { run?: CommandRunner } = {}): Command[] {
         return EXIT.ok;
       }
       const loaded = loadConfig(ctx.cwd);
-      const catalog = defaultCatalog(loadPlugins(ctx.cwd, loaded.config.plugins, ctx.flags['plugins'] === true).plugins);
+      const plugins = loadPlugins(ctx.cwd, loaded.config.plugins, ctx.flags['plugins'] === true);
+      if (plugins.diagnostics.length > 0) ctx.err(`${formatDiagnostics(plugins.diagnostics)}\n`);
+      const catalog = defaultCatalog(plugins.plugins);
       const stack = text(ctx.flags['stack']);
       const templateFile = text(ctx.flags['template']) ?? loaded.config.template;
       if (stack !== undefined && text(ctx.flags['template']) !== undefined) {

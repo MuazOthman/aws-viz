@@ -157,13 +157,29 @@ describe('browser build of the engine', () => {
 
   it('builds a page with the strict policy and no inline script or style', () => {
     const html = fs.readFileSync(path.join(out, 'index.html'), 'utf8');
-    expect(html).toContain(`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'" />`);
+    expect(html).toContain(`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' blob:; style-src 'self'; img-src 'self' data: blob:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'" />`);
     expect(html.match(/<script\b[^>]*>/g)).toEqual(['<script type="module" src="app.js">']);
     expect(html).not.toMatch(/<style\b|\sstyle=|\son[a-z]+=|<iframe\b/i);
     // Nothing is loaded from another site: the only absolute addresses are plain links.
     expect([...html.matchAll(/(?:src|href)="(https?:[^"]+)"/g)].map((m) => m[1])).toEqual(['https://github.com/MuazOthman/aws-viz']);
     expect(html.indexOf('Content-Security-Policy')).toBeLessThan(html.indexOf('<script'));
   });
+
+  it('can be built with plugins, which must run in a browser too', () => {
+    const build = (...args: string[]) => spawnSync(process.execPath, [BUILD, '--out', path.join(work, 'with-plugins'), '--clean', '--no-docs', ...args], { cwd: ROOT, encoding: 'utf8' });
+    const uses = path.join(work, 'uses-engine.js');
+    fs.writeFileSync(uses, "const { definePlugin } = require('@muazothman/aws-viz'); module.exports = definePlugin({ name: 'uses-engine' });");
+    const good = build('--plugin', 'examples/plugin-example', '--plugin', uses);
+    expect(good.stderr).toBe('');
+    const app = fs.readFileSync(path.join(work, 'with-plugins', 'app.js'), 'utf8');
+    expect(app).toContain('example.location.placeindex');
+    expect(app).toContain('uses-engine');
+    expect(fs.readFileSync(path.join(out, 'app.js'), 'utf8')).not.toContain('example.location.placeindex');
+    const impure = path.join(work, 'impure.js');
+    fs.writeFileSync(impure, "require('fs'); module.exports = { name: 'impure' };");
+    expect(build('--plugin', impure)).toMatchObject({ status: 1, stderr: expect.stringContaining('Node.js built-in "fs"') });
+    expect(build('--plugin', 'no-such-plugin')).toMatchObject({ status: 1, stderr: expect.stringContaining("'no-such-plugin' was not found") });
+  }, 120_000);
 
   it('copies every sample diagram and describes it from its model', () => {
     const index = JSON.parse(fs.readFileSync(path.join(out, 'examples', 'index.json'), 'utf8')) as Array<{ file: string; title: string; description: string; module: string }>;

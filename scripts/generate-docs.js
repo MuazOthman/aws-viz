@@ -141,7 +141,8 @@ const COMMON = ['logicalId', 'description', 'external', 'tags', 'cost'];
     AVZ409: 'This is refused for safety. Check that folders in the project are not links to somewhere else.',
     AVZ410: "Add `aws-sdk` to dependencies and remove it from `externals` in webpack.config.ts, or move the handlers to AWS SDK v3.",
     AVZ411: 'Correct `aws-viz.config.json`. Its schema gives completion in most editors.',
-    AVZ412: 'Install the plugin in the project, and pass `--plugins` (plugins run code, so they are off by default).',
+    AVZ412: 'Install the plugin in the project, and pass `--plugins` (plugins run code, so they are off by default). For the GitHub Action, the MCP server and the playground, see [Loading plugins](../extending.md#loading-plugins).',
+    AVZ703: 'This comes from a plugin. Report the message to its author. The service is listed without a price, and is not in the total.',
   };
   const review = new Map(REVIEW_RULES.map((r) => [r.code, r]));
   const codes = Object.keys(CODES).sort();
@@ -224,7 +225,7 @@ const COMMON = ['logicalId', 'description', 'external', 'tags', 'cost'];
           globals: { type: 'object' },
         },
       },
-      plugins: { type: 'array', items: { type: 'string' }, description: 'npm packages that add kinds, connections, review rules, languages or targets. Loaded only with --plugins or in a trusted workspace.' },
+      plugins: { type: 'array', items: { type: 'string' }, description: 'npm packages that add kinds, connections, review rules, languages or targets, or files of the project such as ./plugins/mine.js. They run code, so they are loaded only when asked for: see docs/extending.md.' },
       rules: { type: 'object', description: 'Turn diagnostics off, or change their severity.', additionalProperties: { enum: ['off', 'error', 'warning', 'info'] } },
     },
   };

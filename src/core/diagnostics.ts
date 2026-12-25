@@ -96,6 +96,7 @@ export const CODES: Record<string, { severity: Severity; meaning: string }> = {
   AVZ626: { severity: 'warning', meaning: 'openapi.yaml exists and was not written by aws-viz' },
   AVZ701: { severity: 'warning', meaning: 'Usage value for the cost estimate could not be read' },
   AVZ702: { severity: 'warning', meaning: 'Usage name is not known for this kind' },
+  AVZ703: { severity: 'warning', meaning: 'A plugin could not work out a cost' },
 };
 
 export interface DiagnosticInput {

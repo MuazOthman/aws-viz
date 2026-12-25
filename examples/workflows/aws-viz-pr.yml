@@ -6,8 +6,9 @@
 # repository.
 #
 #   1. "aws-viz report" runs on `pull_request`. It can read the repository and nothing else: no secrets,
-#      no permission to write. It checks out the pull request, makes the report (plugins are never
-#      loaded) and keeps it as an artifact. Its result is the check you see on the pull request.
+#      no permission to write. It checks out the pull request, makes the report and keeps
+#      it as an artifact. Plugins, which are code, are loaded for branches of this repository and not
+#      for forks. Its result is the check you see on the pull request.
 #   2. "aws-viz comment" runs on `workflow_run`, from your default branch, when the first has finished.
 #      It may write comments. It never checks out or runs anything from the pull request: it downloads
 #      the artifact, checks it (see action/post-comment.js) and creates or updates one comment.
@@ -44,6 +45,7 @@ jobs:
           comment: 'false'
           # working-directory: services/api
           # fail-on: errors,stale,stateful-removal
+          # plugins: auto    # 'false' for never; 'true' also runs the plugins of pull requests from forks
 
 ---
 # ─────────────────────────────── .github/workflows/aws-viz-comment.yml ──────────────────────────────

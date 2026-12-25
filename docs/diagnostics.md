@@ -141,3 +141,4 @@ A rule can also be set to `error`, `warning` or `info` in the config.
 |---|---|---|
 | [AVZ701](diagnostics/AVZ701.md) | Warning | Usage value for the cost estimate could not be read |
 | [AVZ702](diagnostics/AVZ702.md) | Warning | Usage name is not known for this kind |
+| [AVZ703](diagnostics/AVZ703.md) | Warning | A plugin could not work out a cost |

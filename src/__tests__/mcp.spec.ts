@@ -379,7 +379,7 @@ describe('write tools', () => {
     expect(fs.readdirSync(ctx.cwd).sort()).toEqual(['app.drawio', 'link']);
   });
 
-  test('plugins named in the config are never loaded', () => {
+  test('plugins named in the config are not loaded unless the server was started with them', () => {
     const dir = project({
       'app.drawio': drawio({ shapes: SHAPES, edges: EDGES }),
       'aws-viz.config.json': JSON.stringify({ plugins: ['./evil-plugin.js'] }),
@@ -393,7 +393,38 @@ describe('write tools', () => {
     expect(fs.existsSync(path.join(dir, 'LOADED'))).toBe(false);
     // If the config was accepted, the assistant is told the plugin was left out.
     const notLoaded = validated.diagnostics.filter((d: any) => d.code === 'AVZ412');
-    for (const d of notLoaded) expect(d.message).toContain('not loaded');
+    expect(notLoaded).toHaveLength(1);
+    expect(notLoaded[0]).toMatchObject({ message: expect.stringContaining('not loaded'), hint: expect.stringContaining('--plugins') });
+  });
+
+  test('started with plugins, every tool knows them, and none is loaded later', () => {
+    const dir = project({
+      'app.drawio': drawio({ shapes: [{ id: 'f', type: 'function', label: 'Find', props: { 'cost.requests': '1M/month' } }, { id: 'p', type: 'box', label: 'Places', props: { 'aws-viz.kind': 'example.location.placeindex' } }], edges: [{ id: 'e', from: 'f', to: 'p' }] }),
+      'aws-viz.config.json': JSON.stringify({ plugins: ['./places'] }),
+      'late.js': "require('fs').writeFileSync(require('path').join(__dirname, 'LOADED'), 'x'); module.exports = { name: 'late' };",
+    });
+    fs.cpSync(path.join(__dirname, '..', '..', 'examples', 'plugin-example'), path.join(dir, 'places'), { recursive: true });
+    const ctx = createServer({ cwd: dir, plugins: true });
+    expect(lastJson(call(ctx, 'validate_diagram')).diagnostics.filter((d: any) => d.code === 'AVZ412' || d.severity === 'error')).toEqual([]);
+    expect(call(ctx, 'list_services').texts.join()).toContain('example.location.placeindex');
+    expect(call(ctx, 'estimate_cost').texts.join()).toContain('$500');
+    expect(call(ctx, 'simulate_event', { start: 'Find' }).texts.join()).toContain('searches the index');
+    const planned = lastJson(call(ctx, 'plan'));
+    expect(call(ctx, 'generate', { confirm_hash: planned.inputHash }).isError).toBeFalsy();
+    expect(fs.readFileSync(path.join(dir, 'template.yaml'), 'utf-8')).toContain('AWS::Location::PlaceIndex');
+
+    // An assistant can edit the config. That loads nothing until a person restarts the server.
+    fs.writeFileSync(path.join(dir, 'aws-viz.config.json'), JSON.stringify({ plugins: ['./late.js'] }));
+    const later = lastJson(call(ctx, 'validate_diagram')).diagnostics.filter((d: any) => d.code === 'AVZ412').map((d: any) => d.message);
+    expect(later).toEqual([expect.stringMatching(/late\.js' was not loaded, because it was added/), expect.stringMatching(/places' is no longer in the config/)]);
+    expect(fs.existsSync(path.join(dir, 'LOADED'))).toBe(false);
+  });
+
+  test('a plugin that cannot be loaded blocks writing', () => {
+    const ctx = createServer({ cwd: project({ 'app.drawio': drawio({ shapes: SHAPES, edges: EDGES }), 'aws-viz.config.json': JSON.stringify({ plugins: ['not-installed'] }) }), plugins: true });
+    const planned = lastJson(call(ctx, 'plan'));
+    expect(planned.blocked).toBe(true);
+    expect(call(ctx, 'generate', { confirm_hash: planned.inputHash }).isError).toBe(true);
   });
 
   const importing = available('import') ? test : test.skip;
@@ -438,12 +469,28 @@ describe('write tools', () => {
 describe('command line', () => {
   test('the commands are declared, and the standalone entry reads its options', () => {
     expect(mcpCommands.map((c) => c.name)).toEqual(['mcp']);
-    expect(Object.keys(mcpCommands[0].flags)).toEqual(['read-only']);
+    expect(Object.keys(mcpCommands[0].flags)).toEqual(['read-only', 'plugins']);
     expect(simulateCommands.map((c) => c.name)).toEqual(['simulate']);
-    expect(parseArguments(['--cwd', 'x', '--read-only'])).toEqual({ cwd: 'x', readOnly: true });
-    expect(parseArguments(['--cwd=y'])).toEqual({ cwd: 'y', readOnly: false });
+    expect(parseArguments(['--cwd', 'x', '--read-only'])).toEqual({ cwd: 'x', readOnly: true, plugins: false });
+    expect(parseArguments(['--plugins'])).toEqual({ cwd: '.', readOnly: false, plugins: true });
+    expect(parseArguments(['--cwd=y'])).toEqual({ cwd: 'y', readOnly: false, plugins: false });
     expect(parseArguments(['--nope']).problem).toContain('Unknown option');
   });
+
+  test('a plugin that prints does not break the protocol', () => {
+    const root = path.join(__dirname, '..', '..');
+    const register = require.resolve('ts-node/register/transpile-only');
+    const dir = project({
+      'app.drawio': drawio({ shapes: SHAPES, edges: EDGES }),
+      'aws-viz.config.json': JSON.stringify({ plugins: ['./loud.js'] }),
+      'loud.js': "console.log('LOUD at load'); process.stdout.write('LOUD again\\n'); module.exports = { name: 'loud', reviewRules: [{ code: 'LOUD1', severity: 'info', area: 'clarity', title: 't', explain: 'e', check() { console.log('LOUD in a rule'); } }] };",
+    });
+    const input = [{ jsonrpc: '2.0', id: 1, method: 'ping' }, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'review', arguments: {} } }].map((l) => `${JSON.stringify(l)}\n`).join('');
+    const run = spawnSync(process.execPath, ['-r', register, path.join(root, 'src', 'mcp', 'main.ts'), '--cwd', dir, '--plugins'], { input, encoding: 'utf-8', cwd: root, timeout: 60000, env: { ...process.env, TS_NODE_PROJECT: path.join(root, 'tsconfig.json') } });
+    expect(run.status).toBe(0);
+    expect(run.stdout.trim().split('\n').map((l) => JSON.parse(l).id)).toEqual([1, 2]);
+    for (const said of ['at load', 'again', 'in a rule']) expect(run.stderr).toContain(`LOUD ${said}`);
+  }, 90000);
 
   test('a round trip over stdio', () => {
     const root = path.join(__dirname, '..', '..');

@@ -11,3 +11,9 @@ declare module 'aws-viz-examples' {
   const examples: Example[];
   export default examples;
 }
+
+// Resolved by playground/build.mjs: the plugins given with --plugin. Empty in the public playground.
+declare module 'aws-viz-plugins' {
+  const plugins: Array<{ file: string; plugin: unknown }>;
+  export default plugins;
+}

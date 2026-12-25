@@ -1,3 +1,4 @@
+import { hookError } from '../kinds/hooks';
 import type { Catalog } from '../kinds/registry';
 import { BUCKET, BUS, ENDPOINT, FUNCTION, QUEUE, SCHEDULE, TABLE, TOPIC } from '../kinds/aws/helpers';
 import { kindWord } from '../format';
@@ -154,6 +155,20 @@ export function checkCapacity(model: AppModel, catalog: Catalog, input: Capacity
     bump(events, r.id, rate);
     for (const c of g.out(r)) {
       const to = g.resource(c.to);
+      const hook = catalog.rule(r.kind, to.kind)?.simulate;
+      if (hook?.load) {
+        try {
+          const { events: times = 1, batch = 1 } = hook.load(c, r, to);
+          if (!Number.isFinite(times) || times < 0 || !Number.isFinite(batch) || batch <= 0) throw new Error(`it gave events=${times}, batch=${batch}`);
+          if (times === 0) continue;
+          if (to.kind === FUNCTION) bump(invocations, to.id, (rate * times) / batch);
+          if (path.includes(to.id)) notes.add(`Cycle through ${q(to.label)}: the rate was carried round once and no further. In AWS a loop like this multiplies load until something stops it.`);
+          else flow(to, rate * times, [...path, to.id]);
+          continue;
+        } catch (e) {
+          notes.add(`The load carried from ${q(r.label)} to ${q(to.label)} is assumed to be one for one, because the plugin failed: ${hookError(e)}.`);
+        }
+      }
       if (r.kind === FUNCTION) {
         if (to.kind === TABLE) {
           if (c.intent !== 'write') bump(reads, to.id, rate);
@@ -288,6 +303,21 @@ export function checkCapacity(model: AppModel, catalog: Catalog, input: Capacity
         break;
       default:
         break;
+    }
+  }
+  // Limits that the definition of a kind adds.
+  for (const r of ordered) {
+    const hook = catalog.kind(r.kind)?.simulate;
+    if (!hook?.capacity) continue;
+    try {
+      const checks = hook.capacity(r, { perSecond: events.get(r.id) ?? 0 });
+      for (const k of checks) if (!Number.isFinite(k.value) || k.value < 0 || (k.limit !== null && !(Number.isFinite(k.limit) && k.limit >= 0))) throw new Error(`'${k.what}' has the value ${k.value} and the limit ${k.limit}`);
+      for (const k of checks) {
+        finding(r, k.what, k.value, k.unit, k.limit, k.fromDiagram ? 'from the diagram' : 'documented default', `${k.detail ? `${k.detail} ` : ''}Limit from a plugin, not checked by aws-viz: ${k.source}`);
+        if (k.varies) findings[findings.length - 1].varies = true;
+      }
+    } catch (e) {
+      notes.add(`The limits of ${q(r.label)} were not checked, because the plugin failed: ${hookError(e)}.`);
     }
   }
   if (totalConcurrency > 0 && ordered.filter((r) => r.kind === FUNCTION).length > 1) {

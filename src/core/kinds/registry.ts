@@ -6,6 +6,7 @@ import { RUNTIME_END_OF_LIFE } from '../config';
 import type { TemplateBuilder } from '../emit/template';
 import type { LanguageDefinition } from '../languages/types';
 import type { TargetDefinition } from '../targets/types';
+import type { KindCost, KindImport, KindLive, KindSimulation, RuleCost, RuleImport, RuleSimulation } from './hooks';
 
 export type ShapeMatcher = string | { resIcon: string } | { grIcon: string };
 
@@ -161,6 +162,14 @@ export interface KindDefinition {
   validateContainer?(c: Container, ctx: ModelContext): void;
   /** Set when functions can use this kind from code. */
   sdk?: SdkSpec;
+  /** How it is charged, for `aws-viz cost`. */
+  cost?: KindCost;
+  /** Its limits, for `aws-viz simulate`. */
+  simulate?: KindSimulation;
+  /** Its CloudWatch metrics, for `aws-viz live`. */
+  live?: KindLive;
+  /** How it is read from a template or from Terraform state, for `aws-viz import`. */
+  import?: KindImport;
   docs: { summary: string };
   since: string;
 }
@@ -189,6 +198,12 @@ export interface ConnectionRule {
   emit?: RuleEmit;
   /** Set on rules whose target is a function: what the function receives. */
   trigger?(c: Connection, ctx: ModelContext): TriggerSpec | undefined;
+  /** How usage is carried along the arrow, for `aws-viz cost`. */
+  cost?: RuleCost;
+  /** How events pass along the arrow, for `aws-viz simulate`. */
+  simulate?: RuleSimulation;
+  /** How the arrow is recognised in a template or in Terraform state, for `aws-viz import`. */
+  import?: RuleImport;
   since: string;
 }
 

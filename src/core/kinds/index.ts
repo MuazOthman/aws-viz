@@ -16,6 +16,7 @@ import { typescript } from '../languages/typescript';
 import { cdk, sam, terraform } from '../targets';
 
 export * from './registry';
+export type * from './hooks';
 
 /** The languages and frameworks built into aws-viz. They use the same definitions a plugin does. */
 export const builtInOutputs: Plugin = { name: 'aws-viz-outputs', languages: [typescript, python], targets: [sam, cdk, terraform] };

@@ -238,7 +238,7 @@ describe('command line', () => {
     fs.writeFileSync(path.join(dir, 'app.drawio'), drawio({ shapes, edges }));
     expect(await run('cost', { plugins: true })).toMatchObject({ code: 0, out: expect.stringContaining('Places') });
     expect(await run('render', { plugins: true, format: 'mermaid' })).toMatchObject({ code: 0, out: expect.stringContaining('Places') });
-    expect(await run('simulate', { plugins: true, start: 'GET /places' }, ['event'])).toMatchObject({ code: 0, out: expect.stringContaining("uses 'Places'") });
+    expect(await run('simulate', { plugins: true, start: 'GET /places' }, ['event'])).toMatchObject({ code: 0, out: expect.stringContaining("'Find Place' → 'Places'") });
   });
 });
 

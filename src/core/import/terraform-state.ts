@@ -9,6 +9,9 @@
  * State files hold secrets. Nothing marked sensitive is copied, environment variables and tags whose name
  * or value looks like a secret are left out, and plain boxes carry a name and a type only.
  */
+import { hookError } from '../kinds/hooks';
+import type { TerraformImport } from '../kinds/hooks';
+import type { Catalog } from '../kinds/registry';
 import { toLogicalId } from '../names';
 import { compareStrings, isPlainObject } from '../util';
 import { importTemplate } from './template';
@@ -202,7 +205,7 @@ function pascal(text: string): string {
   return toLogicalId(text).replace(/Dlq$/, 'DLQ');
 }
 
-function nameResources(resources: StateResource[]): void {
+function nameResources(resources: StateResource[], shapeTypes: Record<string, string>): void {
   const base = (r: StateResource) => `${pascal(r.name) || 'Resource'}${r.key !== undefined ? pascal(r.key) : ''}`;
   const groups = new Map<string, StateResource[]>();
   for (const r of resources) (groups.get(base(r)) ?? groups.set(base(r), []).get(base(r))!).push(r);
@@ -212,19 +215,19 @@ function nameResources(resources: StateResource[]): void {
       wanted.set(members[0], name);
       continue;
     }
-    const shapes = members.filter((m) => m.type in SHAPE_TYPES);
+    const shapes = members.filter((m) => m.type in shapeTypes);
     // The same name in several modules: the module goes in front.
     const modules = new Set(shapes.map((m) => m.module));
     const withModule = (m: StateResource) => `${modules.size > 1 ? pascal(m.module.replace(/\bmodule\./g, '')) : ''}${name}`;
     for (const m of shapes) {
       const clash = shapes.filter((x) => withModule(x) === withModule(m)).length > 1;
-      wanted.set(m, clash ? `${withModule(m)}${SHAPE_TYPES[m.type]}` : withModule(m));
+      wanted.set(m, clash ? `${withModule(m)}${shapeTypes[m.type]}` : withModule(m));
     }
     // Helpers give way to shapes: `aws_iam_role.orders` next to `aws_lambda_function.orders` is OrdersIamRole.
     for (const m of members) if (!wanted.has(m)) wanted.set(m, `${shapes.length === 0 && members.filter((x) => x.type === m.type).length === 1 ? '' : pascal(m.module.replace(/\bmodule\./g, ''))}${name}${pascal(m.type.replace(/^aws_/, ''))}`);
   }
   const taken = new Set<string>();
-  for (const r of [...resources].sort((a, b) => Number(!(a.type in SHAPE_TYPES)) - Number(!(b.type in SHAPE_TYPES)) || compareStrings(a.address, b.address))) {
+  for (const r of [...resources].sort((a, b) => Number(!(a.type in shapeTypes)) - Number(!(b.type in shapeTypes)) || compareStrings(a.address, b.address))) {
     const first = wanted.get(r) ?? 'Resource';
     let id = first;
     for (let i = 2; taken.has(id); i++) id = `${first}${i}`;
@@ -236,15 +239,30 @@ function nameResources(resources: StateResource[]): void {
 // ---------------------------------------------------------------------------------------------
 // References
 
+interface KnownType {
+  definition: TerraformImport;
+  /** Kind whose definition reads the type. */
+  kind: string;
+  suffix: string;
+}
+
+/** Terraform types that kinds of the catalog say how to read. Types aws-viz reads itself are not replaced. */
+function knownTypes(catalog: Catalog): Map<string, KnownType> {
+  const out = new Map<string, KnownType>();
+  for (const k of catalog.kinds) for (const type of Object.keys(k.import?.terraform ?? {}).sort()) out.set(type, { definition: k.import!.terraform![type], kind: k.kind, suffix: k.suffix });
+  return out;
+}
+
 class References {
   private readonly exact = new Map<string, string>();
   private arns: Array<{ arn: string; id: string }> = [];
 
-  constructor(resources: StateResource[]) {
+  constructor(resources: StateResource[], known: Map<string, KnownType>) {
     for (const r of resources) {
-      const arn = str(r.attrs['arn']);
+      const own = known.get(r.type)?.definition;
+      const arn = str(r.attrs[own?.arn ?? 'arn']);
       if (arn !== undefined && arn.startsWith('arn:')) this.arns.push({ arn, id: r.id });
-      for (const attribute of ['id', 'name', 'url', 'function_name', 'bucket', 'invoke_arn', 'qualified_arn', 'stream_arn', 'execution_arn']) {
+      for (const attribute of ['id', 'name', 'url', 'function_name', 'bucket', 'invoke_arn', 'qualified_arn', 'stream_arn', 'execution_arn', ...(own?.names ?? [])]) {
         const value = str(r.attrs[attribute]);
         if (value !== undefined) this.exact.set(`${r.type}\u0000${value}`, r.id);
       }
@@ -318,15 +336,18 @@ interface Translation {
   skipped: string[];
 }
 
-function translate(all: StateResource[], file: string): Translation {
+function translate(all: StateResource[], file: string, catalog: Catalog): Translation {
+  const known = knownTypes(catalog);
+  const shapeTypes = { ...Object.fromEntries([...known].filter(([, k]) => !k.definition.helper).map(([type, k]) => [type, k.suffix])), ...SHAPE_TYPES };
   const out: Translation = { resources: {}, merged: [], notes: [], skipped: [] };
   const resources = all.filter((r) => {
     if (!UTILITY.test(r.type)) return true;
     out.skipped.push(r.address);
     return false;
   });
-  nameResources(resources);
-  const refs = new References(resources);
+  nameResources(resources, shapeTypes);
+  const refs = new References(resources, known);
+  const envTypes = ['aws_dynamodb_table', 'aws_s3_bucket', 'aws_sqs_queue', 'aws_sns_topic', 'aws_cloudwatch_event_bus', 'aws_lambda_function', ...[...known].filter(([, k]) => !k.definition.helper).map(([type]) => type)];
   const ofType = (type: string) => resources.filter((r) => r.type === type).sort((a, b) => compareStrings(a.id, b.id));
   const put = (r: StateResource, type: string, properties: Json, more: Json = {}) => {
     out.resources[r.id] = { Type: type, Properties: defined(properties), ...more };
@@ -365,7 +386,7 @@ function translate(all: StateResource[], file: string): Translation {
     const env = envOf(a);
     for (const name of Object.keys(env).sort()) {
       const value = env[name];
-      const ref = refs.to(value, 'aws_dynamodb_table', 'aws_s3_bucket', 'aws_sqs_queue', 'aws_sns_topic', 'aws_cloudwatch_event_bus', 'aws_lambda_function');
+      const ref = refs.to(value, ...envTypes);
       if (ref !== value) variables[name] = ref;
       else if (looksSecret(name, value)) out.notes.push(`The environment variable '${name}' of '${r.id}' looks like a secret, so its value was not copied into the diagram.`);
       else variables[name] = value;
@@ -374,7 +395,7 @@ function translate(all: StateResource[], file: string): Translation {
     for (const name of hidden) {
       // The value is used to see what it names, and then dropped: only the reference is kept.
       const value = r.hiddenEnv[name];
-      const ref = refs.to(value, 'aws_dynamodb_table', 'aws_s3_bucket', 'aws_sqs_queue', 'aws_sns_topic', 'aws_cloudwatch_event_bus', 'aws_lambda_function');
+      const ref = refs.to(value, ...envTypes);
       if (ref !== value) variables[name] = ref;
     }
     if (hidden.length > 0) out.notes.push(`The values of ${hidden.length} environment variable${hidden.length === 1 ? '' : 's'} of '${r.id}' are marked sensitive in the state, so they were not copied into the diagram: ${hidden.join(', ')}.`);
@@ -630,6 +651,49 @@ function translate(all: StateResource[], file: string): Translation {
     if (isPlainObject(properties)) properties['Events'] = Object.fromEntries(Object.keys(list).sort().map((k) => [k, list[k]]));
   }
 
+  // ---- types that kinds of the catalog read ---------------------------------------------------------
+  /** A plugin decides what is copied, but not that a secret is. */
+  const withoutSecrets = (value: unknown, name: string, r: StateResource, depth = 0): unknown => {
+    if (depth > 60) return undefined;
+    if (Array.isArray(value)) return value.map((v) => withoutSecrets(v, name, r, depth + 1)).filter((v) => v !== undefined);
+    if (isPlainObject(value)) {
+      const keys = Object.keys(value);
+      if (keys.length === 1 && (keys[0] === 'Ref' || keys[0] === 'Fn::GetAtt')) return value;
+      return Object.fromEntries(keys.map((k) => [k, withoutSecrets(value[k], k === 'Fn::Sub' ? name : k, r, depth + 1)]).filter(([, v]) => v !== undefined));
+    }
+    if (typeof value !== 'string' || !looksSecret(name, value)) return value;
+    out.notes.push(`'${name}' of '${r.id}' looks like a secret, so its value was not copied into the diagram.`);
+    return undefined;
+  };
+  for (const r of resources) {
+    const type = known.get(r.type);
+    if (!type || handled.has(r)) continue;
+    const idFor = (value: unknown, ...types: string[]): string | undefined => {
+      const byName = refs.byValue(value, ...types);
+      if (byName !== undefined) return byName;
+      const sub = refs.sub(value);
+      const id = isPlainObject(sub) ? /^\$\{([A-Za-z0-9]+)\.Arn\}/.exec(String(sub['Fn::Sub']))?.[1] : undefined;
+      return id !== undefined && resources.some((x) => x.id === id && types.includes(x.type)) ? id : undefined;
+    };
+    try {
+      const answer = type.definition.read(
+        { id: r.id, address: r.address, type: r.type, attributes: copy(r.attrs) as Json },
+        { ref: (value, ...types) => refs.to(value, ...types), idOf: idFor, tags: () => tags(r), note: (message) => void out.notes.push(message) },
+      );
+      if (answer === undefined) continue;
+      if ('partOf' in answer) {
+        if (answer.partOf === r.id || !resources.some((x) => x.id === answer.partOf)) throw new Error(`it is part of '${answer.partOf}', which is not in the state`);
+        merge(r, answer.partOf);
+      } else {
+        const properties = withoutSecrets(answer.properties, '', r);
+        put(r, answer.type, isPlainObject(properties) ? properties : {});
+        handled.add(r);
+      }
+    } catch (e) {
+      out.notes.push(`'${r.id}' (${r.type}) is shown as a plain box, because the plugin that adds ${type.kind} could not read it: ${hookError(e)}.`);
+    }
+  }
+
   // ---- everything else: a plain box, with its name and type and nothing more --------------------------
   const idOf = new Map(resources.map((r) => [r.address.replace(/\[[^\]]*\]$/, ''), r.id]));
   for (const r of resources) {
@@ -668,7 +732,7 @@ export function importTerraformState(state: unknown, options: ImportOptions): Im
   }
   if (resources.length === 0) return fail(file, `${file} has no managed resources, so there is nothing to import.`);
 
-  const translated = translate(resources, file);
+  const translated = translate(resources, file, options.catalog);
   const result = importTemplate({ Resources: translated.resources }, options);
 
   // Helper resources that nothing uses are not drawn.

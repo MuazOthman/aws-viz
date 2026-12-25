@@ -2,7 +2,7 @@
   "mcpServers": {
     "aws-viz": {
       "command": "npx",
-      "args": ["-y", "@muazothman/aws-viz", "mcp"]
+      "args": ["-y", "@muazothman/aws-viz", "mcp", "--plugins"]
     }
   }
 }

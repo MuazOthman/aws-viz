@@ -40,7 +40,9 @@ working; see [docs/migration.md](docs/migration.md).
   and Parameter Store, more EventBridge targets, Pipes and Scheduler, Aurora Serverless, ECS on
   Fargate, Bedrock.
 - Plugins, which add AWS services, infrastructure-as-code frameworks and programming languages, with a
-  worked example of each. See [docs/extending.md](docs/extending.md).
+  worked example of each. A service from a plugin can also have prices, simulation rules, live metrics and
+  import from templates and Terraform state. The GitHub Action, the MCP server and the playground load
+  plugins too. See [docs/extending.md](docs/extending.md).
 - Architecture review, cost estimates, and rendering as SVG, Mermaid and an HTML report.
 - A GitHub Action that comments on pull requests, a browser playground and a documentation site.
 - Import from a template, a deployed stack or Terraform state; drift detection.
