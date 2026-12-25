@@ -42,3 +42,62 @@ describe('other targets through the planner (T-11, X-04)', () => {
     expect(project.plan().changeSet.resources.find((r) => r.op === 'remove' && r.stateful)?.logicalId).toBe('Items');
   });
 });
+
+describe('review findings on the first pull request', () => {
+  const tables = drawio({ shapes: [{ id: 't', type: 'table', label: 'Items' }, { id: 'b', type: 'bucket', label: 'Files' }] });
+  const onlyBucket = drawio({ shapes: [{ id: 'b', type: 'bucket', label: 'Files' }] });
+
+  test('a CDK project without a TypeScript function still gets its package.json', () => {
+    const project = memoryProject({ 'app.drawio': tables }, { version: 1, target: 'cdk' });
+    expect(project.generate().blocked).toBe(false);
+    const pkg = JSON.parse(project.files['package.json']);
+    expect({ ...pkg.dependencies, ...pkg.devDependencies }).toHaveProperty('aws-cdk-lib');
+    expect({ ...pkg.dependencies, ...pkg.devDependencies }).toHaveProperty('constructs');
+    expect(Object.keys(project.plan().changeSet.files)).toEqual([]);
+  });
+
+  test.each(['cdk', 'terraform'])('removing a table needs confirmation with target %s, which has no template on disk', (target) => {
+    const project = memoryProject({ 'app.drawio': tables }, { version: 1, target });
+    project.generate();
+    expect(project.files['template.yaml']).toBeUndefined();
+    project.files['app.drawio'] = onlyBucket;
+    const blocked = project.plan();
+    expect(blocked.blocked).toBe(true);
+    expect(blocked.changeSet.diagnostics.map((d) => d.code)).toContain('AVZ403');
+    // The table was written with DeletionPolicy: Retain, so its data would be kept but unmanaged.
+    expect(blocked.changeSet.resources.find((r) => r.op === 'remove')).toMatchObject({ logicalId: 'Items', stateful: true, dataLoss: 'orphaned' });
+    expect(project.plan({ allowRemove: ['Items'] }).blocked).toBe(false);
+  });
+
+  test('removing a table that lives in a nested stack needs confirmation', () => {
+    const inStack = (withTable: boolean) =>
+      drawio({
+        shapes: [
+          { id: 's', type: 'box', label: 'Orders', props: { 'aws-viz.kind': 'stack' }, width: 400, height: 300 },
+          { id: 'q', type: 'queue', label: 'Jobs', parent: 's' },
+          ...(withTable ? [{ id: 't', type: 'table', label: 'Items', parent: 's' }] : []),
+        ],
+      });
+    const project = memoryProject({ 'app.drawio': inStack(true) });
+    project.generate();
+    expect(project.files['template.Orders.yaml']).toContain('Items:');
+    project.files['app.drawio'] = inStack(false);
+    const blocked = project.plan();
+    expect(blocked.blocked).toBe(true);
+    expect(blocked.changeSet.resources.find((r) => r.op === 'remove')).toMatchObject({ logicalId: 'Items', dataLoss: 'orphaned' });
+    const allowed = project.generate({ allowRemove: ['Items'] });
+    expect(allowed.blocked).toBe(false);
+    expect(project.files['template.Orders.yaml']).not.toContain('Items:');
+  });
+
+  test('reserved concurrency from the config defaults reaches every function', () => {
+    const project = memoryProject(
+      { 'app.drawio': drawio({ shapes: [{ id: 'a', type: 'function', label: 'One' }, { id: 'b', type: 'function', label: 'Two', props: { concurrency: '2' } }] }) },
+      { version: 1, defaults: { 'aws.lambda.function': { concurrency: 5 } } },
+    );
+    project.generate();
+    const t = project.files['template.yaml'];
+    expect(t).toMatch(/One:[\s\S]*?ReservedConcurrentExecutions: 5/);
+    expect(t).toMatch(/Two:[\s\S]*?ReservedConcurrentExecutions: 2/);
+  });
+});

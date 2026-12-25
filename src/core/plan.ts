@@ -250,8 +250,14 @@ export function plan(input: PlanInput): Plan {
     const stateful = kind?.stateful ?? true;
     const replacement = model.resources.find((r) => r.logicalId === old.logicalId && r.match === 'new');
     const node = currentResource(old.logicalId);
-    const exists = node !== undefined;
-    const retained = isPlainObject(node) && node['DeletionPolicy'] === 'Retain';
+    // The resource counts as existing if aws-viz wrote it anywhere: the main template, a nested
+    // stack's template, or (for CDK and Terraform, which have no template on disk) the lock file.
+    const typePointer = `/Resources/${old.logicalId}/Type`;
+    const policyPointer = `/Resources/${old.logicalId}/DeletionPolicy`;
+    const nested = Object.values(lock?.stacks ?? {}).find((values) => typePointer in values);
+    const exists = node !== undefined || typePointer in old.generated || nested !== undefined;
+    const recordedPolicy = old.generated[policyPointer] ?? nested?.[policyPointer];
+    const retained = isPlainObject(node) ? node['DeletionPolicy'] === 'Retain' : recordedPolicy === 'Retain' || recordedPolicy === 'Snapshot';
     const dataLoss: ResourceChange['dataLoss'] = !stateful || !exists ? 'none' : retained ? 'orphaned' : 'destroyed';
     const change: ResourceChange = {
       op: replacement ? 'replace' : 'remove',
@@ -510,7 +516,8 @@ export function plan(input: PlanInput): Plan {
     }
   }
   const hasTypescript = model.resources.some((r) => r.kind === FUNCTION && languageOf(r, config) === 'typescript');
-  if (hasTypescript) {
+  // A CDK app is TypeScript and needs its packages, whatever language the functions are in.
+  if (hasTypescript || config.target === 'cdk') {
     const pkgText = read('package.json');
     const merged = mergePackageJson(pkgText, handlers, config.build === 'webpack');
     if (merged !== undefined) put('package.json', merged, 'shared', pkgText);
@@ -518,7 +525,7 @@ export function plan(input: PlanInput): Plan {
       for (const [path, content] of Object.entries(PROJECT_FILES)) if (read(path) === undefined) put(path, content, 'user', undefined);
     }
   }
-  if (!hasTypescript && input.scaffoldProject !== false && model.resources.some((r) => r.kind === FUNCTION) && read('.gitignore') === undefined) {
+  if (!hasTypescript && config.target !== 'cdk' && input.scaffoldProject !== false && model.resources.some((r) => r.kind === FUNCTION) && read('.gitignore') === undefined) {
     put('.gitignore', PROJECT_FILES['.gitignore'], 'user', undefined);
   }
 

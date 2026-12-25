@@ -73,7 +73,8 @@ const lambdaFunction = defineKind({
       if (own('runtime')) props['Runtime'] = s['runtime'];
       if (own('memory')) props['MemorySize'] = s['memory'];
       if (own('timeout')) props['Timeout'] = s['timeout'];
-      if (own('concurrency')) props['ReservedConcurrentExecutions'] = s['concurrency'];
+      // Unlike memory and timeout, a default from the config has no place in Globals, so it is written here.
+      if ('concurrency' in s) props['ReservedConcurrentExecutions'] = s['concurrency'];
       if (own('architecture')) props['Architectures'] = [s['architecture']];
       if (typeof s['description'] === 'string') props['Description'] = s['description'];
       if (isPlainObject(s['tags'])) props['Tags'] = Object.fromEntries(Object.entries(s['tags']).map(([k, v]) => [k, String(v)]));
