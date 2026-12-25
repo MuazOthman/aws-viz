@@ -105,7 +105,8 @@ describe('action.yml and the example workflows', () => {
         env: { PATH: `${dir}/bin:${process.env.PATH}`, HOME: dir, GITHUB_WORKSPACE: repo, RUNNER_TEMP: dir, GITHUB_OUTPUT: `${dir}/out`, GITHUB_STEP_SUMMARY: `${dir}/summary`, AWS_VIZ_VERSION: '1.2.3', AWS_VIZ_WORKDIR: '.', AWS_VIZ_BASE: 'main', AWS_VIZ_FAIL_ON: '', AWS_VIZ_LABELS: '', AWS_VIZ_APPROVAL_LABEL: '', AWS_VIZ_PR_NUMBER: '1', AWS_VIZ_PLUGINS: 'auto', AWS_VIZ_OWN_CODE: 'false', ...env },
       });
       const calls = fs.existsSync(`${dir}/calls`) ? fs.readFileSync(`${dir}/calls`, 'utf-8') : '';
-      return { code: r.status, out: r.stdout + r.stderr, on: / --plugins\b/.test(calls), installed: calls.includes(`npm ${repo} ci`), ran: calls.includes('npx ') };
+      return { code: r.status, out: r.stdout + r.stderr, on: / --plugins\b/.test(calls), // The folder is matched by name: on Windows, bash prints the same path in another form (/c/... for C:\...).
+        installed: /^npm \S*[\\/]repo ci\b/m.test(calls), ran: calls.includes('npx ') };
     };
     const PACKAGE = JSON.stringify({ plugins: ['aws-viz-plugin-x'] });
     const FILE = JSON.stringify({ plugins: ['./x.js'] });
