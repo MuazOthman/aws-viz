@@ -92,7 +92,8 @@ npx @muazothman/aws-viz deploy --stack-name my-app
 `deploy` first checks that the generated files are up to date. It then runs `sam build` (after webpack, in a project from 0.0.x), creates a
 CloudFormation change set with `sam deploy`, shows it, and asks before going on. If the change set
 would or could replace or delete anything that holds data, or can't be checked, `deploy` stops, whatever
-you answer: only `--allow-data-loss` lets it go on. It waits for the result, and exits with code 1 if the
+you answer: only `--allow-data-loss` lets it go on. A type of resource that aws-viz does not know counts as
+holding data. So does a new value for a secret. It waits for the result, and exits with code 1 if the
 deployment fails or is rolled back. aws-viz never holds credentials: this uses your own SAM CLI and AWS CLI
 profile.
 

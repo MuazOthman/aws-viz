@@ -674,7 +674,7 @@ export function plan(input: PlanInput): Plan {
         code: replacement ? 'AVZ404' : 'AVZ403',
         message: replacement
           ? `'${old.label}' would be replaced: ${change.note}.`
-          : `'${old.label}' (${kind?.title ?? old.kind}) is no longer in the diagram and would be removed from the template. ${
+          : `'${old.label}' (${kind?.title ?? old.kind}) is no longer in the diagram and would be removed from ${merges ? 'the template' : 'the generated files'}. ${
               !stateful ? 'This run never removes resources.' : dataLoss === 'orphaned' ? 'The deployed resource and its data are kept, but nothing manages it any more.' : 'Its data would be deleted on the next deployment.'
             }`,
         hint: `If that is what you want, confirm with --allow-remove ${old.logicalId}.`,
@@ -725,7 +725,7 @@ export function plan(input: PlanInput): Plan {
 
   // A shape that is still drawn can stop needing a resource too: it became `external`, or lost an arrow.
   for (const [file, values] of [[config.template, base], ...Object.entries(lock?.stacks ?? {})] as Array<[string, Record<string, unknown>]>) {
-    if (!lock || !merges) break;
+    if (!lock) break;
     const recorded = unflatten(values);
     const holdsData = resourcesWithData(recorded, catalog);
     for (const [name, body] of Object.entries(isPlainObject(recorded['Resources']) ? recorded['Resources'] : {})) {
@@ -736,6 +736,18 @@ export function plan(input: PlanInput): Plan {
       // A deployment of a WebSocket API is made anew whenever its routes change, under another name.
       if (type === 'AWS::ApiGatewayV2::Deployment' && Object.keys(split.location).some((n) => n.startsWith(name.replace(/Deployment.*$/, 'Deployment')))) continue;
       const shape = model.resources.find((r) => r.logicalId === name);
+      if (!merges) {
+        // The files are written anew, so nothing can stay in them: a run that never removes is refused, as for a shape that is gone.
+        if (input.noRemove && !allowed(shape?.label ?? name, name)) {
+          diagnostics.add({
+            code: 'AVZ403',
+            message: `'${shape?.label ?? name}' (${type}) would be removed from the generated files, because the diagram no longer creates it. This run never removes resources.`,
+            hint: "If that is what you want, run 'aws-viz generate'. If not, undo the change in the diagram.",
+            ...(shape ? { shapes: shape.shapes } : {}),
+          });
+        }
+        continue;
+      }
       if (canKeep) {
         keepResources.add(name);
         if (file !== config.template) keepStacks.add(file);
@@ -926,7 +938,7 @@ export function plan(input: PlanInput): Plan {
   }
   // A resource that changes file is one move, not a removal and a resource full of new values.
   merge.changes = [
-    ...merge.changes.filter((c) => pathOf(c.path)[0] !== 'Resources' || !movedNames.has(pathOf(c.path)[1])).map((c) => (c.note === 'resource removed' ? { file: config.template, ...c } : c)),
+    ...merge.changes.filter((c) => pathOf(c.path)[0] !== 'Resources' || !movedNames.has(pathOf(c.path)[1])).map((c) => (c.note === 'resource removed' && merges ? { file: config.template, ...c } : c)),
     ...movedChanges,
   ];
   merge.conflicts.push(...movedConflicts);

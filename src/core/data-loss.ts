@@ -35,7 +35,7 @@ const CREATE_ONLY: Record<string, string[]> = {
 };
 
 /** Properties whose change gives the resource, which stays, another value than the one it holds now. */
-const NEW_VALUE: Record<string, string[]> = {
+export const NEW_VALUE: Record<string, string[]> = {
   'AWS::SecretsManager::Secret': ['GenerateSecretString', 'SecretString'],
 };
 
