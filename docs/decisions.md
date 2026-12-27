@@ -210,6 +210,12 @@ have it. No tool can turn plugins on, and one added to the config later waits fo
 assistant can edit the config: otherwise it could run code nobody approved. While plugins are on, standard
 output belongs to the protocol and everything else printed goes to standard error.
 
+**D52. The MCP server speaks the new protocol version and the older ones, in one process.** A request that
+carries its own version (2026-07-28) is answered from that request alone; any other is answered as before.
+Older assistants keep working, and the server still has no dependency. Clients may keep the list of tools for
+five minutes and may not share it, because it depends on the project's plugins and on `--read-only`. The
+versions are in `src/mcp/server.ts` and were checked against the published specification.
+
 **D48. The playground runs a plugin file the person chooses,** and can be built with plugins inside. For
 this its policy allows scripts with a `blob:` address, which only script that already runs can create.
 `connect-src 'none'` stays and also holds for plugins. A plugin could still send the browser to another

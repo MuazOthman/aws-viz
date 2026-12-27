@@ -45,7 +45,7 @@ let nextId = 1;
 const request = (ctx: ServerContext, method: string, params?: unknown): JsonRpcResponse => {
   const response = handle({ jsonrpc: '2.0', id: nextId++, method, ...(params !== undefined ? { params } : {}) }, ctx);
   expect(response).toBeDefined();
-  return response!;
+  return response as JsonRpcResponse;
 };
 interface Called {
   texts: string[];
@@ -482,12 +482,18 @@ describe('command line', () => {
       register = undefined;
     }
     const dir = project();
+    const ownVersion = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': {} };
     const lines = [
       { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'spec', version: '0' } } },
       { jsonrpc: '2.0', method: 'notifications/initialized' },
       { jsonrpc: '2.0', id: 2, method: 'tools/list' },
       { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'validate_diagram', arguments: {} } },
       { jsonrpc: '2.0', id: 4, method: 'nope' },
+      // Requests in the newer style, in the same process. A cancellation gets no answer.
+      { jsonrpc: '2.0', id: 5, method: 'server/discover', params: { _meta: ownVersion } },
+      { jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'validate_diagram', arguments: {}, _meta: ownVersion } },
+      { jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 6, _meta: ownVersion } },
+      { jsonrpc: '2.0', id: 7, method: 'ping' },
     ];
     const input = lines.map((l) => JSON.stringify(l)).join('\n') + '\nnot json\n';
     const args = register ? ['--import', register, source, '--cwd', dir, '--read-only'] : fs.existsSync(compiled) ? [compiled, '--cwd', dir, '--read-only'] : undefined;
@@ -504,12 +510,15 @@ describe('command line', () => {
     expect(run.status).toBe(0);
     // Standard output holds protocol messages only: one JSON document per line.
     const out = run.stdout.split('\n').filter((l) => l !== '').map((l) => JSON.parse(l));
-    expect(out.map((r) => r.id)).toEqual([1, 2, 3, 4, null]);
+    expect(out.map((r) => r.id)).toEqual([1, 2, 3, 4, 5, 6, 7, null]);
     expect(out[0].result).toMatchObject({ protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'aws-viz' } });
     expect(out[1].result.tools.map((t: any) => t.name)).not.toContain('generate');
     expect(out[2].result.isError).toBe(false);
     expect(JSON.parse(out[2].result.content[0].text)).toMatchObject({ valid: true, diagrams: ['app.drawio'] });
     expect(out[3].error.code).toBe(-32601);
-    expect(out[4].error.code).toBe(-32700);
+    expect(out[4].result).toMatchObject({ resultType: 'complete', supportedVersions: ['2026-07-28'] });
+    expect(out[5].result).toMatchObject({ resultType: 'complete', content: out[2].result.content });
+    expect(out[6].result).toEqual({});
+    expect(out[7].error.code).toBe(-32700);
   }, 90000);
 });
