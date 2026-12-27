@@ -60,7 +60,7 @@ function costFor(model: AppModel, before: AppModel, catalog: Catalog, env: NodeJ
           high: r.estimated ? cost.formatMoney(r.high) : '',
           ...(r.basis === 'range' ? { note: 'No usage given: low to high usage.' } : {}),
         })),
-        assumptions: now.assumptions,
+        assumptions: [...now.warnings, ...now.assumptions],
         priceDate: now.priceDate,
       },
     };

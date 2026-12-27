@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { estimateCost, parseUsage } from '../core/cost/index.js';
+import { costMarkdown, estimateCost, formatCost, parseUsage } from '../core/cost/index.js';
 import { defaultCatalog, defineConnection, defineKind, Plugin } from '../core/kinds/index.js';
 import { FUNCTION } from '../core/kinds/aws/helpers.js';
 import { checkCapacity } from '../core/simulate/index.js';
@@ -106,6 +106,26 @@ describe('buses, schedules and topics', () => {
     expect(row(e, 'Work').assumptions[0]).toContain('4.38K requests');
   });
 
+  test('a schedule that EventBridge Scheduler runs costs money, a rule does not', () => {
+    const of = (expression: string | undefined, ...types: string[]) =>
+      row(
+        estimateOf(
+          [{ id: 's', type: 'schedule', label: 'Tick', props: { ...(expression ? { expression } : {}), 'cost.requests': '3M/month' } }, ...types.map((type, i): TestShape => ({ id: `t${i}`, type, label: `Target${i}` }))],
+          types.map((_, i): TestEdge => ({ from: 's', to: `t${i}` })),
+        ),
+        'Tick',
+      );
+    for (const expression of ['rate(1 minute)', undefined]) {
+      expect(of(expression, 'function').medium).toBe(0);
+      for (const type of ['queue', 'topic']) expect(of(expression, type).medium).toBeCloseTo(3, 6);
+      const mixed = of(expression, 'function', 'queue', 'topic');
+      expect(mixed.medium).toBeCloseTo(6, 6);
+      expect(mixed.assumptions.join(' ')).toMatch(/EventBridge Scheduler \(for 'Target1', 'Target2'\).*For functions: An EventBridge scheduled rule/);
+    }
+    // One that runs once is a job for Scheduler too, whatever it starts.
+    expect(of('at(2030-01-01T00:00:00)', 'function').medium).toBeCloseTo(3, 6);
+  });
+
   test('a bus adds its events to those of a function', () => {
     const e = estimateOf(
       [{ id: 'b', type: 'bus', label: 'Events', props: { 'cost.messages': '10M/month' } }, { id: 'f', type: 'function', label: 'Work', props: { 'cost.requests': '1000/month' } }, { id: 't', type: 'topic', label: 'News' }],
@@ -180,4 +200,14 @@ describe('what a plugin says about an arrow', () => {
   test('a usage name the target does not have is reported', () => {
     expect(run({ metric: 'nope', from: 'requests' }).diagnostics).toMatchObject([{ code: 'AVZ703', message: expect.stringContaining("'nope' is not a usage name of 'Idx'") }]);
   });
+});
+
+test('a NAT gateway is named as missing from the estimate', () => {
+  const of = (props: Record<string, string>) =>
+    estimateOf([{ id: 'v', type: 'box', label: 'Net', props: { 'aws-viz.kind': 'aws.vpc', ...props }, width: 400, height: 400 }, { id: 'f', type: 'function', label: 'Worker', parent: 'v' }], []);
+  const e = of({ nat: 'true' });
+  expect(e.warnings).toEqual([expect.stringContaining("The NAT gateway of 'Net' is not in this estimate")]);
+  for (const out of [formatCost(e), costMarkdown(e)]) expect(out).toMatch(/NAT gateway of .*is not in this estimate/);
+  expect(of({}).warnings).toEqual([]);
+  expect(formatCost(of({}))).toContain('NAT gateways, interface endpoints');
 });

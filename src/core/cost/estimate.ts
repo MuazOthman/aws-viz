@@ -9,6 +9,8 @@
  * Pure and deterministic: the same model, region and price data always give the same estimate.
  */
 import { BUCKET, BUS, CLIENT, DEFAULT_MEMORY, ENDPOINT, FUNCTION, QUEUE, SCHEDULE, TABLE, TOPIC } from '../kinds/aws/helpers.js';
+import { isExternal, VPC } from '../kinds/aws/network.js';
+import { usesScheduler } from '../kinds/aws/serverless.js';
 import { hookError } from '../kinds/hooks.js';
 import type { CostHookContext, KindCost } from '../kinds/hooks.js';
 import type { Catalog } from '../kinds/registry.js';
@@ -85,6 +87,7 @@ export const COST_EXCLUDED: string[] = [
   'Retries, failed invocations and messages moved to dead-letter queues',
   'Lambda provisioned concurrency and extra ephemeral storage',
   'Backups, point-in-time recovery, replication and storage classes other than S3 Standard',
+  'NAT gateways, interface endpoints and public IPv4 addresses of a VPC, which AWS charges for by the hour, used or not',
 ];
 
 type Triple = [number, number, number];
@@ -547,14 +550,22 @@ export function estimateCost(model: AppModel, options: CostOptions): CostEstimat
     },
     [SCHEDULE](r) {
       if (outgoing(r).length === 0) return { cost: [0, 0, 0], basis: 'usage', assumptions: ['Not connected to anything, so nothing is created.'], excluded: [] };
-      const scheduler = typeof r.settings['expression'] === 'string' && typeof r.settings['timezone'] === 'string';
-      if (!scheduler) return { cost: [0, 0, 0], basis: 'usage', assumptions: ['An EventBridge scheduled rule: AWS does not charge for these. The function it starts is priced in its own row.'], excluded: [] };
+      // A rule can only start functions, at a rate or cron expression without a time zone. The rest takes EventBridge Scheduler.
+      const own = typeof r.settings['expression'] === 'string' && usesScheduler(r);
+      const all = outgoing(r);
+      const targets = own ? all : all.filter((c) => byId.get(c.to)!.kind !== FUNCTION);
+      const free = 'An EventBridge scheduled rule: AWS does not charge for these. The function it starts is priced in its own row.';
+      if (targets.length === 0) return { cost: [0, 0, 0], basis: 'usage', assumptions: [free], excluded: [] };
       const n = vol(r, 'requests');
-      const targets = outgoing(r).length;
+      const why = own ? (typeof r.settings['timezone'] === 'string' ? 'a time zone is set' : 'it runs once') : `for ${[...new Set(targets.map((c) => name(byId.get(c.to)!)))].sort(compareStrings).join(', ')}`;
       return {
-        cost: each((i) => n.v[i] * targets * p.eventBridge.scheduledInvocation.usd),
+        cost: each((i) => n.v[i] * targets.length * p.eventBridge.scheduledInvocation.usd),
         basis: n.basis,
-        assumptions: [`Invocations: ${n.note}${targets > 1 ? `, for each of ${targets} targets` : ''}.`, `EventBridge Scheduler (a time zone is set): ${perMillion(p.eventBridge.scheduledInvocation.usd)} invocations.`],
+        assumptions: [
+          `Invocations: ${n.note}${targets.length > 1 ? `, for each of ${targets.length} targets` : ''}.`,
+          `EventBridge Scheduler (${why}): ${perMillion(p.eventBridge.scheduledInvocation.usd)} invocations.`,
+          ...(targets.length < all.length ? [`For functions: ${free}`] : []),
+        ],
         excluded: [],
       };
     },
@@ -664,6 +675,10 @@ export function estimateCost(model: AppModel, options: CostOptions): CostEstimat
   const sum = (pick: (r: CostRow) => number) => round(rows.filter((r) => r.estimated).reduce((total, r) => total + pick(r), 0));
   const warnings: string[] = [];
   if (!data.verified || data.source === 'manual') warnings.push(UNVERIFIED_PRICES_WARNING);
+  const nat = model.containers.filter((c) => c.kind === VPC && c.settings['nat'] === true && !isExternal(c)).map((c) => `'${c.label || c.logicalId}'`).sort(compareStrings);
+  if (nat.length > 0) {
+    warnings.push(`The NAT gateway of ${nat.join(', ')} is not in this estimate or its total. AWS charges for it by the hour, used or not, and by the gigabyte: see https://aws.amazon.com/vpc/pricing/.`);
+  }
   const fromPlugins = rows.filter((r) => r.estimated && catalog.kind(r.kind)?.cost).map((r) => r.label);
   if (fromPlugins.length > 0) warnings.push(`Prices from plugins, which aws-viz has not checked, are used for: ${fromPlugins.join(', ')}.`);
   return {
