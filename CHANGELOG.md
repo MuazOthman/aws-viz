@@ -48,7 +48,8 @@ working; see [docs/migration.md](docs/migration.md).
 - A GitHub Action that comments on pull requests, a browser playground and a documentation site.
 - Import from a template, a deployed stack or Terraform state; drift detection.
 - CDK and Terraform output; `switch` from SAM to CDK.
-- An MCP server and an assistant plugin; simulation of events, failures and load.
+- An MCP server and an assistant plugin; simulation of events, failures and load. The server speaks MCP
+  2026-07-28 and the older versions back to 2024-11-05.
 - Alarms and dashboards; a deployment pipeline for GitHub Actions; a draw.io shape library;
   ready-made patterns; architecture history; a live overlay of metrics.
 

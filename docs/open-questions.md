@@ -58,7 +58,6 @@ does not help, because `nodejs14.x` can no longer be deployed at all.
 - CloudFront managed policy IDs in `src/core/kinds/aws/cloudfront.ts`.
 - Action versions in the generated deployment pipeline (`PIPELINE_ACTIONS` in
   `src/core/ops/pipelines.ts`): `aws-actions/configure-aws-credentials@v5`, `aws-actions/setup-sam@v2`.
-- The MCP protocol versions the server announces (`src/mcp/server.ts`).
 
 *Recommendation:* check the runtime table before the first release; the rest can be checked when the
 feature that uses them is announced.
