@@ -9,22 +9,42 @@ import { inflatePage, parseDrawio } from './parser/drawio.js';
 export class DiagramEditError extends Error {}
 
 const escAttr = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/\n/g, '&#10;');
-const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** The rest of a tag after its name. A `>` in an attribute is legal XML and doesn't end the tag. */
+const REST = `(?:"[^"]*"|'[^']*'|[^'">])*>`;
+/** Matches the opening tags with one of these names, such as 'mxCell|object'. */
+export const openTag = (names: string, flags = 'g'): RegExp => new RegExp(`<(${names})(?=[\\s/>])${REST}`, flags);
+
+interface Attribute {
+  start: number;
+  end: number;
+  /** As it is written, without the quotes. */
+  value: string;
+}
+
+/** Finds an attribute of a tag, never text inside the value of another one. */
+function findAttr(tag: string, name: string): Attribute | undefined {
+  for (const m of tag.matchAll(/\s([^\s=/>"']+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
+    if (m[1] === name) return { start: m.index, end: m.index + m[0].length, value: m[2] ?? m[3] };
+  }
+  return undefined;
+}
 
 function setAttr(tag: string, name: string, value: string): string {
-  const re = new RegExp(`(\\s)${escRe(name)}="[^"]*"`);
-  if (re.test(tag)) return tag.replace(re, (_m, space: string) => `${space}${name}="${escAttr(value)}"`);
+  const at = findAttr(tag, name);
+  if (at) return `${tag.slice(0, at.start + 1)}${name}="${escAttr(value)}"${tag.slice(at.end)}`;
   return tag.replace(/\s*(\/?)>$/, (_m, slash: string) => ` ${name}="${escAttr(value)}"${slash ? ' /' : ''}>`);
 }
 function getAttr(tag: string, name: string): string | undefined {
-  return new RegExp(`\\s${escRe(name)}="([^"]*)"`).exec(tag)?.[1];
+  return findAttr(tag, name)?.value.replace(/"/g, '&quot;').replace(/>/g, '&gt;');
 }
 function removeAttr(tag: string, name: string): string {
-  return tag.replace(new RegExp(`\\s${escRe(name)}="[^"]*"`), '');
+  const at = findAttr(tag, name);
+  return at ? tag.slice(0, at.start) + tag.slice(at.end) : tag;
 }
 
 function decompress(text: string): string {
-  return text.replace(/(<diagram\b[^>]*>)([^<]+)(<\/diagram>)/g, (whole, open: string, body: string, close: string) => {
+  return text.replace(new RegExp(`(<diagram(?=[\\s/>])${REST})([^<]+)(</diagram>)`, 'g'), (whole, open: string, body: string, close: string) => {
     if (body.trim() === '') return whole;
     try {
       return `${open}${inflatePage(body.trim())}${close}`;
@@ -45,10 +65,19 @@ interface Located {
   wrapper: boolean;
 }
 
+/** The opening tag that carries the id of a shape, or undefined if it is not between `start` and `end`. */
+export function findShapeTag(text: string, start: number, end: number, cellId: string): RegExpExecArray | undefined {
+  const re = openTag('mxCell|object|UserObject');
+  re.lastIndex = start;
+  const id = escAttr(cellId);
+  for (let m = re.exec(text); m && m.index < end; m = re.exec(text)) if (getAttr(m[0], 'id') === id) return m;
+  return undefined;
+}
+
 function locate(text: string, pageId: string, cellId: string): Located {
   let pageStart = 0;
   let pageEnd = text.length;
-  const pages = [...text.matchAll(/<diagram\b[^>]*>/g)];
+  const pages = [...text.matchAll(openTag('diagram'))];
   if (pages.length > 0) {
     const index = pages.findIndex((m, i) => (getAttr(m[0], 'id') ?? `page-${i + 1}`) === pageId);
     if (index < 0) throw new DiagramEditError(`Page '${pageId}' is not in the diagram.`);
@@ -56,10 +85,8 @@ function locate(text: string, pageId: string, cellId: string): Located {
     const close = text.indexOf('</diagram>', pageStart);
     pageEnd = close < 0 ? text.length : close;
   }
-  const re = new RegExp(`<(mxCell|object|UserObject)\\b[^>]*\\sid="${escRe(escAttr(cellId))}"[^>]*>`, 'g');
-  re.lastIndex = pageStart;
-  const m = re.exec(text);
-  if (!m || m.index >= pageEnd) throw new DiagramEditError(`Shape '${cellId}' is not on page '${pageId}'.`);
+  const m = findShapeTag(text, pageStart, pageEnd, cellId);
+  if (!m) throw new DiagramEditError(`Shape '${cellId}' is not on page '${pageId}'.`);
   return { pageStart, pageEnd, tagStart: m.index, tagEnd: m.index + m[0].length, tag: m[0], wrapper: m[1] !== 'mxCell' };
 }
 
@@ -102,7 +129,7 @@ export function applyDiagramEdits(source: string, edits: DiagramEdit[], file = '
         let cellStart = at.tagStart;
         let cellTag = at.tag;
         if (at.wrapper) {
-          const m = /<mxCell\b[^>]*>/g;
+          const m = openTag('mxCell');
           m.lastIndex = at.tagEnd;
           const found = m.exec(text);
           if (!found) throw new DiagramEditError('The diagram is damaged near a shape.');
@@ -114,7 +141,7 @@ export function applyDiagramEdits(source: string, edits: DiagramEdit[], file = '
         if (cell?.bounds) {
           const x = cell.bounds.x - (parent?.bounds?.x ?? 0);
           const y = cell.bounds.y - (parent?.bounds?.y ?? 0);
-          rest = rest.replace(/<mxGeometry\b[^>]*>/, (g) => setAttr(setAttr(g, 'x', String(x)), 'y', String(y)));
+          rest = rest.replace(openTag('mxGeometry', ''), (g) => setAttr(setAttr(g, 'x', String(x)), 'y', String(y)));
         }
         text = text.slice(0, cellStart) + setAttr(cellTag, 'parent', parentId) + rest;
         break;
