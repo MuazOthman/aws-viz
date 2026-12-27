@@ -1,10 +1,13 @@
 import * as fs from 'fs';
-import { formatDiagnostics } from '../../core/diagnostics.js';
+import * as path from 'path';
+import { Diagnostics, formatDiagnostics } from '../../core/diagnostics.js';
 import { IMPORT_CODES, importToPages, importTemplate, ImportResult, parseTemplateText, updateDiagram, writeDrawio } from '../../core/import/index.js';
 import { importTerraformState } from '../../core/import/terraform-state.js';
 import { defaultCatalog } from '../../core/kinds/index.js';
+import { LOCK_FILE_NAME, LockFile, parseLock } from '../../core/lock.js';
+import { getAt, isPlainObject } from '../../core/util.js';
 import { AwsCliError, CommandRunner, getStackTemplate, IMPORT_POLICY } from '../../node/aws.js';
-import { loadConfig, loadPlugins, ProjectError, readProjectFile, resolveInside } from '../../node/project.js';
+import { loadConfig, loadPlugins, ProjectError, readProjectFile, resolveInside, toPosix } from '../../node/project.js';
 import { Command, CommandContext, EXIT } from '../command.js';
 
 export const DEFAULT_IMPORT_OUTPUT = 'architecture.drawio';
@@ -30,12 +33,28 @@ function describe(ctx: CommandContext, result: ImportResult, source: string, cat
   if (other.length > 0) ctx.out(`\n${formatDiagnostics(other)}\n`);
 }
 
+/** The templates of nested stacks that are files of the project: those aws-viz wrote, and those the template names. */
+function nestedTemplates(cwd: string, template: unknown, templateFile: string, lock: LockFile | undefined): Record<string, unknown> {
+  const resources = getAt(template, ['Resources']);
+  const named = (isPlainObject(resources) ? Object.values(resources) : [])
+    .map((r) => getAt(r, ['Properties', 'Location']) ?? getAt(r, ['Properties', 'TemplateURL']))
+    .filter((x): x is string => typeof x === 'string' && !/^[a-z0-9]+:\/\//i.test(x))
+    .map((x) => toPosix(path.join(path.dirname(templateFile), x)));
+  const out: Record<string, unknown> = {};
+  for (const file of new Set([...Object.keys(lock?.stacks ?? {}), ...named])) {
+    const content = readProjectFile(cwd, file);
+    const parsed = content === undefined ? undefined : parseTemplateText(content);
+    if (parsed && parsed.errors.length === 0) out[file] = parsed.value;
+  }
+  return out;
+}
+
 /** The import command. The command runner can be replaced, so tests never call AWS. */
 export function importCommands(deps: { run?: CommandRunner } = {}): Command[] {
   const importCommand: Command = {
     name: 'import',
     summary: 'Draw a diagram from a template or a deployed stack',
-    usage: 'aws-viz import [--template <file>] [--stack <name>] [--terraform-state <file>] [--out <file.drawio>] [--update <existing.drawio>] [--json]',
+    usage: 'aws-viz import [--template <file>] [--stack <name>] [--terraform-state <file> [--env-values]] [--out <file.drawio>] [--update <existing.drawio>] [--json]',
     help:
       'Reads a SAM or CloudFormation template and writes a draw.io diagram of it. Resources aws-viz has no shape\n' +
       'for become plain boxes; arrows with weak evidence are dashed. With --stack, the template is fetched with\n' +
@@ -44,7 +63,8 @@ export function importCommands(deps: { run?: CommandRunner } = {}): Command[] {
     flags: {
       template: { type: 'string', value: 'file', doc: 'Template to read. Defaults to the template of the project.' },
       stack: { type: 'string', value: 'name', doc: 'Read the template of a deployed stack, using the AWS CLI.' },
-      'terraform-state': { type: 'string', value: 'file', doc: "Read Terraform state instead: terraform.tfstate, or the output of 'terraform show -json'. Secrets in it are not copied." },
+      'terraform-state': { type: 'string', value: 'file', doc: "Read Terraform state instead: terraform.tfstate, or the output of 'terraform show -json'." },
+      'env-values': { type: 'boolean', doc: 'With --terraform-state: copy the values of environment variables too, except those that look like a secret. Without it, only their names are listed.' },
       out: { type: 'string', value: 'file', doc: `Diagram to write. Defaults to ${DEFAULT_IMPORT_OUTPUT}.` },
       update: { type: 'string', value: 'file', doc: 'Update this diagram instead: add what is missing, mark what no longer matches, move nothing.' },
       force: { type: 'boolean', doc: 'Replace the --out file if it exists.' },
@@ -76,6 +96,11 @@ export function importCommands(deps: { run?: CommandRunner } = {}): Command[] {
         return EXIT.problems;
       }
 
+      if (ctx.flags['env-values'] && stateFile === undefined) {
+        ctx.err('--env-values is for --terraform-state. A template keeps its variables, so nothing needs copying.\n');
+        return EXIT.problems;
+      }
+
       let template: unknown;
       let source: string;
       let fromState: ImportResult | undefined;
@@ -89,7 +114,7 @@ export function importCommands(deps: { run?: CommandRunner } = {}): Command[] {
           ctx.err(`${stateFile} is not JSON: ${(e as Error).message}\n`);
           return EXIT.problems;
         }
-        fromState = importTerraformState(state, { catalog, file: stateFile });
+        fromState = importTerraformState(state, { catalog, file: stateFile, copyEnvironment: ctx.flags['env-values'] === true });
         source = stateFile;
       } else if (stack !== undefined) {
         try {
@@ -117,9 +142,15 @@ export function importCommands(deps: { run?: CommandRunner } = {}): Command[] {
       if (existing !== undefined) {
         const before = readProjectFile(ctx.cwd, existing);
         if (before === undefined) throw new ProjectError(`'${existing}' does not exist in ${ctx.cwd}.`);
-        const updated = updateDiagram(before, template, { catalog, file: existing, templateFile: source });
-        if (updated.imported.notes.some((n) => n.severity === 'error')) {
-          ctx.err(`${formatDiagnostics(updated.imported.notes.filter((n) => n.severity === 'error'))}\n`);
+        // The lock file knows shapes by the path of the diagram as plan writes it.
+        const file = toPosix(path.relative(ctx.cwd, path.resolve(ctx.cwd, existing)));
+        const problems = new Diagnostics();
+        const lock = parseLock(readProjectFile(ctx.cwd, LOCK_FILE_NAME), problems);
+        if (problems.items.length > 0) ctx.err(`${formatDiagnostics(problems.items)}\n`);
+        const nested = stack === undefined ? nestedTemplates(ctx.cwd, template, templateFile, lock) : undefined;
+        const updated = updateDiagram(before, template, { catalog, file, templateFile: source, ...(lock ? { lock } : {}), ...(nested ? { nested } : {}) });
+        if (updated.notes.some((n) => n.severity === 'error')) {
+          ctx.err(`${formatDiagnostics(updated.notes.filter((n) => n.severity === 'error'))}\n`);
           return EXIT.problems;
         }
         const target = text(ctx.flags['out']) ?? existing;
@@ -129,7 +160,10 @@ export function importCommands(deps: { run?: CommandRunner } = {}): Command[] {
           return EXIT.problems;
         }
         const changed = updated.drawio !== before;
-        if (changed || target !== existing) fs.writeFileSync(full, updated.drawio);
+        if (changed || target !== existing) {
+          fs.mkdirSync(path.dirname(full), { recursive: true });
+          fs.writeFileSync(full, updated.drawio);
+        }
         if (ctx.flags['json']) {
           ctx.out(JSON.stringify({ source, diagram: target, changed, added: updated.added, addedArrows: updated.addedArrows, unmatched: updated.unmatched, notes: updated.notes }, null, 2) + '\n');
           return EXIT.ok;
@@ -158,6 +192,7 @@ export function importCommands(deps: { run?: CommandRunner } = {}): Command[] {
         return EXIT.problems;
       }
       const drawio = writeDrawio(importToPages(result, catalog));
+      fs.mkdirSync(path.dirname(full), { recursive: true });
       fs.writeFileSync(full, drawio, ctx.flags['force'] ? {} : { flag: 'wx' });
       if (ctx.flags['json']) {
         ctx.out(JSON.stringify({ source, diagram: out, resources: result.resources, connections: result.connections, notes: result.notes }, null, 2) + '\n');

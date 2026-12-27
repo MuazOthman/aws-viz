@@ -106,14 +106,15 @@ function wrapped(id: string, label: string, properties: Record<string, string> |
   return `        <object label="${escapeAttribute(label)}"${attributes} id="${escapeAttribute(id)}">\n          <mxCell ${cellAttributes}>\n            ${geometry}\n          </mxCell>\n        </object>`;
 }
 
-export function shapeXml(shape: DrawioShape): string {
+/** `parent` is the layer the cell goes on: `1` in a new file, and whatever the layer is called in an existing one. */
+export function shapeXml(shape: DrawioShape, parent = '1'): string {
   const label = shape.sublabel !== undefined ? `${htmlText(shape.label)}<br><font style="font-size: 10px;" color="#666666">${htmlText(shape.sublabel)}</font>` : htmlText(shape.label);
   const geometry = `<mxGeometry x="${Math.round(shape.x)}" y="${Math.round(shape.y)}" width="${Math.round(shape.width)}" height="${Math.round(shape.height)}" as="geometry"/>`;
-  return wrapped(shape.id, label, shape.properties, `style="${escapeAttribute(shape.style)}" vertex="1" parent="1"`, geometry);
+  return wrapped(shape.id, label, shape.properties, `style="${escapeAttribute(shape.style)}" vertex="1" parent="${escapeAttribute(parent)}"`, geometry);
 }
 
-export function edgeXml(edge: DrawioEdge): string {
-  return wrapped(edge.id, htmlText(edge.label), edge.properties, `style="${escapeAttribute(edge.style)}" edge="1" parent="1" source="${escapeAttribute(edge.from)}" target="${escapeAttribute(edge.to)}"`, '<mxGeometry relative="1" as="geometry"/>');
+export function edgeXml(edge: DrawioEdge, parent = '1'): string {
+  return wrapped(edge.id, htmlText(edge.label), edge.properties, `style="${escapeAttribute(edge.style)}" edge="1" parent="${escapeAttribute(parent)}" source="${escapeAttribute(edge.from)}" target="${escapeAttribute(edge.to)}"`, '<mxGeometry relative="1" as="geometry"/>');
 }
 
 /** The text of a `.drawio` file with one `<diagram>` per page. */
