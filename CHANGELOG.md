@@ -54,6 +54,75 @@ working; see [docs/migration.md](docs/migration.md).
 - Alarms and dashboards; a deployment pipeline for GitHub Actions; a draw.io shape library;
   ready-made patterns; architecture history; a live overlay of metrics.
 
+### Fixed after the review of this release
+
+The review found these in versions of this branch before the release.
+
+**Data and safety**
+
+- `deploy` never runs a change set that would or could delete data, or that can't be read, without
+  `--allow-data-loss`. A resource type it does not know counts as holding data. It also looks into nested stacks,
+  and exits with 1 if the deployment fails.
+- Changing the target lists the hand edits that would be left behind, such as an authoriser, and asks first
+  (AVZ425). `switch cdk` stops when a nested stack would be deleted. Going back to `sam` lists what is out of
+  date in the old template (AVZ445).
+- `import` no longer widens permissions, expiry rules or triggers, and no longer copies values of environment
+  variables from Terraform state unless you pass `--env-values`. What the diagram has no words for is kept as it
+  is. One exception: a function with `DynamoDBReadPolicy` gains `dynamodb:ConditionCheckItem`; the plan lists it.
+- Naming only some of a project's diagrams no longer removes what the others hold (AVZ230).
+- `--prune` asks before data is lost and refuses a resource that is still used (AVZ429).
+- Changing how a secret's value is generated needs `--allow-remove`, because it replaces the live value.
+
+**Security**
+
+- A label or property named `__proto__`, `constructor` or `prototype` is refused. Such a label could switch off
+  the pull request check.
+- Labels can no longer end the comment or docstring they are written into and become code.
+- The review and the pull request report read the committed templates, so access added by hand is shown.
+- The guides use `npx @muazothman/aws-viz` everywhere. `npx aws-viz` is another package.
+
+**Plan and templates**
+
+- The first resource on a blank diagram is written to the template.
+- The plan lists changes to shared settings, such as a newer default runtime, and permissions as they really are
+  in the template.
+- Hand edits go along when a resource moves into or out of a stack box. Tags are compared one by one.
+- Upgrading a 0.0.x project keeps logical IDs such as `users`, and table settings changed by hand.
+- `lock --repair` keeps earlier renames and reads both sides of a merge conflict.
+- A new label on a VPC or stack box no longer replaces it.
+- Names that differ in punctuation, or in letters of another script, are different resources.
+- Files that can't be read or are not UTF-8 stop the run with nothing written.
+
+**What AWS refuses is reported before it is deployed**
+
+- Resources that need each other in a loop, overlapping bucket notifications, impossible queue batches, address
+  ranges and variable names, and services a VPC without a NAT gateway can't reach (AVZ351, AVZ362 to AVZ364).
+- `external=` works on tables, buckets and topics, one-time schedules work, and narrower CloudFront paths come
+  first. `spa=true` no longer turns errors of an API into pages.
+
+**Projects, CDK and Terraform**
+
+- `sam build` works on a new TypeScript project and with the template in a subfolder. In an existing project,
+  move `esbuild` to `dependencies` or run `npm run build`.
+- `pipeline` writes a workflow for the languages and stacks of the project, and refuses targets other than `sam`.
+- CDK installs `requirements.txt` for Python functions and creates alarms. Deleting the unused SAM template no
+  longer changes the address of its HTTP API.
+
+**GitHub Action**
+
+- The pull request check compares with what the pull request would be merged into. `base-ref` takes a branch
+  name. `untrusted` is `auto` by default.
+- Several projects in one repository each get a comment of their own (`comment-id`), and a `github-token` of your
+  own updates the earlier comment (`comment-author`).
+
+**Drift, cost and live metrics**
+
+- `drift` exits with 1 when the check was incomplete, and reads nested stacks. What you accept about AWS counts
+  for one stack, so accept earlier entries again.
+- Cost estimates handle loops, buses and schedules, refuse usage they can't read (AVZ701), and say when a NAT
+  gateway is not included.
+- `live` covers rules to queues and topics, nested stacks, and the account and region of the environment.
+
 ### Changed
 
 - Node.js 22.13 or later is needed, and the package is made of ES modules. See

@@ -184,7 +184,7 @@ Unless you or samconfig.toml say otherwise, it passes --resolve-s3 and --capabil
 |---|---|
 | `--stack-name <name>` | CloudFormation stack name. Defaults to samconfig.toml. |
 | `-y, --yes` | Deploy without asking. Does not allow the loss of data. |
-| `--allow-data-loss` | Go on when something that holds data would or could be replaced or deleted, or when that could not be checked. Without it such a deployment is always refused. |
+| `--allow-data-loss` | Go on when something that holds data would or could be replaced or deleted, when it is of a type aws-viz does not know, or when that could not be checked. Without it such a deployment is always refused. |
 | `--plugins` | Load the plugins named in the config. Plugins run code. |
 
 ## lock

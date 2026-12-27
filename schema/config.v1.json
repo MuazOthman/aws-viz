@@ -169,7 +169,7 @@
             },
             "schema": {
               "type": "string",
-              "description": "Path of your GraphQL schema file. aws-viz never writes it; `sam deploy` uploads it."
+              "description": "Path of your GraphQL schema file, relative to the project. aws-viz never writes it; `sam deploy` uploads it."
             },
             "tracing": {
               "type": "boolean",
@@ -965,7 +965,7 @@
             },
             "definition": {
               "type": "string",
-              "description": "Path of your own Amazon States Language file. Connected resources are passed to it as substitutions such as ${OrdersTableName}."
+              "description": "Path of your own Amazon States Language file, relative to the project. Connected resources are passed to it as substitutions such as ${OrdersTableName}."
             },
             "tracing": {
               "type": "boolean",
@@ -1153,7 +1153,7 @@
                   },
                   "schema": {
                     "type": "string",
-                    "description": "Path of your GraphQL schema file. aws-viz never writes it; `sam deploy` uploads it."
+                    "description": "Path of your GraphQL schema file, relative to the project. aws-viz never writes it; `sam deploy` uploads it."
                   },
                   "tracing": {
                     "type": "boolean",
@@ -1949,7 +1949,7 @@
                   },
                   "definition": {
                     "type": "string",
-                    "description": "Path of your own Amazon States Language file. Connected resources are passed to it as substitutions such as ${OrdersTableName}."
+                    "description": "Path of your own Amazon States Language file, relative to the project. Connected resources are passed to it as substitutions such as ${OrdersTableName}."
                   },
                   "tracing": {
                     "type": "boolean",

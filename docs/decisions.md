@@ -58,14 +58,17 @@ you can keep notes on shapes.
 **D8. Limits.** Files over 20 MB and pages over 50 MB after decompression are refused (AVZ103). Files
 that declare XML entities are refused rather than expanded (AVZ101).
 
-**D9. Names.** `Get Items` becomes `GetItems`. Names that are already letters and digits are kept
-exactly, so adopted projects keep their logical IDs. HTTP endpoints and schedules keep the 0.0.x
+**D9. Names.** `Get Items` becomes `GetItems`. A new project capitalises each word, so `users`
+becomes `Users`. Without a lock file, a resource of the same type in the template keeps its name, so adopted
+projects keep their logical IDs. HTTP endpoints and schedules keep the 0.0.x
 rule (letters and digits only, no re-capitalising), because their names appear in event keys of
 existing templates: `GET /items` gives the event `GETitemsApi`, as before.
 
 **D10. Name clashes.** When two new shapes of different kinds have the same name, the one whose kind
 sorts first keeps the plain name and the other gets its kind added (`Orders`, `OrdersQueue`), with
-the warning AVZ205. The result is recorded in the lock file, so it never changes afterwards.
+the warning AVZ205. The result is recorded in the lock file, so it never changes afterwards. Labels are compared
+in full except for case and extra spaces, and routes by method and path. A name that belongs to a deployed resource
+of another type counts as taken, because CloudFormation refuses a type change under one logical ID.
 
 **D11. Runtime retirement is judged against a fixed date.** "Retired" and "retiring soon" are
 decided against a constant in the code (`RUNTIME_REFERENCE_DATE`, 27 December 2026), not today's
@@ -182,8 +185,10 @@ handler folder, not in `src/generated`, because SAM packages one folder per Pyth
 **D33. `generate` needs `--yes` when there is no terminal.** In CI it refuses rather than writing
 unasked; `--check` is the CI mode.
 
-**D34. `deploy` runs your own tools.** It runs `sam build`, `sam deploy --no-execute-changeset`,
-reads the change set with `aws cloudformation describe-change-set`, asks, then executes it. It was
+**D34. `deploy` runs your own tools and never deletes data unasked for.** It runs `sam build` and
+`sam deploy --no-execute-changeset`, reads the change set, asks, executes it and waits. A change set that would or
+could delete data, or can't be read, needs `--allow-data-loss`; answering yes is not enough. SAM's change set says
+nothing about the inside of nested stacks, so a second one that includes them is made, read and deleted. It was
 tested with stand-ins for `sam` and `aws`, not against AWS.
 
 **D35. Plugins are off unless asked for** (`--plugins`, or a trusted workspace in VS Code). How
@@ -239,13 +244,197 @@ turning off `dlq` therefore needs `--allow-remove` (AVZ403, AVZ404), or the appr
 Log groups are left out: they go with the function or service they belong to.
 
 **D50. `watch --write` stops if a removal can't be avoided.** With SAM, what is no longer drawn stays in the
-templates, nested ones too. CDK and Terraform files are written anew, so there the run is refused (AVZ403).
+templates, nested ones too. CDK and Terraform files are written anew, so there the run is refused (AVZ403). A drawn
+shape that stops creating its resource, for example a topic newly marked `external`, is treated the same way.
 
 **D53. The package is made of ES modules.** Node.js 22.13 and later can still `require()` it. The VS Code
 extension bundles it into one CommonJS file, so nothing that `src/index.ts` exports may use top-level `await` or
 `import.meta`; `packaging.spec.ts` checks that. Plugins are loaded with `createRequire`, which takes both module
 formats and keeps the API synchronous. A lint rule refuses `require` and `__dirname`, because TypeScript does
 not report them.
+
+## Decisions from the review
+
+Made while fixing what the review of 0.1.0 found. Some narrow or extend an earlier decision and say so.
+
+**D55. An event or an output goes as a whole.** When its arrow is deleted, hand-made changes in it go too, as
+with a resource (D21), and AVZ421 shows them, because what would be left has no `Type` or `Value`. If you
+changed that `Type` or `Value` yourself, it is yours and stays.
+
+**D56. What you deleted by hand comes back whole or not at all.** If the diagram wants something new in it, that
+is one conflict for the resource or event, and `--accept-diagram` writes all of it.
+
+**D57. The permissions in a plan are read from the template before and after the merge,** not from the lock
+file, so an edited or hand-written policy counts as it is.
+
+**D58. Changing the target asks about hand edits once.** The lock file records a target that writes files of its
+own (`project.target`; missing means SAM). The first plan after a change compares the old templates with the
+lock file and stops with AVZ425 until each edit is confirmed with `--accept-diagram`. *Why that option:*
+dropping your edit in favour of the diagram is what it already means. `switch --yes` only sets the target;
+nothing is lost until `generate`, which stops.
+
+**D59. `--prune` follows D21.** A resource with data that `--prune` names also needs `--allow-remove`, even if
+it would be retained.
+
+**D60. A resource that changes template takes hand edits along** as a three-way merge of its old place with the
+new one. A renamed stack box moves the whole file. Comments inside a single moved resource are lost, and the
+plan says so.
+
+**D61. Amends D23: table properties are the exception on adoption.** 0.0.x wrote them once and never again, so
+what differs from its defaults is an edit, and is kept or is a conflict. It rewrote all other values it managed
+on every run, so those are still shown as corrections.
+
+**D62. `--keep-mine <path>` keeps any value it names; `*` settles conflicts only.** With `*` for everything, one
+option would silently hold back every change from the diagram and record it as done.
+
+**D63. `lock --repair` trusts the old lock file for names, the template for values.** Without a readable lock
+file it stops when a shape may be a renamed resource (AVZ427); `logicalId` on the shape answers.
+
+**D64. A new generated value for a secret counts as data loss** (AVZ404), although CloudFormation changes it in
+place.
+
+**D65.** Boxes that create something (VPC, nested stack) are in the lock file under `containers`. Replacing one
+is a warning (AVZ222), but an error when the lock file is older than that record, because then the upgrade
+itself may be the cause.
+
+**D66.** Shapes an older version joined are split, and for resources with data that is an error until confirmed
+with `logicalId` or the same label (AVZ220).
+
+**D67.** The lock file says which diagrams a project was made from. A run that leaves out one that still exists
+stops (AVZ230), because nobody took its shapes out of a diagram. The 0.0.x API reads those diagrams too, because
+there calls always added up. A diagram that was deleted is not asked about. `validate`, and `ci report` with
+named diagrams, do not report it.
+
+**D68.** An endpoint is a WebSocket API only if something says so: a route key, an arrow from a function to it,
+or `apiType`. A wrong guess created a second API beside the real one.
+
+**D69.** Names with `__proto__`, `constructor` or `prototype` are refused, and nested values are built from own
+properties only. Either would do; both are there because the names come from pull requests.
+
+**D70. Loops are looked for in the finished template,** as a graph of what refers to what after the SAM
+transform, because an arrow sees only its two ends. Functions that call each other are refused, not given fixed
+names: a fixed name would replace deployed functions. Terraform is left out, because it creates policies and
+notifications on their own.
+
+**D71. A generated name that is taken gets a hash, and the lock file decides who keeps the plain one.** Only the
+clashing resource gets a new name.
+
+**D72. Across stacks a queue or topic policy admits all rules of the event bus,** not the one rule: the rule's
+stack already needs the target's stack, so naming the rule would be a loop.
+
+**D73. `spa=true` has two forms.** Error responses where the distribution serves only buckets, as before, and a
+CloudFront Function where it also serves an API, because error responses apply to the whole distribution.
+
+**D74. Labels are made safe where a function is described.** `describeFunction` gives every language, also one
+from a plugin, labels that can be pasted into a comment or docstring. A backslash becomes `/`, because Python
+and Java read it even there. In a string literal a language must still escape them.
+
+**D75. A target without nested stacks is planned as one stack.** The lock file then has no nested stacks.
+Leaving a nested stack whose template file exists needs `--allow-remove`. The old template files are left, as
+`template.yaml` is, with the warning AVZ434.
+
+**D76. The style of the HTTP API of a CDK app is in the lock file** (`project.httpApi`), because CloudFormation
+creates the API again when it changes. It is forgotten when the target is SAM.
+
+**D77. Python packages in CDK are installed with pip for Lambda's platform, and in a container only when that
+fails.** Most packages have wheels, so most people don't need Docker.
+
+**D78. `switch` counts every nested stack as holding data.** Its template is not read; a false stop costs a
+look, a false go-ahead costs the data.
+
+**D79. Code paths in a template are relative to the template,** rather than passing `--base-dir`, so that every
+SAM command works without options.
+
+**D80. Shared helper files get another name only when a function has theirs,** so existing imports of
+`src/generated/runtime` keep working.
+
+**D81. Import marks what it can't hand over.** For each arrow, import works out with the normal emitters what
+aws-viz would write and compares it with the template. Same event, other name: the arrow carries
+`aws-viz.event`. A second resource, or anything wider than the original: the arrow carries `aws-viz.existing`,
+and nothing is written for it. The marks are in the diagram, not in the lock file, so they are visible, reviewed
+and work without a lock. *Cost:* review, cost and simulation do not see marked arrows.
+
+**D82. Taking over a template keeps what the diagram has no words for.** This narrows D23: bus names, CORS
+rules, indexes that can't be expressed and tags the diagram lacks are not corrected. The lock file records them
+under `kept`, with a hash, so that drift can tell them from later hand edits.
+
+**D83. Values of variables in Terraform state are not copied unless asked for.** No list of patterns recognises
+every secret, and diagrams are shared.
+
+**D84. An incomplete drift check is not agreement.** It exits with 1, or with 2 if it found differences all the
+same. Acceptances about AWS belong to one stack and region.
+
+**D85. Plain Lambda functions are not converted.** The two types have different properties and code settings; an
+explanation is safer than a guess.
+
+**D86. What the pull request report compares with.** GitHub's merge commit has the base branch as its first
+parent, so that is the base. If something else is checked out, it is the merge base. The base commit in GitHub's
+event is only a fallback, with a warning, because it stays the same when the base branch moves.
+
+**D87. The review looks at the template on disk where there is one.** A value missing there counts as missing,
+even if aws-viz would have written it, because a deleted value stays deleted (D22). After a change of the
+diagram the review can therefore report something until `generate` has run.
+
+**D88. A comparison lists what no shape explains.** New and removed template resources are listed unless their
+shape is new, gone or replaced as a whole; a changed one only if no change of its shape or arrows can explain
+it. Values by environment are always listed. A plain group changes only the drawing, so what is in it is not
+marked as changed.
+
+**D89. Whether a report comes from a fork is decided from GitHub's event only.** The artifact and the pull
+request it names are not proof: a fork can have the same head commit.
+
+**D90. The price file changes only with its content.** New versions and dates of the price lists alone are
+ignored, so its date is that of the last list that changed something.
+
+**D91. The hash of a plan covers the settings and the output,** not only the files read, so an approval holds
+for exactly one plan.
+
+**D92. Editing a diagram inside a picture changes only the diagram.** The picture shows the old label until
+draw.io saves the file.
+
+**D93. Loops in the cost estimate.** An arrow is cut where a loop comes back to the row being worked out, and
+each row is worked out as if it were alone, so names don't matter. A loop with no usage given starts at an
+endpoint, or at a bucket a client uploads to. Where following every way through the loops would take more than
+20,000 steps, no arrow inside the group is counted.
+
+**D94. A usage value with a word that is not known is refused.** Skipping it read '100 rps' as 100 a month. A
+bare number is per month.
+
+**D95. A SAM template that comes back into use is not trusted.** After another target, the lock file describes
+files of that target, so an old value in `template.yaml` can't be told from a hand edit. Each difference stops
+the plan once (AVZ445). `--accept-diagram '*'` updates what the diagram has a value for, but what only the file
+has is removed only when its path is named.
+
+**D96. Access by hand is followed to who gets it.** A role or policy that is a resource of its own counts for
+the drawn functions that use it (AVZ510). What belongs to no drawn function is a finding of its own (AVZ525), a
+warning, because notes are not shown on a pull request.
+
+**D97.** What only shows part of the template is in the model with `existing`, and `managedModel()` takes it out
+for everything that writes. Its `grants` are empty, because the template can allow less than an arrow would.
+Settings are inferred without it, so that it never changes what is generated.
+
+**D98.** On taking over a template, only resources of the types aws-viz 0.0.x wrote are corrected. Every other
+resource is somebody's own: a value that differs, or that aws-viz would only add by default, is kept and
+recorded under `kept` in the lock file.
+
+**D99.** A target that writes only what a plain blueprint has says so with `partial: true`. What it leaves out
+never stops a plan, unless the last run was with SAM: then a deployed stack may still have it. A plugin target
+without the flag is taken to write everything, because a needless question is safer than a silent loss.
+
+**D100.** Boxes with one label and two recorded IDs stay two, with a warning. Joining them would delete a
+network, so it takes the same logicalId on both.
+
+**D101.** `lock --repair` means there was a lock file, so a possible rename of something with data is an error.
+`adopt` is for projects that never had one, so there it is a warning.
+
+**D102.** `deploy` keeps a list of types that hold no data, not only one of types that do. A type on neither
+list counts as holding data, because a wrong refusal costs one flag and a wrong go-ahead costs the data. A test
+reads every type aws-viz writes from the source and fails if one is on neither list.
+
+**D103.** Loops between resources are looked for after the merge, in the templates as they will be written
+(`src/core/emit/loops.ts`), because hand edits win and can break or close a loop. A loop with nothing in it that
+aws-viz writes is not reported. For CDK, whose edits are in code, what the output leaves out is taken out first.
+`emitSam` and `splitStacks` by themselves no longer report loops.
 
 ## Releases and CI
 

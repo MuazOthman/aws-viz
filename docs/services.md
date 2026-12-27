@@ -83,7 +83,7 @@ A GraphQL API. The schema file is yours; each arrow is a data source, and an arr
 
 | Property | Value | Default | Meaning |
 |---|---|---|---|
-| `schema` | text | `schema.graphql` | Path of your GraphQL schema file. aws-viz never writes it; `sam deploy` uploads it. Example: `schema=graphql/schema.graphql` |
+| `schema` | text | `schema.graphql` | Path of your GraphQL schema file, relative to the project. aws-viz never writes it; `sam deploy` uploads it. Example: `schema=graphql/schema.graphql` |
 | `tracing` | true or false |  | X-Ray tracing. |
 
 Arrows from it: DynamoDB table, Lambda function.
@@ -408,7 +408,7 @@ Runs a sequence of tasks. Each arrow from the workflow is a task it may run.
 | Property | Value | Default | Meaning |
 |---|---|---|---|
 | `type` | `standard`, `express` | `standard` | Standard workflows run for up to a year and keep history; express workflows are short and cheap. |
-| `definition` | text |  | Path of your own Amazon States Language file. Connected resources are passed to it as substitutions such as ${OrdersTableName}. Example: `definition=statemachines/orders.asl.json` |
+| `definition` | text |  | Path of your own Amazon States Language file, relative to the project. Connected resources are passed to it as substitutions such as ${OrdersTableName}. Example: `definition=statemachines/orders.asl.json` |
 | `tracing` | true or false |  | X-Ray tracing. |
 
 Arrows from it: Bedrock model, DynamoDB table, EventBridge event bus, Lambda function, SNS topic, SQS queue.

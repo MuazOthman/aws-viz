@@ -46,6 +46,7 @@ A rule can also be set to `error`, `warning` or `info` in the config.
 | [AVZ221](diagnostics/AVZ221.md) | Warning | Shapes with the same name are different resources, because of their logicalId |
 | [AVZ222](diagnostics/AVZ222.md) | Warning | Box would be replaced, with everything in it |
 | [AVZ223](diagnostics/AVZ223.md) | Error | Logical ID belongs to a deployed resource of another type |
+| [AVZ224](diagnostics/AVZ224.md) | Warning | Boxes with one name are different resources, because they were generated under different names |
 | [AVZ230](diagnostics/AVZ230.md) | Error | A diagram of this project was left out of the run, so what it added would be removed |
 | [AVZ231](diagnostics/AVZ231.md) | Warning | An existing event bus is used by the name on its shape |
 | [AVZ232](diagnostics/AVZ232.md) | Warning | A function keeps the code location of an older project, which does not fit its language |
@@ -76,6 +77,7 @@ A rule can also be set to `error`, `warning` or `info` in the config.
 | [AVZ362](diagnostics/AVZ362.md) | Error | Notifications of one bucket overlap |
 | [AVZ363](diagnostics/AVZ363.md) | Warning | Something in a VPC cannot reach a service it uses without a NAT gateway |
 | [AVZ364](diagnostics/AVZ364.md) | Error | Lambda refuses this batch size or window for a queue |
+| [AVZ365](diagnostics/AVZ365.md) | Warning | A prefix is plain text, but looks as if it stands for a value |
 
 ## Planning and applying
 
@@ -99,13 +101,14 @@ A rule can also be set to `error`, `warning` or `info` in the config.
 | [AVZ422](diagnostics/AVZ422.md) | Error | A file is not UTF-8 text, so it cannot be edited without damaging it |
 | [AVZ423](diagnostics/AVZ423.md) | Error | A file of the project exists but could not be read |
 | [AVZ424](diagnostics/AVZ424.md) | Error | A folder or something else is in the place of a file to write |
-| [AVZ425](diagnostics/AVZ425.md) | Error | Hand edits in the template would be left behind by a change of target |
+| [AVZ425](diagnostics/AVZ425.md) | Error | Something in the template that the diagram does not have would be left behind by a change of target |
 | [AVZ426](diagnostics/AVZ426.md) | Error | A hand edit refers to something that is not in the template its resource moves to |
 | [AVZ427](diagnostics/AVZ427.md) | Error | A shape may be a resource that is in the template under another name |
 | [AVZ428](diagnostics/AVZ428.md) | Warning | package.json could not be read, so nothing was added to it |
 | [AVZ429](diagnostics/AVZ429.md) | Error | A resource to be pruned is still used |
 | [AVZ433](diagnostics/AVZ433.md) | Error | Two generated files have names that differ only in upper and lower case |
 | [AVZ434](diagnostics/AVZ434.md) | Warning | SAM template is left over from before the target changed |
+| [AVZ445](diagnostics/AVZ445.md) | Error | SAM template is from before another target was used |
 
 ## Architecture review
 
@@ -132,6 +135,7 @@ A rule can also be set to `error`, `warning` or `info` in the config.
 | [AVZ519](diagnostics/AVZ519.md) | Warning | Table has no point-in-time recovery |
 | [AVZ520](diagnostics/AVZ520.md) | Info | Stateful resource has no deletion protection |
 | [AVZ521](diagnostics/AVZ521.md) | Warning | FIFO topic or queue is connected to a standard one |
+| [AVZ525](diagnostics/AVZ525.md) | Warning | The template gives access that no shape shows |
 | [AVZ531](diagnostics/AVZ531.md) | Info | Logs are kept forever |
 | [AVZ532](diagnostics/AVZ532.md) | Info | Function could use arm64 |
 | [AVZ533](diagnostics/AVZ533.md) | Info | NAT gateway is used where endpoints would do |
@@ -154,7 +158,7 @@ A rule can also be set to `error`, `warning` or `info` in the config.
 | [AVZ606](diagnostics/AVZ606.md) | Warning | Arrow or shape stands for something that is not in the template |
 | [AVZ607](diagnostics/AVZ607.md) | Info | Value of an adopted template is kept, because the diagram has no setting for it |
 | [AVZ608](diagnostics/AVZ608.md) | Error | Function is not a SAM function, so aws-viz cannot take it over |
-| [AVZ609](diagnostics/AVZ609.md) | Warning | Function of an adopted template would run the code of another folder |
+| [AVZ609](diagnostics/AVZ609.md) | Warning | Function of an adopted template would run other code than it does now |
 | [AVZ610](diagnostics/AVZ610.md) | Error | Two arrows stand for the same event of the template |
 | [AVZ621](diagnostics/AVZ621.md) | Error | Schema file does not exist |
 | [AVZ622](diagnostics/AVZ622.md) | Error | Schema file cannot be used |
