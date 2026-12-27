@@ -77,6 +77,7 @@ The review found these in versions of this branch before the release.
 
 - A label or property named `__proto__`, `constructor` or `prototype` is refused. Such a label could switch off
   the pull request check.
+- Routes that one user pool protects with different `client=` values each accept only the tokens of their own client.
 - Labels can no longer end the comment or docstring they are written into and become code.
 - The review and the pull request report read the committed templates, so access added by hand is shown.
 - The guides use `npx @muazothman/aws-viz` everywhere. `npx aws-viz` is another package.

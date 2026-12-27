@@ -1,6 +1,6 @@
 import { Connection, Resource } from '../../model.js';
 import { routeOf } from '../../labels.js';
-import { nearest } from '../../util.js';
+import { nearest, shortHash, uniq } from '../../util.js';
 import { ConnectionRule, defineConnection, defineKind, ModelContext, Plugin } from '../registry.js';
 import { ENDPOINT, FUNCTION, grant, tagsOf, words } from './helpers.js';
 import { USERPOOL, WORKFLOW, externalOf, problem } from './common.js';
@@ -48,6 +48,21 @@ export function scopesOf(c: Connection): string[] {
 /** Arrows from user pools that authorise this HTTP endpoint. */
 function authorisers(api: Resource, ctx: ModelContext): Connection[] {
   return ctx.incoming(api).filter((c) => ctx.resource(c.from).kind === USERPOOL);
+}
+
+/** The app client whose tokens an authorising arrow accepts. Undefined for the one aws-viz creates. */
+const clientOf = (c: Connection): string | undefined => (typeof c.options['client'] === 'string' ? c.options['client'] : undefined);
+
+/**
+ * Name of the authoriser for an arrow. An authoriser accepts the tokens of its own clients on every route that uses
+ * it, so arrows with different clients never share one. The first keeps the plain name.
+ */
+function authoriserId(c: Connection, ctx: ModelContext): string {
+  const pool = ctx.resource(c.from);
+  const all = ctx.outgoing(pool).filter((x) => ctx.resource(x.to).kind === ENDPOINT).map(clientOf);
+  const clients = [...(all.includes(undefined) ? [undefined] : []), ...uniq(all.filter((x) => x !== undefined)).sort()];
+  const client = clientOf(c);
+  return `${pool.logicalId}${clients.indexOf(client) <= 0 ? '' : shortHash(client!, 6).toUpperCase()}Authorizer`;
 }
 
 const userPool = defineKind({
@@ -139,8 +154,8 @@ const rules: ConnectionRule[] = [
         const targets = ctx.outgoing(api);
         // With no target there is no route, and so nothing to protect.
         if (!route || api.settings['apiType'] === 'websocket' || targets.length === 0 || authorisers(api, ctx)[0]?.id !== c.id) return;
-        const name = `${pool.logicalId}Authorizer`;
-        const audience = typeof c.options['client'] === 'string' ? c.options['client'] : { Ref: clientIdOf(pool) };
+        const name = authoriserId(c, ctx);
+        const audience = clientOf(c) ?? { Ref: clientIdOf(pool) };
         ctx.t.merge(['Resources', 'HttpApiResource', 'Properties', 'Auth', 'Authorizers', name], {
           IdentitySource: '$request.header.Authorization',
           JwtConfiguration: { issuer: { 'Fn::Sub': `https://cognito-idp.\${AWS::Region}.amazonaws.com/${ctx.refSub(pool)}` }, audience: [audience] },
@@ -151,7 +166,7 @@ const rules: ConnectionRule[] = [
           if (target.kind === FUNCTION) {
             const auth: Record<string, unknown> = { Authorizer: name };
             if (scopes.length > 0) auth['AuthorizationScopes'] = scopes;
-            ctx.t.merge(['Resources', target.logicalId, 'Properties', 'Events', `${api.logicalId}Api`, 'Properties', 'Auth'], auth);
+            ctx.t.merge(['Resources', target.logicalId, 'Properties', 'Events', t.eventName ?? `${api.logicalId}Api`, 'Properties', 'Auth'], auth);
           } else if (target.kind === WORKFLOW) {
             const method = route.method === 'ANY' ? 'x-amazon-apigateway-any-method' : route.method.toLowerCase();
             ctx.t.merge(['Resources', 'HttpApiResource', 'Properties', 'DefinitionBody', 'paths', route.path, method, 'security'], [{ [name]: scopes }]);
