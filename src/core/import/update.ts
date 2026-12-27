@@ -5,6 +5,7 @@ import { Diagnostics } from '../diagnostics.js';
 import type { Catalog } from '../kinds/registry.js';
 import { CLIENT } from '../kinds/aws/helpers.js';
 import type { LockFile } from '../lock.js';
+import { managedModel } from '../managed.js';
 import type { Diagnostic, DiagramEdit, Rect, Resource } from '../model.js';
 import { normaliseLabel, toLogicalId } from '../names.js';
 import { Page, parseDrawio } from '../parser/drawio.js';
@@ -113,7 +114,8 @@ export function updateDiagram(existingDrawioText: string, templateData: unknown,
     notes.push(...diagnostics.items.filter((d) => d.severity === 'error'));
     return result(text);
   }
-  const model = buildModel({ diagrams: [parsed], config: normaliseConfig(undefined), catalog, diagnostics: new Diagnostics(), ...(options.lock ? { lock: options.lock } : {}) });
+  // Shapes that only show what the template has are looked at below, by the names on the page.
+  const model = managedModel(buildModel({ diagrams: [parsed], config: normaliseConfig(undefined), catalog, diagnostics: new Diagnostics(), ...(options.lock ? { lock: options.lock } : {}) }));
 
   // ---- 1. Match what the template has against what the diagram shows -----------------------------
   interface Existing {

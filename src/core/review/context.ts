@@ -1,7 +1,7 @@
 import { QUEUE } from '../kinds/aws/helpers.js';
 import type { ModelContext, ReviewRule } from '../kinds/registry.js';
 import type { Connection, Diagnostic, DiagramEdit, Resource } from '../model.js';
-import { getAt, isPlainObject } from '../util.js';
+import { getAt, isPlainObject, pathOf } from '../util.js';
 
 export type ReviewArea = ReviewRule['area'];
 export type RuleStatus = 'implemented' | 'not-applicable-yet';
@@ -31,6 +31,8 @@ export interface ReviewContext extends ModelContext {
   templateRoot(path: Array<string | number>): unknown;
   /** The model resource a template resource belongs to (`OrdersDLQ` and `OrdersPolicy` belong to `Orders`). */
   ownerOf(logicalId: string): Resource | undefined;
+  /** What an arrow or shape with `existing` stands for, in the template that will be deployed. */
+  existingNode(x: { existing?: string }): Record<string, unknown> | undefined;
   /** True for a queue that another queue or an arrow uses as its dead-letter queue. */
   isDeadLetterTarget(r: Resource): boolean;
 }
@@ -90,6 +92,11 @@ export function extendContext(base: ModelContext, template: unknown, currentTemp
         }
       }
       return undefined;
+    },
+    existingNode(x) {
+      if (x.existing === undefined) return undefined;
+      const node = getAt({ Resources: onDisk }, pathOf(x.existing));
+      return isPlainObject(node) ? node : undefined;
     },
     isDeadLetterTarget: (r) => dlqTargets.has(r.id),
   };

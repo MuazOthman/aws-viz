@@ -75,6 +75,7 @@ export function walkFailure(model: AppModel, catalog: Catalog, input: FailureInp
   const ids = (path: Resource[]) => path.map((r) => r.logicalId);
   const add = (path: Resource[], c: Connection, rule: FailureRuleId, text: Pick<FailureLine, 'summary' | 'retries' | 'saved' | 'lost'>, numbers: SourcedNumber[]) => {
     lines.push({ path: ids(path), via: c.id, ...text, rule, ruleText: FAILURE_RULES[rule].text, numbers });
+    if (c.existing !== undefined) notes.add(`The arrow from ${q(path[0].label)} stands for ${c.existing} in the template. A failure destination or retry limit that is only set there is not in this report.`);
   };
   const asyncNumbers = [documented('lambdaAsyncRetries', 'Lambda retries of an asynchronous invocation'), documented('lambdaAsyncMaxAge', 'longest an asynchronous event waits')];
   const asyncRetries = `Lambda makes ${sourced(asyncNumbers[0])}, so the function runs 3 times in all`;

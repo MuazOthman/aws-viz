@@ -11,12 +11,17 @@ const filterText = (c: Connection): string => {
 
 /** One plain sentence for one arrow. The same input always gives the same sentence. */
 export function describeConnection(c: Connection, from: Resource, to: Resource, catalog?: Catalog): string {
+  if (c.existing !== undefined) return `${sentence(c, from, to, catalog, '')} It stands for ${c.existing} in the template, which can be narrower.`;
+  return sentence(c, from, to, catalog, ' (no filter is set, so nothing matches)');
+}
+
+function sentence(c: Connection, from: Resource, to: Resource, catalog: Catalog | undefined, unfiltered: string): string {
   const words = Array.isArray(c.options['words']) ? (c.options['words'] as unknown[]).map(String) : [];
   const a = q(from.label);
   const b = q(to.label);
   if (to.kind !== FUNCTION) {
     const target = `the ${kindWord(to.kind, catalog)} ${b}`;
-    if (from.kind === BUS) return `Events on the bus ${a} are sent to ${target}${filterText(c) || ' (no filter is set, so nothing matches)'}.`;
+    if (from.kind === BUS) return `Events on the bus ${a} are sent to ${target}${filterText(c) || unfiltered}.`;
     if (from.kind === SCHEDULE) return `The schedule ${a}${typeof from.settings['expression'] === 'string' ? ` (${from.settings['expression']})` : ''} sends to ${target}.`;
     if (from.kind === BUCKET) return `${words.length > 0 ? `Events ${words.join(', ')}` : 'New objects'} in the bucket ${a} are announced to ${target}.`;
   }
@@ -52,7 +57,7 @@ export function describeConnection(c: Connection, from: Resource, to: Resource, 
     case `${TOPIC}>${QUEUE}`:
       return `Messages on the topic ${a} are copied to the queue ${b}${filterText(c)}.`;
     case `${BUS}>${FUNCTION}`:
-      return `Events on the bus ${a} invoke the function ${b}${filterText(c) || ' (no filter is set, so nothing matches)'}.`;
+      return `Events on the bus ${a} invoke the function ${b}${filterText(c) || unfiltered}.`;
     case `${SCHEDULE}>${FUNCTION}`:
       return `The schedule ${a}${typeof from.settings['expression'] === 'string' ? ` (${from.settings['expression']})` : ''} invokes the function ${b}.`;
     case `${CLIENT}>${ENDPOINT}`:
@@ -84,6 +89,7 @@ export function explainArchitecture(model: AppModel, catalog: Catalog): string {
     for (const r of list) {
       const notes: string[] = [];
       if (typeof r.settings['external'] === 'string') notes.push('exists already; aws-viz does not create it');
+      if (r.existing !== undefined) notes.push('is in the template already; aws-viz only shows it');
       if (def?.stateful) notes.push('holds data');
       if (def?.virtual) notes.push('creates no resource of its own');
       out.push(`    - ${q(r.label)}${r.logicalId !== r.label ? ` (${r.logicalId} in the template)` : ''}${notes.length > 0 ? `: ${notes.join('; ')}` : ''}`);

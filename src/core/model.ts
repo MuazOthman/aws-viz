@@ -68,6 +68,8 @@ export interface Resource {
   ignored: Record<string, string>;
   /** Settings that `environments` in the config changes for this resource, so its own entry in the template must hold them. */
   variesBy?: string[];
+  /** JSON pointer of what it stands for in the template, when it only shows something that is there. Nothing is written for it. */
+  existing?: string;
 }
 
 export type Intent =
@@ -123,6 +125,11 @@ export interface Connection {
   shapes: ShapeRef[];
   /** Name of the event in the template, when it is not the one aws-viz would choose. Set by import. */
   eventName?: string;
+  /**
+   * JSON pointer of what it stands for in the template, when it only shows something that is there. Nothing is written
+   * for it, and it has no `grants`: what the template allows can be narrower than what an arrow would give.
+   */
+  existing?: string;
 }
 
 export interface Container {
@@ -136,6 +143,8 @@ export interface Container {
   parentId?: string;
   /** For a stack box: the logical ID of its nested stack, once that is fixed by the lock file or by a `logicalId` property. */
   stackId?: string;
+  /** JSON pointer of what it stands for in the template, when it only shows something that is there. It is then a plain `group`. */
+  existing?: string;
 }
 
 /** A shape or arrow that was read but is not part of the model, with the reason. */
@@ -143,8 +152,6 @@ export interface Unused {
   shape: ShapeRef;
   what: 'decoration' | 'unknown-aws-shape' | 'dangling-arrow' | 'unsupported-connection' | 'unnamed' | 'label';
   detail?: string;
-  /** What it stands for in the template, as a pointer, when it only shows something that is there. */
-  existing?: string;
 }
 
 export interface AppModel {

@@ -7,8 +7,10 @@
  * out with the same emitters `generate` uses, and compared with the template:
  *  - the same event under another name: the arrow keeps the name (`aws-viz.event`);
  *  - anything aws-viz would write as a second resource, or could only write wider: the arrow is marked as
- *    showing what is there (`aws-viz.existing`), and `generate` writes nothing for it.
+ *    showing what is there (`aws-viz.existing`), and `generate` writes nothing for it. So is a resource that aws-viz
+ *    would refuse to write as it was read, with its arrows.
  */
+import { CORRECTED } from '../adopt.js';
 import { buildModel, EVENT_PROPERTY, EXISTING_PROPERTY } from '../build.js';
 import { normaliseConfig } from '../config.js';
 import { createContext, createEmitContext } from '../context.js';
@@ -17,14 +19,14 @@ import { emitSam } from '../emit/sam.js';
 import { TemplateBuilder } from '../emit/template.js';
 import { ENDPOINT, FUNCTION } from '../kinds/aws/helpers.js';
 import { hookError } from '../kinds/hooks.js';
-import type { AppModel, Connection, Grant } from '../model.js';
+import type { AppModel, Connection, Diagnostic, Grant } from '../model.js';
 import { parseDrawio } from '../parser/drawio.js';
 import { getAt, isPlainObject, pathOf, pointerOf, stableStringify } from '../util.js';
 import { allowsAction } from './connections.js';
 import { writeDrawio } from './drawio-writer.js';
 import { drawioEdge, drawioShape, edgeCellId, shapeCellId } from './pages.js';
 import { Allowed, asList, ImportState } from './state.js';
-import { IMPORT_CODES, ImportedConnection } from './types.js';
+import { IMPORT_CODES, ImportedConnection, ImportedResource } from './types.js';
 
 const POLLING = ['BatchSize', 'MaximumBatchingWindowInSeconds', 'FunctionResponseTypes', 'ScalingConfig', 'Enabled'];
 const STREAM = ['StartingPosition', 'MaximumRetryAttempts', 'DestinationConfig', 'BisectBatchOnFunctionError'];
@@ -108,18 +110,28 @@ function widened(c: Connection, model: AppModel, allowed: Map<string, Allowed[]>
 // ---------------------------------------------------------------------------------------------
 
 /** The import as the engine will read it: drawn, parsed and built, exactly as `generate` does later. */
-function simulate(s: ImportState): { model: AppModel; own: Record<string, unknown>; events: (c: Connection) => Record<string, unknown> } | undefined {
+function simulate(s: ImportState): { model: AppModel; own: Record<string, unknown>; events: (c: Connection) => Record<string, unknown>; errors: Diagnostic[]; beside: (shape: string) => string[] } | undefined {
   const shapes = [...s.shapes.values()].map((r, i) => drawioShape(r, s.catalog, { x: 40 + i * 300, y: 40 }));
   const edges = s.connections.filter((c) => s.shapes.has(c.from) && s.shapes.has(c.to)).map((c) => drawioEdge(c, shapeCellId(c.from), shapeCellId(c.to)));
   try {
     const parsed = parseDrawio(writeDrawio([{ id: 'page-1', name: 'Page-1', shapes, edges }]), 'import.drawio', new Diagnostics());
     const config = normaliseConfig(undefined);
-    const model = buildModel({ diagrams: [parsed], config, catalog: s.catalog, diagnostics: new Diagnostics() });
-    const resources = emitSam(model, config, s.catalog, new Diagnostics()).template['Resources'];
+    const diagnostics = new Diagnostics();
+    const model = buildModel({ diagrams: [parsed], config, catalog: s.catalog, diagnostics });
+    const { template, owners } = emitSam(model, config, s.catalog, new Diagnostics());
+    const resources = template['Resources'];
     const context = createContext(model, config, s.catalog, new Diagnostics());
     return {
       model,
+      errors: diagnostics.items.filter((d) => d.severity === 'error'),
       own: isPlainObject(resources) ? resources : {},
+      beside(shape) {
+        const isShape = (r: { shapes: Array<{ cellId: string }> }) => r.shapes.some((x) => x.cellId === shapeCellId(shape));
+        const drawn = model.resources.find(isShape);
+        const box = model.containers.some(isShape);
+        // What a box creates belongs to no shape, and is named after the box.
+        return Object.keys(isPlainObject(resources) ? resources : {}).filter((id) => id !== shape && !s.raw.has(id) && (drawn ? owners[id] === drawn.id : box && owners[id] === undefined && id.startsWith(shape))).sort();
+      },
       events(c) {
         const t = new TemplateBuilder();
         const to = context.resource(c.to);
@@ -135,10 +147,47 @@ function simulate(s: ImportState): { model: AppModel; own: Record<string, unknow
   }
 }
 
+/** Marks a shape, and its arrows, as showing what the template has. */
+function showOnly(s: ImportState, shape: ImportedResource, at: string): void {
+  shape.properties[EXISTING_PROPERTY] = at;
+  // Nothing is written for an arrow to or from it either, so each one says what it stands for.
+  for (const c of s.connections) {
+    if (c.confidence !== 'certain' || (c.from !== shape.logicalId && c.to !== shape.logicalId) || c.properties?.[EXISTING_PROPERTY] !== undefined) continue;
+    const { [EVENT_PROPERTY]: _, ...rest } = c.properties ?? {};
+    c.properties = { ...rest, [EXISTING_PROPERTY]: c.evidence.find((e) => e.kind !== 'environment' && e.kind !== 'dependsOn')?.pointer ?? at };
+  }
+}
+
+/**
+ * A resource that aws-viz would refuse as it was read, such as a database that is not in a box for its VPC, would stop
+ * every `generate` over a template that works. One that it would add parts to, such as a schema beside the one an API
+ * has, would no longer be what it was. Both are only shown.
+ */
+function showWhatCannotBeWritten(s: ImportState): void {
+  // What one refuses can depend on another, so this goes on until nothing is refused.
+  for (let round = 0; round < 5; round++) {
+    const sim = simulate(s);
+    if (!sim) return;
+    let found = false;
+    for (const shape of s.shapes.values()) {
+      if (!shape.managed || shape.kind === FUNCTION || !s.raw.has(shape.logicalId) || shape.properties[EXISTING_PROPERTY] !== undefined) continue;
+      const why = sim.errors.filter((d) => d.shapes[0]?.cellId === shapeCellId(shape.logicalId)).map((d) => d.message);
+      const more = CORRECTED.has(shape.cfnType ?? '') ? [] : sim.beside(shape.logicalId);
+      if (more.length > 0) why.push(`It would add ${more.length > 3 ? `${more.slice(0, 3).join(', ')} and ${more.length - 3} more` : more.join(', ')} to the template.`);
+      if (why.length === 0) continue;
+      found = true;
+      showOnly(s, shape, pointerOf(['Resources', shape.logicalId]));
+      s.note(IMPORT_CODES.kept, 'info', `'${shape.logicalId}' is shown, and 'generate' leaves it and its arrows as they are, because aws-viz can't write it as it is. ${why.join(' ')}`, `To let aws-viz write it instead, draw what is missing and delete the property ${EXISTING_PROPERTY} from the shape and its arrows.`);
+    }
+    if (!found) return;
+  }
+}
+
 /** Marks each arrow that rests on a trigger or a permission of the template. Changes `s.connections` and `s.shapes`. */
 export function keepWhatExists(s: ImportState, fromState: boolean): void {
   const wanted = s.connections.filter((c) => c.confidence === 'certain');
   if (wanted.length === 0 && s.shapes.size === 0) return;
+  if (!fromState) showWhatCannotBeWritten(s);
   const sim = simulate(s);
   const drawnBy = new Map<string, Connection>();
   for (const c of sim?.model.connections ?? []) for (const shape of c.shapes) drawnBy.set(shape.cellId, c);
@@ -155,6 +204,7 @@ export function keepWhatExists(s: ImportState, fromState: boolean): void {
   };
 
   for (const c of wanted) {
+    if (c.properties?.[EXISTING_PROPERTY] !== undefined) continue;
     const drawn = drawnBy.get(edgeCellId(c));
     // An arrow to a plain box: aws-viz writes nothing for it anyway.
     if (sim && !drawn) continue;
@@ -203,12 +253,12 @@ export function keepWhatExists(s: ImportState, fromState: boolean): void {
 
   // A WebSocket API and its routes are one shape with its arrows: aws-viz writes all of it, or nothing.
   for (const shape of s.shapes.values()) {
-    if (shape.kind !== ENDPOINT || !s.raw.has(shape.logicalId)) continue;
+    if (shape.kind !== ENDPOINT || !s.raw.has(shape.logicalId) || shape.properties[EXISTING_PROPERTY] !== undefined) continue;
     const at = pointerOf(['Resources', shape.logicalId]);
     const routes = s.connections.filter((c) => c.from === shape.logicalId);
     const limits = s.limits.get(at) ?? [];
     if (limits.length === 0 && routes.length > 0 && routes.every((c) => c.properties?.[EXISTING_PROPERTY] === undefined)) continue;
-    shape.properties[EXISTING_PROPERTY] = at;
+    showOnly(s, shape, at);
     const why = limits.length > 0 ? limits.join('; ') : routes.length > 0 ? 'its routes are written in another way' : 'none of its routes leads to a function';
     s.note(IMPORT_CODES.kept, 'info', `'${shape.logicalId}' is shown, and 'generate' leaves it and its routes as they are: ${why}.`, `To let aws-viz write it instead, remove the original and delete the property ${EXISTING_PROPERTY} from the shape and its arrows.`);
   }

@@ -14,6 +14,8 @@ export const clarityRules: BuiltInRule[] = [
     explain: 'A shape has no arrows. It is still created and billed, but nothing in the diagram uses it. Queues named as a dead-letter queue are in use and are not reported.',
     check(ctx) {
       for (const r of ctx.model.resources) {
+        // The template can use one that is only shown in ways that have no arrow.
+        if (r.existing !== undefined) continue;
         if (ctx.incoming(r).length > 0 || ctx.outgoing(r).length > 0 || ctx.isDeadLetterTarget(r)) continue;
         ctx.diag('AVZ541', `${ctx.kindOf(r).title} '${r.label}' isn't connected to anything.`, [r], `Draw the arrows that use it, or delete the shape; or ${accept('AVZ541')}.`);
       }

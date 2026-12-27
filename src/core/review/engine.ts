@@ -4,7 +4,7 @@ import { Diagnostics } from '../diagnostics.js';
 import type { Catalog, ReviewRule } from '../kinds/registry.js';
 import type { AppModel, Connection, Diagnostic, Resource, ShapeRef } from '../model.js';
 import { BUILT_IN_RULES } from './codes.js';
-import { extendContext, ReviewArea } from './context.js';
+import { accept, extendContext, ReviewArea } from './context.js';
 
 export interface ReviewInput {
   model: AppModel;
@@ -28,6 +28,7 @@ export function areaOf(code: string, catalog?: Catalog): ReviewArea | undefined 
   return rulesFor(catalog).find((r) => r.code === code)?.area;
 }
 
+const cellOf = (s: ShapeRef) => `${s.file}\u0000${s.pageId}\u0000${s.cellId}`;
 const isResource = (x: Resource | Connection): x is Resource => 'logicalId' in x;
 
 /**
@@ -46,6 +47,14 @@ export function review(input: ReviewInput): Diagnostic[] {
 
   // Like `createContext().diag`, but the severity comes from the rule, so a rule needs no entry in CODES.
   ctx.diag = (code, message, on, hint, fix) => {
+    const only = on.find((x) => x.existing !== undefined);
+    if (only) {
+      // aws-viz writes nothing for it, so a property on it would change nothing.
+      const cells = new Set(on.filter((x) => x.existing !== undefined).flatMap((x) => x.shapes.map(cellOf)));
+      if ((fix as Diagnostic['fix'])?.edits.some((e) => e.shape !== undefined && cells.has(cellOf(e.shape)))) fix = undefined;
+      const place = `The ${isResource(only) ? 'shape' : 'arrow'} stands for ${only.existing} in the template, which aws-viz leaves as it is: change it there`;
+      hint = on.every((x) => x.existing !== undefined) ? `${place}, or ${accept(code, isResource(only) ? 'the shape' : 'either shape')}.` : `${hint !== undefined ? `${hint} ` : ''}${place}.`;
+    }
     const shapes: ShapeRef[] = [];
     const ignored: Record<string, string> = {};
     for (const x of on) {

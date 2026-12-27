@@ -4,7 +4,7 @@ import type { ImportResult } from '../import/types.js';
 import { EXISTING_PROPERTY } from '../build.js';
 import type { Catalog } from '../kinds/registry.js';
 import { allGenerated, LOCK_FILE_NAME } from '../lock.js';
-import { isSetList } from '../merge.js';
+import { isSetList, sameValue } from '../merge.js';
 import type { DiagramEdit, ShapeRef } from '../model.js';
 import type { Plan } from '../plan.js';
 import { compareStrings, deepEqual, getAt, isPlainObject, pathOf, pointerOf, sha256, stableStringify } from '../util.js';
@@ -248,6 +248,8 @@ export function detectDrift(input: DriftInput): DriftReport {
       const current = getAt(template, path);
       // It was like this when the template was taken over, and was kept on purpose.
       if (nested === undefined && plan.lock.kept?.[pointer] !== undefined && plan.lock.kept[pointer] === keptHash(current)) continue;
+      // An empty map only says that the map exists.
+      if (isPlainObject(wanted) && Object.keys(wanted).length === 0 && isPlainObject(current)) continue;
       let details: DriftDetail[] = [];
       if (isSetList(path) && Array.isArray(wanted)) {
         // Lists such as Policies are shared: your own items are fine, a missing generated item is an edit.
@@ -255,7 +257,7 @@ export function detectDrift(input: DriftInput): DriftReport {
         details = wanted.filter((x) => !list.some((y) => deepEqual(x, y))).map((x) => ({ path: pointer, expected: x, note: 'generated item is missing' }));
       } else if (path[path.length - 1] === 'Tags' && Array.isArray(wanted) && Array.isArray(current)) {
         details = wanted.filter((x) => !current.some((y) => deepEqual(x, y))).map((x) => ({ path: pointer, expected: x, note: 'generated tag is missing or different' }));
-      } else if (!deepEqual(current, wanted)) {
+      } else if (!sameValue(path, current, wanted)) {
         details = [{ path: pointer, expected: wanted, actual: current }];
       }
       if (details.length === 0) continue;
@@ -298,7 +300,7 @@ export function detectDrift(input: DriftInput): DriftReport {
 
   // ---- 3. Resources that are only in the code ----------------------------------------------------
   let imported: ImportResult | undefined;
-  const shown = new Set(plan.model.unused.flatMap((u) => (u.existing !== undefined ? [u.existing] : [])));
+  const shown = new Set([...plan.model.resources, ...plan.model.connections, ...plan.model.containers].flatMap((x) => (x.existing !== undefined ? [x.existing] : [])));
   if (template && input.catalog) {
     const wantedResources = isPlainObject(plan.template['Resources']) ? plan.template['Resources'] : {};
     const inCode = isPlainObject(template['Resources']) ? Object.keys(template['Resources']) : [];

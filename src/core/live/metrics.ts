@@ -9,7 +9,9 @@ import { BUCKET, BUS, deadLetterQueues, ENDPOINT, eventKey, FUNCTION, QUEUE, TAB
 import { hookError } from '../kinds/hooks.js';
 import type { Catalog } from '../kinds/registry.js';
 import type { KindLive } from '../kinds/hooks.js';
+import { managedModel } from '../managed.js';
 import type { AppModel, Connection, Resource } from '../model.js';
+import { pathOf } from '../util.js';
 
 export type MetricUnit = 'count' | 'ms' | 'seconds' | 'units';
 
@@ -151,11 +153,17 @@ const RULE_TARGETS: string[] = [QUEUE, TOPIC, WORKFLOW, BUS];
 /** Every arrow out of a bus, with the logical ID of its EventBridge rule. Undefined for a target from a plugin, which names the rule itself. */
 function rulesOf(model: AppModel, bus: Resource): Array<{ connection: Connection; target: Resource; ruleId?: string }> {
   const byId = new Map(model.resources.map((r) => [r.id, r]));
-  const naming = { model, resource: (id: string) => byId.get(id)! };
+  // Rules are numbered among the arrows aws-viz writes. One that is only shown says itself where its rule is.
+  const naming = { model: managedModel(model), resource: (id: string) => byId.get(id)! };
   return model.connections
     .filter((c) => c.from === bus.id && byId.has(c.to))
     .map((connection) => {
       const target = byId.get(connection.to)!;
+      if (connection.existing !== undefined) {
+        const path = pathOf(connection.existing);
+        const ruleId = path.length === 2 ? path[1] : path[3] === 'Events' && path.length === 5 ? `${path[1]}${path[4]}` : undefined;
+        return { connection, target, ...(ruleId !== undefined ? { ruleId } : {}) };
+      }
       // SAM names the rule of a function after the function and the event: <Function><Bus>Rule, <Function><Bus>Rule2, ...
       if (target.kind === FUNCTION) return { connection, target, ruleId: `${target.logicalId}${eventKey(naming, connection, `${bus.logicalId}Rule`)}` };
       return { connection, target, ...(RULE_TARGETS.includes(target.kind) ? { ruleId: busRuleId(naming, connection) } : {}) };

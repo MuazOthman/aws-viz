@@ -3,6 +3,7 @@ import { stringify } from 'yaml';
 import type { Catalog } from '../kinds/registry.js';
 import { ENDPOINT } from '../kinds/aws/helpers.js';
 import { parseHttpRoute } from '../labels.js';
+import { managedModel } from '../managed.js';
 import type { AppModel, Connection, Resource } from '../model.js';
 import { compareStrings } from '../util.js';
 import { normaliseSchemaPath, schemaOfConnection, schemaOfResource } from './events.js';
@@ -87,7 +88,7 @@ const pascal = (text: string) =>
  */
 export function buildOpenApi(model: AppModel, catalog: Catalog, options: OpenApiOptions = {}): Record<string, unknown> | undefined {
   void catalog;
-  const routes = httpRoutes(model);
+  const routes = httpRoutes(managedModel(model));
   if (routes.length === 0) return undefined;
   const operations: Array<{ path: string; method: string; route: HttpRoute; parameters: Array<{ name: string; greedy: boolean }>; any: boolean }> = [];
   const seen = new Set<string>();

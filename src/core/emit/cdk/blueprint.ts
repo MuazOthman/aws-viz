@@ -21,6 +21,7 @@ import {
 import { s3DetailTypes } from '../../kinds/aws/common.js';
 import { combineFilters, isWebSocket, routeNames, usesScheduler } from '../../kinds/aws/serverless.js';
 import { parseHttpRoute } from '../../labels.js';
+import { managedModel } from '../../managed.js';
 import { AppModel, Connection, Resource } from '../../model.js';
 import { configuredAlarms } from '../../ops/alarms.js';
 import { isPlainObject, shortHash, stableStringify } from '../../util.js';
@@ -305,7 +306,8 @@ const isExternal = (r: Resource) => typeof r.settings['external'] === 'string' &
  * with that entry are included although they are not among the nine kinds. With `cloudFormation`, those
  * without the entry are included too, as the CloudFormation resources their `sam` entry describes.
  */
-export function buildBlueprint(model: AppModel, config: Config, catalog: Catalog, diagnostics: Diagnostics, target: string, carry = '', cloudFormation = false): Blueprint {
+export function buildBlueprint(whole: AppModel, config: Config, catalog: Catalog, diagnostics: Diagnostics, target: string, carry = '', cloudFormation = false): Blueprint {
+  const model = managedModel(whole);
   const ctx = createContext(model, config, catalog, diagnostics);
   const bp: Blueprint = {
     parameters: [], tables: [], buckets: [], queues: [], topics: [], buses: [], functions: [], webSockets: [],

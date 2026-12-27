@@ -5,12 +5,14 @@ import { buildBlueprint, UNSUPPORTED_CODE } from '../emit/cdk/blueprint.js';
 import type { SamOutput } from '../emit/sam.js';
 import { languageOf, runtimeOf } from '../kinds/aws/helpers.js';
 import type { Catalog } from '../kinds/registry.js';
+import { managedModel } from '../managed.js';
 import type { AppModel } from '../model.js';
 import { clone } from '../util.js';
 import type { TargetContext, TargetDefinition } from './types.js';
 
 /** Everything a target may look at. The template is a copy, so a target can take it apart. */
-export function createTargetContext(target: TargetDefinition, model: AppModel, config: Config, catalog: Catalog, diagnostics: Diagnostics, sam: SamOutput, read: (path: string) => string | undefined, httpApi?: TargetContext['httpApi']): TargetContext {
+export function createTargetContext(target: TargetDefinition, whole: AppModel, config: Config, catalog: Catalog, diagnostics: Diagnostics, sam: SamOutput, read: (path: string) => string | undefined, httpApi?: TargetContext['httpApi']): TargetContext {
+  const model = managedModel(whole);
   const base = createContext(model, config, catalog, diagnostics);
   return {
     ...base,

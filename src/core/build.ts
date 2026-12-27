@@ -4,11 +4,12 @@ import { Diagnostics } from './diagnostics.js';
 import type { Catalog, ConnectionRule, KindDefinition } from './kinds/registry.js';
 import { isHttpRoute, isS3Event, isWebSocketRouteKey, parseHttpRoute, parseLabel } from './labels.js';
 import { LockFile, recordedTypes, rememberRecorded } from './lock.js';
-import { AppModel, Connection, Container, Resource, SettingSource, ShapeRef } from './model.js';
+import { managedModel } from './managed.js';
+import { AppModel, Connection, Container, Diagnostic, Resource, SettingSource, ShapeRef } from './model.js';
 import { cleanString, labelKey, LOGICAL_ID_PATTERN, normaliseLabel, toLogicalId, uniqueName } from './names.js';
 import type { Cell, Page, ParsedDiagram } from './parser/drawio.js';
 import { flattenSettings, validateSettings } from './settings.js';
-import { compareStrings, isPlainObject, nearest, shortHash, uniq } from './util.js';
+import { compareStrings, isPlainObject, nearest, pathOf, shortHash, uniq } from './util.js';
 
 export interface BuildInput {
   diagrams: ParsedDiagram[];
@@ -41,6 +42,8 @@ interface Candidate {
   kind: KindDefinition;
   label: string;
   explicitId?: string;
+  /** What it stands for in the template, if it only shows something that is there. */
+  existing?: string;
   cells: Array<{ cell: Cell; ref: ShapeRef }>;
 }
 
@@ -126,6 +129,8 @@ export function buildModel(input: BuildInput): AppModel {
 
   // ---- 1. Recognise every shape -------------------------------------------------------------
   const candidates = new Map<string, Candidate>();
+  /** Shapes that only show what the template has. They take no name and no lock entry from the others. */
+  const shownOnly = new Map<string, Candidate>();
   const cellOwner = new Map<string, string>(); // shapeKey → candidate key
   const containerCells = new Map<string, Container>(); // shapeKey → container
   const containerRaw = new Map<Container, Record<string, string>>(); // settings as written, for kinds that check them
@@ -240,6 +245,17 @@ export function buildModel(input: BuildInput): AppModel {
           notManaged.set(key, cell.label ? `'${cell.label}' is not an AWS shape` : 'it is not an AWS shape');
           continue;
         }
+        if (kind.container && cell.properties[EXISTING_PROPERTY]) {
+          const existing = cell.properties[EXISTING_PROPERTY];
+          diagnostics.add({
+            code: 'AVZ605',
+            message: `The box '${cell.label || kind.title}' stands for ${existing} in the template, which aws-viz shows and leaves as it is.`,
+            hint: `To let aws-viz write it instead, delete the property ${EXISTING_PROPERTY} from the box (Edit Data).`,
+            shapes: [ref],
+          });
+          containerCells.set(key, { id: `g_${shortHash(key)}`, kind: 'group', label: cell.label, logicalId: explicitId ?? (toLogicalId(cell.label) || kind.suffix), settings: {}, shapes: [ref], existing });
+          continue;
+        }
         if (kind.container) {
           const written = Object.fromEntries(Object.entries(boxProperties()).filter(([, v]) => v !== ''));
           const checked = validateSettings(kind.settings, written);
@@ -269,8 +285,12 @@ export function buildModel(input: BuildInput): AppModel {
             hint: `To let aws-viz write it instead, delete the property ${EXISTING_PROPERTY} from the shape (Edit Data).`,
             shapes: [ref],
           });
-          model.unused.push({ shape: ref, what: 'decoration', detail: label, existing });
           notManaged.set(key, `'${label || explicitId || kind.title}' is only shown, not managed`);
+          const shownKey = `existing|${kind.kind}|${existing}`;
+          const shown = shownOnly.get(shownKey) ?? { key: shownKey, kind, label: label || explicitId || kind.title, ...(explicitId ? { explicitId } : {}), existing, cells: [] };
+          shownOnly.set(shownKey, shown);
+          shown.cells.push({ cell, ref });
+          cellOwner.set(key, shownKey);
           continue;
         }
         if (label === '' && !explicitId) {
@@ -592,6 +612,12 @@ export function buildModel(input: BuildInput): AppModel {
     takenIds.add(id);
     makeResource(c, id, logicalId, 'new');
   }
+  for (const c of [...shownOnly.values()].sort((a, b) => compareStrings(a.key, b.key))) {
+    const id = `x_${shortHash(c.key)}`;
+    const [section, name] = pathOf(c.existing!);
+    const r = makeResource(c, id, c.explicitId ?? (section === 'Resources' && name ? name : nameFor(c) || id), 'new');
+    r.existing = c.existing!;
+  }
   model.resources.sort((a, b) => compareStrings(a.logicalId, b.logicalId) || compareStrings(a.id, b.id));
 
   // ---- 5. Settings --------------------------------------------------------------------------
@@ -612,7 +638,7 @@ export function buildModel(input: BuildInput): AppModel {
     overrides.set(environment, byResource);
   }
   const kindsInside = new Map<Container, Set<KindDefinition>>();
-  for (const c of sortedCandidates) {
+  for (const c of [...sortedCandidates, ...shownOnly.values()]) {
     const r = resourceByCandidate.get(c.key);
     if (!r) continue;
     // Without a prototype, so that a property called 'constructor' is only that.
@@ -692,7 +718,7 @@ export function buildModel(input: BuildInput): AppModel {
     }
     const layer = (values: Record<string, unknown>, source: SettingSource, report: boolean, what: string) => {
       const checked = validateSettings(c.kind.settings, values);
-      if (report) {
+      if (report && r.existing === undefined) {
         for (const p of checked.problems) {
           diagnostics.add({
             code: 'AVZ203',
@@ -799,7 +825,7 @@ export function buildModel(input: BuildInput): AppModel {
 
   // ---- 6. Shapes drawn over a container without being inside it --------------------------------
   for (const r of model.resources) {
-    if (r.containerId !== undefined) continue;
+    if (r.containerId !== undefined || r.existing !== undefined) continue;
     for (const s of r.shapes) {
       if (!s.bounds) continue;
       for (const c of model.containers) {
@@ -848,8 +874,11 @@ export function buildModel(input: BuildInput): AppModel {
     const targetKey = shapeKey(file, page.id, cell.targetId);
     const from = resourceByCandidate.get(cellOwner.get(sourceKey) ?? '');
     const to = resourceByCandidate.get(cellOwner.get(targetKey) ?? '');
-    if (!from || !to) {
-      const missing = !from ? sourceKey : targetKey;
+    const stands = cell.properties[EXISTING_PROPERTY] || undefined;
+    // Between a shape that is only shown and another one, only an arrow that is itself only shown means anything.
+    const usable = (r: Resource | undefined): r is Resource => r !== undefined && (r.existing === undefined || stands !== undefined);
+    if (!usable(from) || !usable(to)) {
+      const missing = !usable(from) ? sourceKey : targetKey;
       const why = notManaged.get(missing) ?? (containerCells.has(missing) ? 'it is a container' : cellIndex.has(missing) ? 'it is not an AWS shape' : 'the shape no longer exists');
       diagnostics.add({
         code: cellIndex.has(missing) ? 'AVZ111' : 'AVZ110',
@@ -873,8 +902,8 @@ export function buildModel(input: BuildInput): AppModel {
       model.unused.push({ shape: ref, what: 'unsupported-connection', detail: 'guessed by import; not confirmed' });
       continue;
     }
-    const stands = cell.properties[EXISTING_PROPERTY];
-    if (stands) {
+    const rule = catalog.rule(from.kind, to.kind);
+    if (stands !== undefined) {
       diagnostics.add(
         {
           code: 'AVZ605',
@@ -884,10 +913,12 @@ export function buildModel(input: BuildInput): AppModel {
         },
         { ...from.ignored, ...to.ignored },
       );
-      model.unused.push({ shape: ref, what: 'unsupported-connection', detail: `already in the template: ${stands}`, existing: stands });
-      continue;
+      // Nothing is written for it, so an arrow aws-viz has no rule for is no problem either.
+      if (!rule) {
+        model.unused.push({ shape: ref, what: 'unsupported-connection', detail: `already in the template: ${stands}` });
+        continue;
+      }
     }
-    const rule = catalog.rule(from.kind, to.kind);
     if (!rule) {
       const fromTitle = ctx.kindOf(from).title;
       const toTitle = ctx.kindOf(to).title;
@@ -914,7 +945,7 @@ export function buildModel(input: BuildInput): AppModel {
       .map(([k, v]) => `${k}=${v}`)
       .join('\n');
     const fullLabel = [label, propertyText].filter((x) => x !== '').join('\n');
-    const id = `c_${shortHash(`${from.id}|${to.id}|${fullLabel.replace(/\s+/g, ' ')}`, 8)}`;
+    const id = `c_${shortHash(`${from.id}|${to.id}|${fullLabel.replace(/\s+/g, ' ')}${stands !== undefined ? `|${stands}` : ''}`, 8)}`;
     const existing = connections.get(id);
     if (existing) {
       existing.shapes.push(ref);
@@ -922,7 +953,9 @@ export function buildModel(input: BuildInput): AppModel {
     }
     const connection: Connection = { id, from: from.id, to: to.id, intent: rule.intent, label: fullLabel, options: {}, filters: {}, grants: [], shapes: [ref] };
     if (cell.properties[EVENT_PROPERTY]) connection.eventName = cell.properties[EVENT_PROPERTY];
-    interpretLabel(connection, rule, from, to, diagnostics);
+    if (stands !== undefined) connection.existing = stands;
+    // What the label of an arrow that is only shown says is never written, so a mistake in it is none.
+    interpretLabel(connection, rule, from, to, stands !== undefined ? new Diagnostics() : diagnostics);
     connections.set(id, connection);
     rules.set(id, rule);
   }
@@ -931,7 +964,7 @@ export function buildModel(input: BuildInput): AppModel {
   // An arrow that is copied in draw.io keeps its properties. Both would write the same event, over each other.
   const events = new Map<string, Connection>();
   for (const c of model.connections) {
-    if (c.eventName === undefined) continue;
+    if (c.eventName === undefined || c.existing !== undefined) continue;
     const key = `${c.to}|${c.eventName}`;
     const first = events.get(key);
     if (!first) events.set(key, c);
@@ -946,14 +979,44 @@ export function buildModel(input: BuildInput): AppModel {
   }
 
   // ---- 8. Service-specific inference, grants and checks ------------------------------------------
-  const full = createContext(model, config, catalog, diagnostics);
-  for (const r of model.resources) full.kindOf(r).infer?.(r, full);
-  for (const c of model.connections) rules.get(c.id)?.resolve?.(c, full);
-  for (const r of model.resources) full.kindOf(r).validate?.(r, full);
-  for (const c of model.containers) catalog.kind(c.kind)?.validateContainer?.(c, full);
+  // What is only shown decides nothing about what is written, so the rest is worked out as if it were not there.
+  const managed = managedModel(model);
+  const own = createContext(managed, config, catalog, diagnostics);
+  for (const r of managed.resources) own.kindOf(r).infer?.(r, own);
+  for (const c of managed.connections) rules.get(c.id)?.resolve?.(c, own);
+  const found = new Diagnostics(config.rules);
+  const checked = managed === model ? own : createContext(managed, config, catalog, found);
+  for (const r of managed.resources) checked.kindOf(r).validate?.(r, checked);
+  if (managed !== model) diagnostics.addAll(checkWithShown(model, managed, found.items, rules, config, catalog));
+  for (const c of model.containers) catalog.kind(c.kind)?.validateContainer?.(c, own);
 
   model.diagnostics = diagnostics.items;
   return model;
+}
+
+/** Findings about a queue that hold whoever wrote its trigger: no dead-letter queue, a visibility timeout that is too short. */
+const ABOUT_USE = new Set(['AVZ312', 'AVZ313']);
+
+/**
+ * Works out what is only shown, and checks the other shapes again with it. Errors are about what would be written, so
+ * those in `found`, from the check without it, stay. Of the rest, those that it answers go, and only `ABOUT_USE` is added:
+ * the other checks speak of what aws-viz would write for an arrow, and it writes nothing for these.
+ */
+function checkWithShown(model: AppModel, managed: AppModel, found: Diagnostic[], rules: Map<string, ConnectionRule>, config: Config, catalog: Catalog): Diagnostic[] {
+  const quiet = createContext(model, config, catalog, new Diagnostics());
+  for (const r of model.resources) if (r.existing !== undefined) quiet.kindOf(r).infer?.(r, quiet);
+  for (const c of model.connections) {
+    if (c.existing === undefined) continue;
+    rules.get(c.id)?.resolve?.(c, quiet);
+    // The template says what is allowed, and import marks an arrow just when it would allow more.
+    c.grants = [];
+  }
+  const all = new Diagnostics(config.rules);
+  const ctx = createContext(model, config, catalog, all);
+  for (const r of managed.resources) ctx.kindOf(r).validate?.(r, ctx);
+  const text = (d: Diagnostic) => `${d.code}|${d.message}`;
+  const [before, now] = [new Set(found.map(text)), new Set(all.items.map(text))];
+  return [...found.filter((d) => d.severity === 'error' || now.has(text(d))), ...all.items.filter((d) => ABOUT_USE.has(d.code) && !before.has(text(d)))];
 }
 
 /** Boxes of one kind with one name are one resource in the template, such as a VPC drawn on two pages: their settings must agree. */

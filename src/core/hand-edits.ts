@@ -1,6 +1,6 @@
-import { flattenTemplate, isSetList } from './merge.js';
+import { flattenTemplate, isSetList, sameValue } from './merge.js';
 import { covers } from './moves.js';
-import { deepEqual, getAt, pathOf, pointerOf } from './util.js';
+import { deepEqual, getAt, isPlainObject, pathOf, pointerOf } from './util.js';
 
 /** A value of a template that someone added, changed or removed after aws-viz wrote it. */
 export interface HandEdit {
@@ -12,7 +12,8 @@ export interface HandEdit {
 
 const same = (path: string[], a: unknown, b: unknown): boolean => {
   if (Array.isArray(a) && Array.isArray(b) && isSetList(path)) return a.length === b.length && a.every((x) => b.some((y) => deepEqual(x, y)));
-  return deepEqual(a, b);
+  // An empty map only says that the map exists.
+  return sameValue(path, a, b) || (isPlainObject(a) && isPlainObject(b) && Object.keys(b).length === 0);
 };
 
 /**

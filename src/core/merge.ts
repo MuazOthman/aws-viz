@@ -15,6 +15,21 @@ export function isSetList(path: string[]): boolean {
   return last === 'Policies' || last === 'DependsOn' || last === 'ManagedPolicyArns' || last === 'Layers';
 }
 
+/** Lists of a table whose order means nothing. They are one value: another order is the same value, not an edit. */
+const UNORDERED = new Set(['AttributeDefinitions', 'GlobalSecondaryIndexes', 'LocalSecondaryIndexes']);
+
+/** Whether two values at one place of a template mean the same. */
+export function sameValue(path: string[], a: unknown, b: unknown): boolean {
+  if (deepEqual(a, b)) return true;
+  if (!UNORDERED.has(path[path.length - 1]) || path[0] !== 'Resources' || !Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+  const left = [...(b as unknown[])];
+  return a.every((x) => {
+    const i = left.findIndex((y) => deepEqual(x, y));
+    if (i >= 0) left.splice(i, 1);
+    return i >= 0;
+  });
+}
+
 /** Lists matched by a key in each item. */
 export function keyedBy(path: string[]): string | undefined {
   return path[path.length - 1] === 'Tags' && path.length >= 2 ? 'Key' : undefined;
@@ -391,7 +406,7 @@ export function mergeTemplate(options: MergeOptions): MergeResult {
         if (c === undefined) {
           sets.push({ path, value: clone(d) });
           result.changes.push({ path: pointer, after: d });
-        } else if (!deepEqual(c, d)) {
+        } else if (!sameValue(path, c, d)) {
           if (matches(options.acceptDiagram, pointer)) {
             sets.push({ path, value: clone(d) });
             result.changes.push({ path: pointer, before: c, after: d });
@@ -401,15 +416,15 @@ export function mergeTemplate(options: MergeOptions): MergeResult {
         }
         continue;
       }
-      const currentSame = deepEqual(c, b);
-      const desiredSame = deepEqual(d, b);
+      const currentSame = sameValue(path, c, b);
+      const desiredSame = sameValue(path, d, b);
       if (currentSame && desiredSame) {
         result.newBase[pointer] = clone(b);
       } else if (currentSame) {
         result.newBase[pointer] = clone(d);
         sets.push({ path, value: clone(d) });
         result.changes.push({ path: pointer, before: c, after: d });
-      } else if (desiredSame || deepEqual(c, d)) {
+      } else if (desiredSame || sameValue(path, c, d)) {
         result.newBase[pointer] = clone(d);
       } else if (matches(options.acceptDiagram, pointer)) {
         result.newBase[pointer] = clone(d);
@@ -427,7 +442,7 @@ export function mergeTemplate(options: MergeOptions): MergeResult {
 
     // aws-viz no longer wants this value.
     if (c === undefined) continue;
-    if (deepEqual(c, b)) {
+    if (sameValue(path, c, b)) {
       deletes.push(path);
       result.changes.push({ path: pointer, before: c });
     } else {

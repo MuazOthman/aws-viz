@@ -182,6 +182,12 @@ export function rememberRecorded(model: object, lock: LockFile): void {
   recorded.set(model, Object.assign(allGenerated(lock), ...Object.values(lock.stacks ?? {})));
 }
 
+/** Lets a model that is made from another one use the same recorded values. */
+export function shareRecorded(from: object, to: object): void {
+  const values = recorded.get(from);
+  if (values) recorded.set(to, values);
+}
+
 /** The value written at a JSON pointer in the last run, in the main template or a nested one. */
 export function recordedValue(model: object, pointer: string): unknown {
   return recorded.get(model)?.[pointer];
