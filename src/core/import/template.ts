@@ -1,13 +1,16 @@
-import { BUCKET, BUS, ENDPOINT, FUNCTION, QUEUE, TABLE, TOPIC } from '../kinds/aws/helpers.js';
+import { DEFAULT_RUNTIME } from '../config.js';
+import { CONVERT_FUNCTION } from '../convert.js';
+import { BUCKET, BUS, DEFAULT_MEMORY, DEFAULT_TIMEOUT, ENDPOINT, FUNCTION, QUEUE, TABLE, TOPIC } from '../kinds/aws/helpers.js';
 import { hookError } from '../kinds/hooks.js';
 import { compareStrings, deepEqual, isPlainObject } from '../util.js';
-import { findPolicyConnections, findStrongConnections, findWeakConnections } from './connections.js';
+import { findPolicyConnections, findStrongConnections, findWeakConnections, ruleTargets } from './connections.js';
+import { keepWhatExists } from './keep.js';
+import { looksSecret } from './secrets.js';
 import { asList, ImportState, pointer, referencesIn } from './state.js';
 import { GENERIC_KIND, IMPORT_CODES, ImportedResource, ImportOptions, ImportResult, RawResource } from './types.js';
 
 /** A name that can be written as an XML attribute, which is how settings are stored on a shape. */
 export const PROPERTY_NAME = /^[A-Za-z_][A-Za-z0-9_.-]*$/;
-const SECRET_NAME = /(pass(word|wd)?|secret|token|api[-_]?key|private[-_]?key|credential)/i;
 
 const isLiteral = (v: unknown): v is string | number | boolean => typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean';
 
@@ -41,6 +44,9 @@ class Settings {
 function functionSettings(s: ImportState, r: RawResource): Record<string, string> {
   const p = r.properties;
   const out = new Settings(s, r.id);
+  if (r.type === 'AWS::Lambda::Function' && !s.fromState) {
+    s.notImported(`'${r.id}' is a plain CloudFormation function. aws-viz writes SAM functions, so 'generate' stops until you have changed it to one.`, CONVERT_FUNCTION);
+  }
   if (typeof p['Runtime'] === 'string' && !/^[a-z]+[a-z0-9.]*$/.test(p['Runtime'])) s.notImported(`The runtime '${p['Runtime']}' of '${r.id}' is not one aws-viz can write, so it was left out.`);
   else out.set('runtime', p['Runtime'], 'Runtime');
   out.set('memory', p['MemorySize'], 'MemorySize');
@@ -55,7 +61,7 @@ function functionSettings(s: ImportState, r: RawResource): Record<string, string
     const value = variables[name];
     // Values that refer to other resources are evidence for arrows; see connections.ts.
     if (!isLiteral(value)) continue;
-    if (SECRET_NAME.test(name) && !/(Name|Arn|Id|Path|Ref)$/.test(name)) {
+    if (looksSecret(name, value)) {
       s.notImported(`The environment variable '${name}' of '${r.id}' looks like a secret, so its value was not copied into the diagram.`, 'Keep secrets in Secrets Manager or Parameter Store and refer to them by name.');
       continue;
     }
@@ -99,14 +105,14 @@ function tableSettings(s: ImportState, r: RawResource): Record<string, string> {
     const k = keysOf(gsi['KeySchema']);
     if (k.hash === undefined) continue;
     if (asList(gsi['KeySchema']).length > 2) {
-      s.notImported(`The index '${gsi['IndexName']}' of '${r.id}' has keys made of several attributes, which aws-viz has no setting for.`);
+      s.notImported(`The index '${gsi['IndexName']}' of '${r.id}' has keys made of several attributes, which aws-viz has no setting for. ${s.leftAlone("The table's indexes stay")}`);
       continue;
     }
     out.set(`index.${gsi['IndexName']}`, k.range !== undefined ? `${k.hash},${k.range}` : k.hash, `The index '${gsi['IndexName']}'`);
     const projection = isPlainObject(gsi['Projection']) ? gsi['Projection']['ProjectionType'] : undefined;
-    if (projection !== undefined && projection !== 'ALL') s.notImported(`The index '${gsi['IndexName']}' of '${r.id}' projects ${String(projection)}; aws-viz writes indexes that project every attribute.`);
+    if (projection !== undefined && projection !== 'ALL') s.notImported(`The index '${gsi['IndexName']}' of '${r.id}' projects ${String(projection)}; aws-viz writes indexes that project every attribute. ${s.leftAlone("The table's indexes stay")}`);
   }
-  if (asList(p['LocalSecondaryIndexes']).length > 0) s.notImported(`'${r.id}' has local secondary indexes, which aws-viz has no setting for.`);
+  if (asList(p['LocalSecondaryIndexes']).length > 0) s.notImported(`'${r.id}' has local secondary indexes, which aws-viz has no setting for. ${s.leftAlone('They stay')}`);
   const throughput = isPlainObject(p['ProvisionedThroughput']) ? p['ProvisionedThroughput'] : undefined;
   if (p['BillingMode'] === 'PROVISIONED' || (p['BillingMode'] === undefined && throughput)) {
     out.set('billing', 'provisioned', 'BillingMode');
@@ -127,9 +133,18 @@ function bucketSettings(s: ImportState, r: RawResource): Record<string, string> 
   const p = r.properties;
   const out = new Settings(s, r.id);
   if (isPlainObject(p['VersioningConfiguration']) && p['VersioningConfiguration']['Status'] === 'Enabled') out.set('versioning', true, 'VersioningConfiguration');
+  // `expireAfter` is one rule for every object. A rule with a scope, or one of several, is not that.
   const rules = isPlainObject(p['LifecycleConfiguration']) ? asList(p['LifecycleConfiguration']['Rules']) : [];
-  const expiry = rules.filter(isPlainObject).find((x) => typeof x['ExpirationInDays'] === 'number' && x['Status'] !== 'Disabled');
-  if (expiry) out.set('expireAfter', `${String(expiry['ExpirationInDays'])}d`, 'ExpirationInDays');
+  const [only] = rules;
+  const days = isPlainObject(only) ? Number(isLiteral(only['ExpirationInDays']) ? only['ExpirationInDays'] : NaN) : NaN;
+  const plain = isPlainObject(only) && rules.length === 1 && Object.keys(only).every((k) => k === 'Id' || k === 'Status' || k === 'ExpirationInDays' || (k === 'Prefix' && only[k] === ''));
+  if (plain && days > 0 && only['Status'] === 'Enabled') out.set('expireAfter', `${days}d`, 'ExpirationInDays');
+  else if (rules.length > 0) {
+    s.notImported(
+      `'${r.id}' has lifecycle rules that aws-viz has no setting for (a rule for some of the objects, several rules, or more than an expiry), so none was copied to the shape. ${s.leftAlone('They stay')}`,
+      'If you set expireAfter on the shape, it replaces all of them by one rule for every object.',
+    );
+  }
   const block = p['PublicAccessBlockConfiguration'];
   if (isPlainObject(block) && ['BlockPublicAcls', 'BlockPublicPolicy', 'IgnorePublicAcls', 'RestrictPublicBuckets'].every((k) => block[k] === true)) out.set('public', false, 'PublicAccessBlockConfiguration');
   out.tags(p['Tags']);
@@ -153,13 +168,26 @@ function topicSettings(s: ImportState, r: RawResource): Record<string, string> {
   return out.values;
 }
 
+/** The name of a bus is not a setting. A new name means a new bus, so it is said, and `plan` keeps the one in the template. */
+function busSettings(s: ImportState, r: RawResource): Record<string, string> {
+  const name = r.properties['Name'];
+  const own = isPlainObject(name) && name['Fn::Sub'] === `\${EnvironmentName}-${r.id}`;
+  if (name !== undefined && !own) {
+    s.notImported(
+      `The event bus '${r.id}' has the name ${isLiteral(name) ? `'${String(name)}'` : JSON.stringify(name)}, which a diagram has no setting for. ${s.leftAlone('It stays')}`,
+      'Generated without this template, or for CDK or Terraform, the bus gets another name. That is a new bus: publishers that use the old name would not reach it.',
+    );
+  }
+  return {};
+}
+
 const RECOVER: Record<string, (s: ImportState, r: RawResource) => Record<string, string>> = {
   [FUNCTION]: functionSettings,
   [TABLE]: tableSettings,
   [BUCKET]: bucketSettings,
   [QUEUE]: queueSettings,
   [TOPIC]: topicSettings,
-  [BUS]: () => ({}),
+  [BUS]: busSettings,
 };
 
 /** Settings of a shape: from the definition of its kind, or else the built-in reader. */
@@ -173,6 +201,20 @@ function settingsFor(s: ImportState, r: RawResource, kind: string): Record<strin
   } catch (e) {
     s.notImported(`The settings of '${r.id}' were not read, because the plugin that adds its kind failed: ${hookError(e)}.`);
     return {};
+  }
+}
+
+/** Values that SAM gives every function, which `generate` writes with its own defaults. */
+const GLOBAL_SETTINGS: Record<string, unknown> = { Runtime: DEFAULT_RUNTIME, MemorySize: DEFAULT_MEMORY, Timeout: DEFAULT_TIMEOUT, Architectures: undefined, ReservedConcurrentExecutions: undefined };
+
+/** Gives each function what it takes from `Globals`, unless that is what aws-viz writes there anyway. */
+function applyGlobals(s: ImportState): void {
+  const globals = isPlainObject(s.template['Globals']) ? s.template['Globals']['Function'] : undefined;
+  if (!isPlainObject(globals)) return;
+  const values = Object.entries(GLOBAL_SETTINGS).filter(([k, own]) => globals[k] !== undefined && globals[k] !== own);
+  for (const r of s.raw.values()) {
+    if (r.type !== 'AWS::Serverless::Function') continue;
+    r.properties = { ...Object.fromEntries(values.map(([k]) => [k, globals[k]])), ...r.properties };
   }
 }
 
@@ -213,7 +255,7 @@ function foldDeadLetterQueues(s: ImportState): void {
 export function importTemplate(template: unknown, options: ImportOptions): ImportResult {
   const { catalog, file } = options;
   const root = isPlainObject(template) ? template : {};
-  const s = new ImportState(catalog, root, file);
+  const s = new ImportState(catalog, root, file, options.fromState === true);
   const resources = root['Resources'];
   if (!isPlainObject(template) || !isPlainObject(resources)) {
     s.note(IMPORT_CODES.unreadable, 'error', `${file ?? 'The template'} has no Resources section, so there is nothing to import.`);
@@ -227,6 +269,7 @@ export function importTemplate(template: unknown, options: ImportOptions): Impor
     }
     s.raw.set(id, { id, type: body['Type'], properties: isPlainObject(body['Properties']) ? body['Properties'] : {}, body });
   }
+  applyGlobals(s);
 
   const kindOfType = new Map<string, string>();
   for (const k of catalog.kinds) for (const t of k.cfnTypes ?? []) if (!kindOfType.has(t)) kindOfType.set(t, k.kind);
@@ -261,6 +304,8 @@ export function importTemplate(template: unknown, options: ImportOptions): Impor
     s.note(IMPORT_CODES.generic, 'info', `'${r.id}' (${r.type}) has no shape in aws-viz. It is shown as a plain box, and aws-viz does not manage it.`);
   }
 
+  ruleTargets(s);
+
   // ---- 4. Permissions, now that everything they can point at has a shape ---------------------------
   findPolicyConnections(s);
   // The name of a bus outside the template reaches its publishers as a plain variable, written by the arrow.
@@ -278,5 +323,8 @@ export function importTemplate(template: unknown, options: ImportOptions): Impor
     if (c.confidence !== 'likely') continue;
     s.note(IMPORT_CODES.likely, 'info', `The arrow '${c.from}' → '${c.to}' is a guess (${c.evidence.map((e) => e.detail).join('; ')}). It is drawn dashed.`, 'Check it in the diagram: label it, redraw it as a normal arrow, or delete it.');
   }
+
+  // ---- 6. What the template already has ------------------------------------------------------
+  keepWhatExists(s, options.fromState === true);
   return s.result();
 }

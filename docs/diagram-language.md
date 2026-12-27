@@ -46,6 +46,13 @@ not create it, and can't change it either: an existing table can't trigger a fun
 and an existing bucket only if it already sends its events to EventBridge (`via=eventbridge` on the
 arrow). Give the ARN, or the name if it is in the same account and region. Functions can't be `external`.
 
+`aws-viz import` sets two properties itself. You can see them with Edit Data:
+
+| Property | Meaning |
+|---|---|
+| `aws-viz.event=Nightly`, on an arrow | The arrow is the event `Nightly` of the template. Without it, a second event would be added |
+| `aws-viz.existing=/Resources/...`, on an arrow or an API | It shows something the template already has, which aws-viz leaves as it is ([AVZ605](diagnostics/AVZ605.md)) |
+
 A value that looks like a secret stops generation ([AVZ207](diagnostics/AVZ207.md)), also on a box and in
 `aws-viz.config.json`. Keep secrets out of both.
 

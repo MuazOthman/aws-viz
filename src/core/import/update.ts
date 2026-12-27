@@ -1,20 +1,19 @@
-import { buildModel } from '../build.js';
+import { buildModel, EXISTING_PROPERTY, UNMATCHED_PROPERTY } from '../build.js';
 import { normaliseConfig } from '../config.js';
 import { applyDiagramEdits, findShapeTag, openTag } from '../diagram-edit.js';
 import { Diagnostics } from '../diagnostics.js';
 import type { Catalog } from '../kinds/registry.js';
 import { CLIENT } from '../kinds/aws/helpers.js';
+import type { LockFile } from '../lock.js';
 import type { Diagnostic, DiagramEdit, Rect, Resource } from '../model.js';
-import { normaliseLabel } from '../names.js';
-import { parseDrawio } from '../parser/drawio.js';
-import { compareStrings } from '../util.js';
+import { normaliseLabel, toLogicalId } from '../names.js';
+import { Page, parseDrawio } from '../parser/drawio.js';
+import { compareStrings, pathOf } from '../util.js';
 import { edgeXml, shapeXml } from './drawio-writer.js';
 import { drawioEdge, drawioShape, GENERIC_SIZE, shapeCellId, SHAPE_SIZE } from './pages.js';
 import { importTemplate } from './template.js';
-import { GENERIC_KIND, ImportedResource, ImportResult } from './types.js';
+import { GENERIC_KIND, IMPORT_CODES, ImportedResource, ImportResult } from './types.js';
 
-/** Set on shapes that no longer match anything in the template. They are marked, never deleted. */
-export const UNMATCHED_PROPERTY = 'aws-viz.unmatched';
 /** Added to the style of a marked shape: a dashed red outline and a red label. */
 export const UNMATCHED_STYLE = 'dashed=1;strokeColor=#FF0000;strokeWidth=2;labelBorderColor=#FF0000;fontColor=#FF0000;';
 
@@ -24,6 +23,10 @@ export interface UpdateOptions {
   file?: string;
   /** Name of the template file, used in notes. */
   templateFile?: string;
+  /** The lock file of the project. A shape keeps its name in the template when its label changes, and only this says so. */
+  lock?: LockFile;
+  /** Templates of nested stacks, by file name. Without them, shapes in stack boxes are not looked for. */
+  nested?: Record<string, unknown>;
 }
 
 export interface UpdateResult {
@@ -73,6 +76,15 @@ function restyle(text: string, range: PageRange, id: string, change: (style: str
   return text.slice(0, tagStart) + next + text.slice(tagStart + tag.length);
 }
 
+/** The layer new cells go on. draw.io calls the first one `1`, but a file made elsewhere can call it anything. */
+function layerOf(page: Page): string {
+  const root = page.cells.find((c) => c.type === 'other' && c.parentId === undefined);
+  const layers = page.cells.filter((c) => c.type === 'other' && root !== undefined && c.parentId === root.id);
+  const open = layers.filter((c) => c.style['locked'] !== '1');
+  const list = open.length > 0 ? open : layers;
+  return (list.find((c) => c.id === '1') ?? list[0] ?? root)?.id ?? '1';
+}
+
 const overlaps = (a: Rect, b: Rect, gap: number): boolean => a.x < b.x + b.width + gap && b.x < a.x + a.width + gap && a.y < b.y + b.height + gap && b.y < a.y + a.height + gap;
 
 /**
@@ -82,6 +94,12 @@ const overlaps = (a: Rect, b: Rect, gap: number): boolean => a.x < b.x + b.width
 export function updateDiagram(existingDrawioText: string, templateData: unknown, options: UpdateOptions): UpdateResult {
   const { catalog } = options;
   const file = options.file ?? 'diagram.drawio';
+  if (/^.?PNG\r?\n/.test(existingDrawioText) || (/<svg[\s>]/.test(existingDrawioText) && !/<mxfile[\s>]|<mxGraphModel[\s>]/.test(existingDrawioText.slice(0, existingDrawioText.search(/<svg[\s>]/))))) {
+    // The diagram inside could be changed, but the picture around it would still show the old one.
+    const message = `'${file}' is a picture with a diagram inside, which can't be updated: the picture would no longer match.`;
+    const problem: Diagnostic = { code: IMPORT_CODES.unreadable, severity: 'error', message, hint: 'Save the diagram as a .drawio file in draw.io, and update that.', shapes: [], file };
+    return { drawio: existingDrawioText, added: [], unmatched: [], addedArrows: [], notes: [problem], imported: { resources: [], connections: [], notes: [problem] } };
+  }
   // Compressed pages are stored uncompressed, as every other edit of a diagram does.
   let text = applyDiagramEdits(existingDrawioText, [], file);
   const imported = importTemplate(templateData, options.templateFile !== undefined ? { catalog, file: options.templateFile } : { catalog });
@@ -95,7 +113,7 @@ export function updateDiagram(existingDrawioText: string, templateData: unknown,
     notes.push(...diagnostics.items.filter((d) => d.severity === 'error'));
     return result(text);
   }
-  const model = buildModel({ diagrams: [parsed], config: normaliseConfig(undefined), catalog, diagnostics: new Diagnostics() });
+  const model = buildModel({ diagrams: [parsed], config: normaliseConfig(undefined), catalog, diagnostics: new Diagnostics(), ...(options.lock ? { lock: options.lock } : {}) });
 
   // ---- 1. Match what the template has against what the diagram shows -----------------------------
   interface Existing {
@@ -104,7 +122,18 @@ export function updateDiagram(existingDrawioText: string, templateData: unknown,
     shapes: Array<{ pageId: string; cellId: string; bounds?: Rect }>;
     marked: boolean;
     exempt: boolean;
+    /** Inside a stack box: the template of that stack has it, not the main one. */
+    nested: boolean;
   }
+  const inStack = (r: Resource): boolean => {
+    let at = model.containers.find((c) => c.id === r.containerId);
+    for (let depth = 0; at && depth < 20; depth++) {
+      if (at.kind === 'stack') return true;
+      const parent = at.parentId;
+      at = model.containers.find((c) => c.id === parent);
+    }
+    return false;
+  };
   const existing: Existing[] = model.resources.map((r: Resource) => ({
     name: r.logicalId,
     kind: r.kind,
@@ -112,14 +141,22 @@ export function updateDiagram(existingDrawioText: string, templateData: unknown,
     marked: false,
     // A client leaves no trace in a template, and an external resource is not in it by definition.
     exempt: r.kind === CLIENT || (typeof r.settings['external'] === 'string' && r.settings['external'] !== ''),
+    nested: inStack(r),
   }));
   for (const page of parsed.pages) {
     for (const cell of page.cells) {
       if (cell.properties[UNMATCHED_PROPERTY] === 'true') {
         for (const e of existing) if (e.shapes.some((s) => s.pageId === page.id && s.cellId === cell.id)) e.marked = true;
       }
+      const recognised = cell.properties['aws-viz.kind'] ?? catalog.recognise(cell.style).kind;
+      if (cell.type === 'vertex' && cell.properties[EXISTING_PROPERTY] && recognised !== undefined) {
+        // Shown and not managed, so it is not in the model.
+        const name = cell.properties['logicalId'] ?? (catalog.kind(recognised)?.nameOf?.(cell.label) || toLogicalId(cell.label));
+        existing.push({ name, kind: recognised, shapes: [{ pageId: page.id, cellId: cell.id, ...(cell.bounds ? { bounds: cell.bounds } : {}) }], marked: cell.properties[UNMATCHED_PROPERTY] === 'true', exempt: false, nested: false });
+        continue;
+      }
       if (cell.type !== 'vertex' || cell.properties['aws-viz.cfnType'] === undefined || catalog.recognise(cell.style).kind !== undefined || cell.properties['aws-viz.kind'] !== undefined) continue;
-      existing.push({ name: cell.label.split('\n')[0].trim(), kind: GENERIC_KIND, shapes: [{ pageId: page.id, cellId: cell.id, ...(cell.bounds ? { bounds: cell.bounds } : {}) }], marked: cell.properties[UNMATCHED_PROPERTY] === 'true', exempt: false });
+      existing.push({ name: cell.label.split('\n')[0].trim(), kind: GENERIC_KIND, shapes: [{ pageId: page.id, cellId: cell.id, ...(cell.bounds ? { bounds: cell.bounds } : {}) }], marked: cell.properties[UNMATCHED_PROPERTY] === 'true', exempt: false, nested: false });
     }
   }
   const matchOf = new Map<string, Existing>();
@@ -139,6 +176,29 @@ export function updateDiagram(existingDrawioText: string, templateData: unknown,
   tryMatch((r, e) => normaliseLabel(e.name) === normaliseLabel(r.logicalId));
   // The stand-in for browser uploads matches any client that is already drawn.
   tryMatch((r) => r.kind === CLIENT);
+
+  // Shapes in stack boxes are looked for in the templates of the stacks.
+  const inBoxes = existing.filter((e) => e.nested && !taken.has(e) && !e.exempt);
+  if (options.nested && Object.keys(options.nested).length > 0) {
+    const missing: string[] = [];
+    for (const nestedFile of Object.keys(options.nested).sort()) {
+      for (const r of importTemplate(options.nested[nestedFile], { catalog, file: nestedFile }).resources) {
+        const e = existing.find((x) => !taken.has(x) && x.kind === r.kind && normaliseLabel(x.name) === normaliseLabel(r.logicalId));
+        if (e) taken.add(e);
+        else if (r.managed && r.cfnType !== undefined) missing.push(`${r.logicalId} (${nestedFile})`);
+      }
+    }
+    if (missing.length > 0) notes.push({ code: IMPORT_CODES.notImported, severity: 'warning', message: `These are in the templates of nested stacks and not in the diagram: ${missing.join(', ')}. They were not added, because only the main template is drawn.`, hint: 'Draw them inside the box of their stack.', shapes: [] });
+  } else if (inBoxes.length > 0) {
+    for (const e of inBoxes) e.exempt = true;
+    notes.push({ code: IMPORT_CODES.notImported, severity: 'info', message: `Shapes in stack boxes were not compared, because the templates of those stacks were not read: ${inBoxes.map((e) => e.name).sort(compareStrings).join(', ')}.`, shapes: [] });
+  }
+  /** Resources that need no box of their own: a stack that is drawn as a box, and helpers aws-viz wrote for the drawing. */
+  const written = new Set<string>();
+  for (const c of model.containers) if (c.kind === 'stack') written.add(`${c.logicalId || 'Nested'}Stack`.replace(/StackStack$/, 'Stack'));
+  const drawnIds = new Set(model.resources.map((r) => r.id));
+  const records = [options.lock?.shared.generated ?? {}, ...Object.entries(options.lock?.resources ?? {}).filter(([id]) => drawnIds.has(id)).map(([, r]) => r.generated)];
+  for (const values of records) for (const p of Object.keys(values)) if (pathOf(p)[0] === 'Resources') written.add(pathOf(p)[1]);
 
   // ---- 2. Mark shapes that match nothing; clear marks that no longer apply ---------------------------
   const ranges = () => pageRanges(text);
@@ -180,6 +240,7 @@ export function updateDiagram(existingDrawioText: string, templateData: unknown,
     (neighbours.get(c.to) ?? neighbours.set(c.to, []).get(c.to)!).push(c.from);
   }
   const insertions = new Map<string, string[]>();
+  const layers = new Map(parsed.pages.map((p) => [p.id, layerOf(p)]));
   const added: string[] = [];
   const firstPage = parsed.pages[0].id;
   const freeSpot = (pageId: string, start: { x: number; y: number }, size: { width: number; height: number }): Rect => {
@@ -198,10 +259,10 @@ export function updateDiagram(existingDrawioText: string, templateData: unknown,
     used.add(shape.id);
     occupied.get(pageId)!.push(rect);
     located.set(r.logicalId, [{ pageId, cellId: shape.id, bounds: rect }]);
-    (insertions.get(pageId) ?? insertions.set(pageId, []).get(pageId)!).push(shapeXml(shape));
+    (insertions.get(pageId) ?? insertions.set(pageId, []).get(pageId)!).push(shapeXml(shape, layers.get(pageId)));
     added.push(r.logicalId);
   };
-  let pending = sortedImports.filter((r) => !matchOf.has(r.logicalId));
+  let pending = sortedImports.filter((r) => !matchOf.has(r.logicalId) && !(r.kind === GENERIC_KIND && written.has(r.logicalId)));
   while (pending.length > 0) {
     const next = pending.find((r) => (neighbours.get(r.logicalId) ?? []).some((n) => located.get(n)?.some((s) => s.bounds)));
     if (!next) break;
@@ -223,14 +284,16 @@ export function updateDiagram(existingDrawioText: string, templateData: unknown,
   }
 
   // ---- 4. Arrows the diagram lacks -------------------------------------------------------------
-  const nameOfModel = new Map(model.resources.map((r) => [r.id, r.logicalId]));
-  const drawn = new Set(model.connections.map((c) => `${nameOfModel.get(c.from)}\u0000${nameOfModel.get(c.to)}`));
+  // Read from the page, not from the model: arrows that only show something, or are not confirmed, are drawn too.
+  const nameAt = new Map(existing.flatMap((e) => e.shapes.map((s) => [`${s.pageId}\u0000${s.cellId}`, e.name] as const)));
+  const drawn = new Set(parsed.pages.flatMap((p) => p.cells.filter((c) => c.type === 'edge').map((c) => `${nameAt.get(`${p.id}\u0000${c.sourceId}`)}\u0000${nameAt.get(`${p.id}\u0000${c.targetId}`)}`)));
   const existingName = (id: string) => matchOf.get(id)?.name ?? id;
   const addedArrows: string[] = [];
   for (const c of imported.connections) {
     if (drawn.has(`${existingName(c.from)}\u0000${existingName(c.to)}`)) continue;
     const from = located.get(c.from) ?? [];
     const to = located.get(c.to) ?? [];
+    if (from.length === 0 || to.length === 0) continue; // One end was left out above.
     const pair = from.flatMap((f) => to.filter((t) => t.pageId === f.pageId).map((t) => ({ f, t })))[0];
     if (!pair) {
       notes.push({ code: 'AVZ603', severity: 'warning', message: `The arrow '${c.from}' → '${c.to}' was not added, because the two shapes are on different pages.`, shapes: [] });
@@ -241,7 +304,7 @@ export function updateDiagram(existingDrawioText: string, templateData: unknown,
     const baseId = edge.id;
     for (let i = 2; used.has(edge.id); i++) edge.id = `${baseId}-${i}`;
     used.add(edge.id);
-    (insertions.get(pair.f.pageId) ?? insertions.set(pair.f.pageId, []).get(pair.f.pageId)!).push(edgeXml(edge));
+    (insertions.get(pair.f.pageId) ?? insertions.set(pair.f.pageId, []).get(pair.f.pageId)!).push(edgeXml(edge, layers.get(pair.f.pageId)));
     addedArrows.push(`${c.from} -> ${c.to}`);
   }
 

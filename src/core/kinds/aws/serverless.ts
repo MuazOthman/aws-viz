@@ -825,7 +825,7 @@ const rules: ConnectionRule[] = [
         if (isWebSocket(api)) return; // Routes are created with the API.
         const route = parseHttpRoute(api.label);
         if (!route) return;
-        setEvent(ctx, ctx.resource(c.to), `${api.logicalId}Api`, { Type: 'HttpApi', Properties: { Path: route.path, Method: route.method, ApiId: { Ref: 'HttpApiResource' } } });
+        setEvent(ctx, ctx.resource(c.to), c.eventName ?? `${api.logicalId}Api`, { Type: 'HttpApi', Properties: { Path: route.path, Method: route.method, ApiId: { Ref: 'HttpApiResource' } } });
       },
     },
   }),
@@ -1052,7 +1052,7 @@ const rules: ConnectionRule[] = [
         const props: Record<string, unknown> = { Topic: ctx.arn(t) };
         const filter = combineFilters(siblingsOf(c, ctx)) ?? c.filters;
         if (Object.keys(filter).length > 0) props['FilterPolicy'] = filter;
-        setEvent(ctx, ctx.resource(c.to), `${t.logicalId}Topic`, { Type: 'SNS', Properties: props });
+        setEvent(ctx, ctx.resource(c.to), c.eventName ?? `${t.logicalId}Topic`, { Type: 'SNS', Properties: props });
       },
     },
   }),
@@ -1107,14 +1107,15 @@ const rules: ConnectionRule[] = [
         const s = ctx.resource(c.from);
         const fn = ctx.resource(c.to);
         const expression = s.settings['expression'];
+        const key = c.eventName ?? `${s.logicalId}TimerRule`;
         if (typeof expression !== 'string') {
           ctx.t.merge(['Parameters', `${s.logicalId}Expression`], { Type: 'String', Default: 'rate(1 day)' });
-          setEvent(ctx, fn, `${s.logicalId}TimerRule`, { Type: 'Schedule', Properties: { Schedule: { Ref: `${s.logicalId}Expression` } } });
+          setEvent(ctx, fn, key, { Type: 'Schedule', Properties: { Schedule: { Ref: `${s.logicalId}Expression` } } });
         } else if (usesScheduler(s)) {
           const timezone = s.settings['timezone'];
-          setEvent(ctx, fn, `${s.logicalId}TimerRule`, { Type: 'ScheduleV2', Properties: { ScheduleExpression: expression, ...(typeof timezone === 'string' ? { ScheduleExpressionTimezone: timezone } : {}) } });
+          setEvent(ctx, fn, key, { Type: 'ScheduleV2', Properties: { ScheduleExpression: expression, ...(typeof timezone === 'string' ? { ScheduleExpressionTimezone: timezone } : {}) } });
         } else {
-          setEvent(ctx, fn, `${s.logicalId}TimerRule`, { Type: 'Schedule', Properties: { Schedule: expression } });
+          setEvent(ctx, fn, key, { Type: 'Schedule', Properties: { Schedule: expression } });
         }
       },
     },

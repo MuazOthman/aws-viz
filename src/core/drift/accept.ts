@@ -12,8 +12,20 @@ export interface AcceptedEntry {
   accepted: string;
 }
 
-/** Logical ID or JSON pointer → acceptance. */
+/** Logical ID or JSON pointer → acceptance. What is about AWS has the stack it was accepted for: see `acceptanceKey`. */
 export type AcceptedDrift = Record<string, AcceptedEntry>;
+
+/** True for a difference between the code and a deployed stack, which says nothing about any other stack. */
+export const isAboutStack = (id: string): boolean => /^(aws|deploy):/.test(id);
+
+/**
+ * The key a difference is accepted under. The same template is often deployed as several stacks, and what is
+ * fine in one can be a mistake in another, so `aws:Items` of the stack `prod` is `aws:Items@eu-west-1/prod`.
+ */
+export function acceptanceKey(id: string, deployed: { stack: string; region?: string } | undefined): string {
+  if (!isAboutStack(id) || !deployed) return id;
+  return `${id}@${deployed.region !== undefined ? `${deployed.region}/` : ''}${/:stack\/([^/]+)\//.exec(deployed.stack)?.[1] ?? deployed.stack}`;
+}
 
 /** Reads the acceptance file. Entries that are not well formed are dropped and reported; never throws. */
 export function parseAccepted(text: string | undefined): { accepted: AcceptedDrift; problems: string[] } {
@@ -30,6 +42,7 @@ export function parseAccepted(text: string | undefined): { accepted: AcceptedDri
   for (const [id, value] of Object.entries(raw)) {
     if (isPlainObject(value) && typeof value['reason'] === 'string' && value['reason'].trim() !== '' && typeof value['accepted'] === 'string') {
       accepted[id] = { reason: value['reason'], accepted: value['accepted'] };
+      if (isAboutStack(id) && !id.includes('@')) problems.push(`The entry '${id}' in ${DRIFT_ACCEPTED_FILE_NAME} does not say for which stack it was accepted, so it is not used. Accept the difference again with --stack, and delete this entry.`);
     } else {
       problems.push(`The entry '${id}' in ${DRIFT_ACCEPTED_FILE_NAME} needs a reason and an accepted value, so it is ignored.`);
     }

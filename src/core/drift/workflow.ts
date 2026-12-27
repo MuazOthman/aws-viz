@@ -10,7 +10,8 @@ export const DRIFT_WORKFLOW = `# Checks every weekday morning that the diagram, 
 #
 # Set two repository variables (Settings > Secrets and variables > Actions > Variables):
 #   AWS_VIZ_DRIFT_ROLE   ARN of an IAM role that GitHub may assume through OIDC, with the read-only
-#                        policy printed by 'aws-viz import --print-policy'
+#                        policy printed by 'aws-viz import --print-policy' and read access to every
+#                        resource in the stack, which CloudFormation needs to detect drift
 #   AWS_VIZ_STACK        name of the CloudFormation stack to compare with
 # and, if the stack is not in us-east-1, AWS_REGION.
 name: Drift check
@@ -56,7 +57,7 @@ jobs:
           code=$?
           echo "code=$code" >> "$GITHUB_OUTPUT"
           cat drift.json
-          # 0: everything agrees. 2: drift. Anything else: the check itself failed.
+          # 0: everything agrees. 2: drift. Anything else: the check failed or could not be completed.
           if [ "$code" -ne 0 ] && [ "$code" -ne 2 ]; then exit "$code"; fi
 
       - name: Open or update an issue

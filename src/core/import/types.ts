@@ -14,12 +14,16 @@ export const IMPORT_CODES = {
   notImported: 'AVZ603',
   /** The template itself could not be used. */
   unreadable: 'AVZ604',
+  /** An arrow shows something of the template that `generate` leaves as it is. */
+  kept: 'AVZ605',
 } as const;
 
 export interface ImportOptions {
   catalog: Catalog;
   /** Name of the template file, used in notes. */
   file?: string;
+  /** The template was written from Terraform state, so there is no template that `generate` could change. */
+  fromState?: boolean;
 }
 
 export interface ImportedResource {
@@ -59,6 +63,8 @@ export interface ImportedConnection {
   evidence: Evidence[];
   /** 'likely' arrows rest only on weak evidence and are drawn dashed. */
   confidence: 'certain' | 'likely';
+  /** Properties of the arrow that tie it to what the template already has. */
+  properties?: Record<string, string>;
   /** Logical IDs of helper resources this arrow stands for. */
   folded: string[];
 }

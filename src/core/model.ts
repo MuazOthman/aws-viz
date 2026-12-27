@@ -121,6 +121,8 @@ export interface Connection {
   filters: Record<string, string[]>;
   grants: Grant[];
   shapes: ShapeRef[];
+  /** Name of the event in the template, when it is not the one aws-viz would choose. Set by import. */
+  eventName?: string;
 }
 
 export interface Container {
@@ -141,6 +143,8 @@ export interface Unused {
   shape: ShapeRef;
   what: 'decoration' | 'unknown-aws-shape' | 'dangling-arrow' | 'unsupported-connection' | 'unnamed' | 'label';
   detail?: string;
+  /** What it stands for in the template, as a pointer, when it only shows something that is there. */
+  existing?: string;
 }
 
 export interface AppModel {

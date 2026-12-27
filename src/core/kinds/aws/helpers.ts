@@ -83,6 +83,8 @@ export function setEvent(ctx: EmitContext, fn: Resource, key: string, event: Rec
  * in a stable order, so adding an arrow never renames another arrow's event.
  */
 export function eventKey(ctx: Pick<ModelContext, 'model'>, c: Connection, base: string): string {
+  // The template had this event before the diagram did: another name would add a second trigger.
+  if (c.eventName !== undefined) return c.eventName;
   const siblings = ctx.model.connections.filter((x) => x.from === c.from && x.to === c.to).map((x) => x.id).sort();
   const index = siblings.indexOf(c.id);
   return index <= 0 ? base : `${base}${index + 1}`;

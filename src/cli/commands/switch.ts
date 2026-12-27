@@ -7,7 +7,7 @@ import { HandEdit, touchesAccess } from '../../core/hand-edits.js';
 import { isPlainObject } from '../../core/util.js';
 import { AwsCliError, awsCli, CommandRunner, getStackTemplate } from '../../node/aws.js';
 import type { Plan } from '../../core/plan.js';
-import { CONFIG_FILE_NAME, loadConfig, planProject, ProjectError, resolveInside } from '../../node/project.js';
+import { CONFIG_FILE_NAME, loadConfig, planProject, ProjectError, readProjectFile, resolveInside } from '../../node/project.js';
 import { Command, CommandContext, EXIT } from '../command.js';
 
 const text = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined);
@@ -284,7 +284,10 @@ export function switchCommands(deps: { run?: CommandRunner } = {}): Command[] {
       if (!json) {
         ctx.out(
           `${before === undefined ? 'Created' : 'Updated'} ${CONFIG_FILE_NAME}: "target": "cdk".\n` +
-            "Next: run 'aws-viz generate' to write the CDK app. Before you deploy, look at the change set CloudFormation makes ('npx cdk diff'): this check compares logical IDs, types and the properties that can't change in place, not every property.\n",
+            "Next: run 'aws-viz generate' to write the CDK app. Before you deploy, look at the change set CloudFormation makes ('npx cdk diff'): this check compares logical IDs, types and the properties that can't change in place, not every property.\n" +
+            (readProjectFile(ctx.cwd, loaded.config.template) !== undefined
+              ? `${loaded.config.template} stays in the project, but it is left over now: aws-viz no longer updates it, and drift no longer compares it.\n`
+              : ''),
         );
       }
       return EXIT.ok;

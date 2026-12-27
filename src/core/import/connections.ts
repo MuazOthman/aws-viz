@@ -3,8 +3,8 @@ import { hookError } from '../kinds/hooks.js';
 import { parseHttpRoute } from '../labels.js';
 import { cleanString, toLogicalId } from '../names.js';
 import { compareStrings, deepEqual, isPlainObject } from '../util.js';
-import { asList, ImportState, LabelParts, labelText, labelValue, pointer, referencesIn, subText } from './state.js';
-import { Evidence, ImportedConnection, ImportedResource, RawResource } from './types.js';
+import { Allowed, asList, ImportState, LabelParts, labelText, labelValue, pointer, referencesIn, subText } from './state.js';
+import { Evidence, GENERIC_KIND, ImportedConnection, ImportedResource, RawResource } from './types.js';
 
 const LOGICAL_ID = /^[A-Za-z][A-Za-z0-9]*$/;
 
@@ -28,13 +28,14 @@ function virtualShape(s: ImportState, kind: string, wantedId: string, label: str
 }
 
 /** Options of the rule between two kinds, so that a filter with the name of an option can be told apart. */
-function filterPairs(s: ImportState, from: string, to: string, filters: Array<[string, string]>, what: string): Array<[string, string]> {
+function filterPairs(s: ImportState, from: string, to: string, filters: Array<[string, string]>, what: string, at: string): Array<[string, string]> {
   const options = s.catalog.rule(from, to)?.options ?? {};
   const out: Array<[string, string]> = [];
   for (const [key, value] of filters) {
     const text = labelValue(value);
     if (text === undefined || /[\s=]/.test(key) || key === '') {
       s.notImported(`${what}: the filter ${key}=${JSON.stringify(value)} can't be written in an arrow label, so it was left out.`);
+      s.limit(at, `its filter on ${key} can't be written in a label`);
       continue;
     }
     out.push([key in options || key.startsWith('filter.') ? `filter.${key}` : key, text]);
@@ -65,20 +66,25 @@ function simpleFilters(policy: unknown, prefix: string, nested: boolean): { pair
 }
 
 /** Options shared by SAM stream and queue events and `AWS::Lambda::EventSourceMapping`. */
-function pollingOptions(s: ImportState, props: Record<string, unknown>, stream: boolean): Array<[string, string]> {
+function pollingOptions(s: ImportState, props: Record<string, unknown>, stream: boolean, at: string): Array<[string, string]> {
   const pairs: Array<[string, string]> = [];
+  for (const k of ['BatchSize', 'MaximumBatchingWindowInSeconds', ...(stream ? ['MaximumRetryAttempts'] : [])]) if (props[k] !== undefined && typeof props[k] !== 'number') s.limit(at, `its ${k} is not a plain number`);
   if (typeof props['BatchSize'] === 'number' && props['BatchSize'] !== 10) pairs.push(['batch', String(props['BatchSize'])]);
   if (typeof props['MaximumBatchingWindowInSeconds'] === 'number') pairs.push(['window', String(props['MaximumBatchingWindowInSeconds'])]);
   if (asList(props['FunctionResponseTypes']).includes('ReportBatchItemFailures')) pairs.push(['partial', 'true']);
   if (stream) {
-    if (typeof props['StartingPosition'] === 'string' && props['StartingPosition'] !== 'TRIM_HORIZON') pairs.push(['start', props['StartingPosition']]);
-    if (typeof props['MaximumRetryAttempts'] === 'number') pairs.push(['retries', String(props['MaximumRetryAttempts'])]);
+    if (props['StartingPosition'] === 'LATEST') pairs.push(['start', 'LATEST']);
+    else if (props['StartingPosition'] !== undefined && props['StartingPosition'] !== 'TRIM_HORIZON') s.limit(at, `it starts reading at ${typeof props['StartingPosition'] === 'string' ? props['StartingPosition'] : 'a position that is not plain text'}`);
+    // -1 is the default: no limit.
+    if (typeof props['MaximumRetryAttempts'] === 'number' && props['MaximumRetryAttempts'] >= 0) pairs.push(['retries', String(props['MaximumRetryAttempts'])]);
     const onFailure = isPlainObject(props['DestinationConfig']) && isPlainObject(props['DestinationConfig']['OnFailure']) ? props['DestinationConfig']['OnFailure']['Destination'] : undefined;
     const dlq = s.target(onFailure);
     if (dlq?.kind === QUEUE) pairs.push(['dlq', dlq.logicalId]);
+    else if (props['DestinationConfig'] !== undefined) s.limit(at, 'it sends failed batches to something other than a queue of the template');
   } else {
     const scaling = props['ScalingConfig'];
     if (isPlainObject(scaling) && typeof scaling['MaximumConcurrency'] === 'number') pairs.push(['concurrency', String(scaling['MaximumConcurrency'])]);
+    else if (scaling !== undefined) s.limit(at, 'its ScalingConfig is not a plain number');
   }
   return pairs;
 }
@@ -94,6 +100,36 @@ function busFor(s: ImportState, busName: unknown, wantedId: string, at: string):
   if (name === 'default') return virtualShape(s, BUS, wantedId || 'Default', 'default', {}, at, () => true);
   const id = wantedId || toLogicalId(name) || 'Bus';
   return virtualShape(s, BUS, id, id, { external: name }, at, () => true);
+}
+
+/** What a retry policy and a dead-letter queue of an EventBridge target can't say in a label. */
+function deliveryOptions(s: ImportState, props: Record<string, unknown>, at: string): Array<[string, string]> {
+  const pairs: Array<[string, string]> = [];
+  const retry = props['RetryPolicy'];
+  if (isPlainObject(retry) && typeof retry['MaximumRetryAttempts'] === 'number') pairs.push(['retries', String(retry['MaximumRetryAttempts'])]);
+  if (retry !== undefined && (!isPlainObject(retry) || Object.keys(retry).some((k) => k !== 'MaximumRetryAttempts') || pairs.length === 0)) s.limit(at, 'aws-viz has no setting for all of its RetryPolicy');
+  const dlq = isPlainObject(props['DeadLetterConfig']) ? s.target(props['DeadLetterConfig']['Arn']) : undefined;
+  if (dlq?.kind === QUEUE) pairs.push(['dlq', dlq.logicalId]);
+  else if (props['DeadLetterConfig'] !== undefined) s.limit(at, 'its dead-letter queue is not a queue of the template');
+  return pairs;
+}
+
+/** True when an S3 event pattern says no more than an arrow with events, a prefix and a suffix can. */
+function plainS3Pattern(pattern: Record<string, unknown>): boolean {
+  const detail = pattern['detail'];
+  if (!isPlainObject(detail) || Object.keys(pattern).some((k) => !['source', 'detail-type', 'detail'].includes(k)) || Object.keys(detail).some((k) => k !== 'bucket' && k !== 'object')) return false;
+  if (asList(pattern['source']).length !== 1 || asList(pattern['detail-type']).length === 0 || !asList(pattern['detail-type']).every((t) => t === 'Object Created' || (typeof t === 'string' && t in S3_EVENT_OF_DETAIL))) return false;
+  const bucket = detail['bucket'];
+  if (!isPlainObject(bucket) || Object.keys(bucket).join() !== 'name' || asList(bucket['name']).length !== 1) return false;
+  const object = detail['object'];
+  if (object === undefined) return true;
+  if (!isPlainObject(object) || Object.keys(object).join() !== 'key' || asList(object['key']).length !== 1) return false;
+  const rule = asList(object['key'])[0];
+  if (!isPlainObject(rule) || Object.keys(rule).length !== 1) return false;
+  const [kind, value] = Object.entries(rule)[0];
+  if (typeof value !== 'string' || value === '') return false;
+  if (kind === 'wildcard') return /^[^*]+\*[^*]+$/.test(value) && value.split('*').every((x) => labelValue(x) !== undefined);
+  return (kind === 'prefix' || kind === 'suffix') && labelValue(value) !== undefined;
 }
 
 const S3_EVENT_OF_DETAIL: Record<string, string> = { 'Object Deleted': 's3:ObjectRemoved:*', 'Object Restore Completed': 's3:ObjectRestore:*' };
@@ -118,9 +154,11 @@ function functionEvents(s: ImportState): void {
             skipped('its bucket is not in the template');
             break;
           }
+          if (!asList(props['Events']).every((x) => typeof x === 'string')) s.limit(at, 'its list of events is not plain text');
           const names = asList(props['Events']).map(String);
           if (!deepEqual(names, ['s3:ObjectCreated:*'])) parts.words.push(...names);
           const rules = isPlainObject(props['Filter']) && isPlainObject(props['Filter']['S3Key']) ? asList(props['Filter']['S3Key']['Rules']) : [];
+          if (props['Filter'] !== undefined && !rules.every((x) => isPlainObject(x) && /^(prefix|suffix)$/i.test(String(x['Name'])) && typeof x['Value'] === 'string' && (x['Value'] === '' || labelValue(x['Value']) !== undefined))) s.limit(at, "its filter can't be written in a label");
           for (const rule of rules.filter(isPlainObject)) {
             const name = String(rule['Name']).toLowerCase();
             const value = typeof rule['Value'] === 'string' ? labelValue(rule['Value']) : undefined;
@@ -136,8 +174,11 @@ function functionEvents(s: ImportState): void {
             break;
           }
           const filter = simpleFilters(props['FilterPolicy'], '', false);
-          if (filter.lossy) s.notImported(`The filter policy of the event '${key}' of '${raw.id}' has conditions that an arrow label can't express; only the plain values were kept.`);
-          parts.pairs.push(...filterPairs(s, TOPIC, FUNCTION, filter.pairs, `Event '${key}' of '${raw.id}'`));
+          if (filter.lossy) {
+            s.notImported(`The filter policy of the event '${key}' of '${raw.id}' has conditions that an arrow label can't express; only the plain values were kept.`);
+            s.limit(at, 'its filter policy has conditions that a label has no words for');
+          }
+          parts.pairs.push(...filterPairs(s, TOPIC, FUNCTION, filter.pairs, `Event '${key}' of '${raw.id}'`, at));
           s.connect(topic, fn, labelText(parts), { ...evidence('SNS subscription'), kind: 'subscription' });
           break;
         }
@@ -147,7 +188,7 @@ function functionEvents(s: ImportState): void {
             skipped('its queue is not in the template');
             break;
           }
-          parts.pairs.push(...pollingOptions(s, props, false));
+          parts.pairs.push(...pollingOptions(s, props, false, at));
           s.connect(queue, fn, labelText(parts), evidence('SQS trigger'));
           break;
         }
@@ -157,7 +198,7 @@ function functionEvents(s: ImportState): void {
             skipped('its table is not in the template');
             break;
           }
-          parts.pairs.push(...pollingOptions(s, props, true));
+          parts.pairs.push(...pollingOptions(s, props, true, at));
           s.connect(table, fn, labelText(parts), evidence('DynamoDB stream'));
           break;
         }
@@ -177,6 +218,8 @@ function functionEvents(s: ImportState): void {
               if (typeof suffix === 'string' && suffix !== '' && labelValue(suffix)) parts.pairs.push(['suffix', labelValue(suffix)!]);
             }
             parts.pairs.push(['via', 'eventbridge']);
+            if (!plainS3Pattern(pattern)) s.limit(at, 'its pattern has conditions that a label has no words for');
+            if (props['RetryPolicy'] !== undefined || props['DeadLetterConfig'] !== undefined) s.limit(at, 'aws-viz has no setting for its RetryPolicy or DeadLetterConfig');
             s.connect(bucket, fn, labelText(parts), evidence('S3 events through EventBridge'));
             break;
           }
@@ -187,11 +230,12 @@ function functionEvents(s: ImportState): void {
             break;
           }
           const filter = simpleFilters(pattern, '', true);
-          if (filter.lossy) s.notImported(`The pattern of the event '${key}' of '${raw.id}' has conditions that an arrow label can't express; only the plain values were kept.`);
-          parts.pairs.push(...filterPairs(s, BUS, FUNCTION, filter.pairs, `Event '${key}' of '${raw.id}'`));
-          if (isPlainObject(props['RetryPolicy']) && typeof props['RetryPolicy']['MaximumRetryAttempts'] === 'number') parts.pairs.push(['retries', String(props['RetryPolicy']['MaximumRetryAttempts'])]);
-          const dlq = isPlainObject(props['DeadLetterConfig']) ? s.target(props['DeadLetterConfig']['Arn']) : undefined;
-          if (dlq?.kind === QUEUE) parts.pairs.push(['dlq', dlq.logicalId]);
+          if (filter.lossy || props['Pattern'] === undefined) {
+            s.notImported(`The pattern of the event '${key}' of '${raw.id}' has conditions that an arrow label can't express; only the plain values were kept.`);
+            s.limit(at, 'its pattern has conditions that a label has no words for');
+          }
+          parts.pairs.push(...filterPairs(s, BUS, FUNCTION, filter.pairs, `Event '${key}' of '${raw.id}'`, at));
+          parts.pairs.push(...deliveryOptions(s, props, at));
           s.connect(bus, fn, labelText(parts), evidence('EventBridge rule'));
           break;
         }
@@ -201,9 +245,12 @@ function functionEvents(s: ImportState): void {
           const settings: Record<string, string> = {};
           if (typeof expression === 'string' && /^(rate|cron|at)\(.+\)$/.test(expression)) settings['expression'] = expression;
           else if (typeof expression === 'string') s.notImported(`The schedule '${key}' of '${raw.id}' has the expression '${expression}', which aws-viz can't write; set it on the shape.`);
+          if (type === 'ScheduleV2' && props['ScheduleExpressionTimezone'] !== undefined && typeof props['ScheduleExpressionTimezone'] !== 'string') s.limit(at, 'its time zone is not plain text');
           if (type === 'ScheduleV2' && typeof props['ScheduleExpressionTimezone'] === 'string') settings['timezone'] = props['ScheduleExpressionTimezone'];
           const base = key.endsWith('TimerRule') && key.length > 'TimerRule'.length ? key.slice(0, -'TimerRule'.length) : key;
           const id = LOGICAL_ID.test(base) ? base : toLogicalId(base) || 'Schedule';
+          // A schedule without an expression gets a parameter of this name from aws-viz.
+          if (settings['expression'] === undefined && !(isPlainObject(expression) && expression['Ref'] === `${id}Expression`)) s.limit(at, 'its expression is not plain text that aws-viz can write');
           const schedule = virtualShape(s, SCHEDULE, id, id, settings, at, (x) => deepEqual(x.properties, { ...x.properties, ...settings }));
           s.connect(schedule, fn, '', evidence('Schedule'));
           break;
@@ -212,6 +259,7 @@ function functionEvents(s: ImportState): void {
         case 'Api': {
           const method = typeof props['Method'] === 'string' && props['Method'] !== '*' ? props['Method'].toUpperCase() : 'ANY';
           const path = typeof props['Path'] === 'string' ? props['Path'] : '/{proxy+}';
+          if ([props['Method'], props['Path']].some((x) => x !== undefined && typeof x !== 'string')) s.limit(at, 'its route is not plain text');
           const label = `${method} ${path}`;
           if (!parseHttpRoute(label)) {
             skipped(`'${label}' is not a route aws-viz can write`);
@@ -238,8 +286,9 @@ function eventSourceMappings(s: ImportState): void {
     const ref = referencesIn(m.properties['EventSourceArn'])[0];
     const source = s.shapeFor(ref?.id);
     if (fn?.kind !== FUNCTION || !source || (source.kind !== QUEUE && source.kind !== TABLE)) continue;
-    const label = labelText({ words: [], pairs: pollingOptions(s, m.properties, source.kind === TABLE) });
-    const c = s.connect(source, fn, label, { kind: 'event', detail: `event source mapping '${m.id}'`, pointer: pointer('Resources', m.id) });
+    const at = pointer('Resources', m.id);
+    const label = labelText({ words: [], pairs: pollingOptions(s, m.properties, source.kind === TABLE, at) });
+    const c = s.connect(source, fn, label, { kind: 'event', detail: `event source mapping '${m.id}'`, pointer: at });
     s.fold(m.id, c);
   }
 }
@@ -249,8 +298,11 @@ function subscriptions(s: ImportState): void {
     const target = s.target(props['Endpoint']);
     if (topic?.kind !== TOPIC || !target || (target.kind !== QUEUE && target.kind !== FUNCTION)) return undefined;
     const filter = simpleFilters(props['FilterPolicy'], '', false);
-    if (filter.lossy) s.notImported(`The filter policy of ${what} has conditions that an arrow label can't express; only the plain values were kept.`);
-    const parts: LabelParts = { words: [], pairs: filterPairs(s, TOPIC, target.kind, filter.pairs, what) };
+    if (filter.lossy) {
+      s.notImported(`The filter policy of ${what} has conditions that an arrow label can't express; only the plain values were kept.`);
+      s.limit(at, 'its filter policy has conditions that a label has no words for');
+    }
+    const parts: LabelParts = { words: [], pairs: filterPairs(s, TOPIC, target.kind, filter.pairs, what, at) };
     if (target.kind === QUEUE && (props['RawMessageDelivery'] === true || props['RawMessageDelivery'] === 'true')) parts.pairs.push(['raw', 'true']);
     return s.connect(topic, target, labelText(parts), { kind: 'subscription', detail: what, pointer: at });
   };
@@ -277,6 +329,7 @@ function apis(s: ImportState): void {
   const childTypes = ['AWS::ApiGatewayV2::Route', 'AWS::ApiGatewayV2::Integration', 'AWS::ApiGatewayV2::Deployment', 'AWS::ApiGatewayV2::Stage'];
   for (const api of ofType(s, 'AWS::ApiGatewayV2::Api')) {
     const children = [...s.raw.values()].filter((r) => childTypes.includes(r.type) && referencesIn(r.properties['ApiId'])[0]?.id === api.id);
+    if (api.properties['RouteSelectionExpression'] !== undefined && api.properties['RouteSelectionExpression'] !== '$request.body.action') s.limit(pointer('Resources', api.id), 'it chooses the route by another field of the message');
     const routes = children.filter((r) => r.type === 'AWS::ApiGatewayV2::Route').sort((a, b) => compareStrings(a.id, b.id));
     const webSocket = s.shapes.get(api.id);
     const drawn: Array<{ shape: ImportedResource; arrow: ImportedConnection | undefined }> = [];
@@ -301,7 +354,12 @@ function apis(s: ImportState): void {
       const c = s.connect(from, fn, label, { kind: 'event', detail: `route '${key}' of '${api.id}'`, pointer: at });
       drawn.push({ shape: from, arrow: c });
       s.fold(route.id, c ?? from);
-      if (integration) s.fold(integration.id, c ?? from);
+      if (integration) {
+        s.fold(integration.id, c ?? from);
+        const type = integration.properties['IntegrationType'];
+        if (type !== undefined && type !== 'AWS_PROXY') s.limit(at, `its integration is of the type ${typeof type === 'string' ? type : 'that is not plain text'}`);
+        s.limit(at, ...['ConnectionId', 'CredentialsArn', 'RequestParameters', 'RequestTemplates', 'ResponseParameters', 'TemplateSelectionExpression', 'TlsConfig'].filter((k) => integration.properties[k] !== undefined).map((k) => `aws-viz has no setting for ${k} of its integration`));
+      }
     }
     const owner = webSocket ?? drawn[0]?.shape;
     if (!owner) continue;
@@ -315,26 +373,84 @@ function eventRules(s: ImportState): void {
   for (const rule of ofType(s, 'AWS::Events::Rule')) {
     const at = pointer('Resources', rule.id);
     const targets = asList(rule.properties['Targets']).filter(isPlainObject);
-    const fns = targets.map((t) => ({ t, fn: s.target(t['Arn']) })).filter((x) => x.fn?.kind === FUNCTION);
-    if (fns.length === 0) continue;
+    const reached = targets.map((t) => ({ t, to: s.target(t['Arn']) }));
     const expression = rule.properties['ScheduleExpression'];
-    if (typeof expression === 'string') {
-      const settings: Record<string, string> = /^(rate|cron|at)\(.+\)$/.test(expression) ? { expression } : {};
+    const scheduled = expression !== undefined;
+    const from = scheduled ? SCHEDULE : BUS;
+    const drawn = reached.filter((x): x is { t: Record<string, unknown>; to: ImportedResource } => x.to !== undefined && x.to.logicalId !== rule.id && s.catalog.rule(from, x.to.kind) !== undefined);
+    // A rule with no target aws-viz has an arrow for becomes a plain box; see ruleTargets.
+    if (drawn.length === 0) continue;
+    const others = reached.filter((x) => !drawn.some((d) => d.t === x.t));
+    for (const x of others) {
+      const name = referencesIn(x.t['Arn']).map((r) => r.id).find((id) => s.raw.has(id));
+      s.notImported(`The rule '${rule.id}' also sends events to ${name !== undefined ? `'${name}'` : 'something that is not in the template'}. aws-viz has no arrow for that, so none was drawn.`);
+    }
+    if (scheduled) {
+      const settings: Record<string, string> = typeof expression === 'string' && /^(rate|cron|at)\(.+\)$/.test(expression) ? { expression } : {};
+      if (settings['expression'] === undefined) s.limit(at, 'its expression is not plain text that aws-viz can write');
       const schedule = s.addShape({ logicalId: rule.id, kind: SCHEDULE, label: rule.id, cfnType: rule.type, properties: settings, managed: true, folded: [], pointer: at }, rule.id);
-      for (const { fn } of fns) s.connect(schedule, fn!, '', { kind: 'event', detail: `schedule rule '${rule.id}'`, pointer: at });
+      for (const { to } of drawn) s.connect(schedule, to, '', { kind: 'event', detail: `schedule rule '${rule.id}'`, pointer: at });
       continue;
     }
     const bus = busFor(s, rule.properties['EventBusName'], '', at);
     if (!bus) continue;
     const filter = simpleFilters(rule.properties['EventPattern'], '', true);
-    if (filter.lossy) s.notImported(`The pattern of the rule '${rule.id}' has conditions that an arrow label can't express; only the plain values were kept.`);
-    for (const { t, fn } of fns) {
-      const parts: LabelParts = { words: [], pairs: filterPairs(s, BUS, FUNCTION, filter.pairs, `Rule '${rule.id}'`) };
-      if (isPlainObject(t['RetryPolicy']) && typeof t['RetryPolicy']['MaximumRetryAttempts'] === 'number') parts.pairs.push(['retries', String(t['RetryPolicy']['MaximumRetryAttempts'])]);
-      const dlq = isPlainObject(t['DeadLetterConfig']) ? s.target(t['DeadLetterConfig']['Arn']) : undefined;
-      if (dlq?.kind === QUEUE) parts.pairs.push(['dlq', dlq.logicalId]);
-      const c = s.connect(bus, fn!, labelText(parts), { kind: 'event', detail: `rule '${rule.id}'`, pointer: at });
+    if (filter.lossy) {
+      s.notImported(`The pattern of the rule '${rule.id}' has conditions that an arrow label can't express; only the plain values were kept.`);
+      s.limit(at, 'its pattern has conditions that a label has no words for');
+    }
+    for (const { t, to } of drawn) {
+      const parts: LabelParts = { words: [], pairs: filterPairs(s, BUS, to.kind, filter.pairs, `Rule '${rule.id}'`, at) };
+      const options = s.catalog.rule(BUS, to.kind)?.options ?? {};
+      for (const [k, v] of deliveryOptions(s, t, at)) {
+        if (k in options) parts.pairs.push([k, v]);
+        else s.limit(at, `aws-viz has no setting for its ${k === 'dlq' ? 'dead-letter queue' : 'retries'}`);
+      }
+      const c = s.connect(bus, to, labelText(parts), { kind: 'event', detail: `rule '${rule.id}'`, pointer: at });
       s.fold(rule.id, c);
+    }
+  }
+}
+
+/** What a rule that became a plain box sends its events to. Runs once every resource has a shape. */
+export function ruleTargets(s: ImportState): void {
+  for (const rule of ofType(s, 'AWS::Events::Rule')) {
+    const box = s.shapes.get(rule.id);
+    if (box?.kind !== GENERIC_KIND) continue;
+    const at = pointer('Resources', rule.id);
+    for (const t of asList(rule.properties['Targets']).filter(isPlainObject)) {
+      const to = s.target(t['Arn']);
+      if (to) s.connect(box, to, '', { kind: 'event', detail: `target of the rule '${rule.id}'`, pointer: at });
+      else s.notImported(`The rule '${rule.id}' sends events to something that is not in the template, so no arrow was drawn for it.`);
+    }
+  }
+}
+
+/** Notifications a bucket sends without a SAM event: to functions, and to queues and topics. */
+function bucketNotifications(s: ImportState): void {
+  for (const b of ofType(s, 'AWS::S3::Bucket')) {
+    const bucket = s.shapeFor(b.id);
+    const configuration = b.properties['NotificationConfiguration'];
+    if (bucket?.kind !== BUCKET || !isPlainObject(configuration)) continue;
+    for (const [list, target] of [['LambdaConfigurations', 'Function'], ['QueueConfigurations', 'Queue'], ['TopicConfigurations', 'Topic']] as const) {
+      asList(configuration[list]).filter(isPlainObject).forEach((n, i) => {
+        const at = pointer('Resources', b.id, 'Properties', 'NotificationConfiguration', list, i);
+        const to = s.target(n[target]);
+        if (!to || !s.catalog.rule(BUCKET, to.kind)) {
+          s.notImported(`'${b.id}' notifies ${to ? `'${to.label}', which aws-viz has no arrow for` : `a ${target.toLowerCase()} that is not in the template`}, so none was drawn.`);
+          return;
+        }
+        const parts: LabelParts = { words: [], pairs: [] };
+        if (typeof n['Event'] === 'string' && n['Event'] !== 's3:ObjectCreated:*') parts.words.push(n['Event']);
+        const key = isPlainObject(n['Filter']) && isPlainObject(n['Filter']['S3Key']) ? asList(n['Filter']['S3Key']['Rules']) : [];
+        for (const rule of key.filter(isPlainObject)) {
+          const name = String(rule['Name']).toLowerCase();
+          const value = typeof rule['Value'] === 'string' ? labelValue(rule['Value']) : undefined;
+          if ((name === 'prefix' || name === 'suffix') && value !== undefined) parts.pairs.push([name, value]);
+          else if (rule['Value'] !== '') s.limit(at, "its filter can't be written in a label");
+        }
+        s.connect(bucket, to, labelText(parts), { kind: 'event', detail: `notification ${i + 1} in the ${list} of '${b.id}'`, pointer: at });
+      });
     }
   }
 }
@@ -357,6 +473,8 @@ interface Statement {
   actions: string[];
   resources: unknown[];
   condition: unknown;
+  /** Written with NotAction or NotResource: it says what is not allowed. */
+  inverted: boolean;
   evidence: Evidence;
 }
 
@@ -371,19 +489,22 @@ interface Access {
   evidence: Evidence[];
 }
 
-/** SAM policy templates: the parameter that names the resource, and what the policy allows. */
-const POLICY_TEMPLATES: Record<string, { parameter: string; kind: string; read?: boolean; write?: boolean; remove?: boolean; list?: boolean }> = {
-  DynamoDBCrudPolicy: { parameter: 'TableName', kind: TABLE, read: true, write: true },
-  DynamoDBReadPolicy: { parameter: 'TableName', kind: TABLE, read: true },
-  DynamoDBWritePolicy: { parameter: 'TableName', kind: TABLE, write: true },
-  S3ReadPolicy: { parameter: 'BucketName', kind: BUCKET, read: true, list: true },
-  S3WritePolicy: { parameter: 'BucketName', kind: BUCKET, write: true },
-  S3CrudPolicy: { parameter: 'BucketName', kind: BUCKET, read: true, write: true, remove: true, list: true },
-  S3FullAccessPolicy: { parameter: 'BucketName', kind: BUCKET, read: true, write: true, remove: true, list: true },
-  SQSSendMessagePolicy: { parameter: 'QueueName', kind: QUEUE, write: true },
-  SNSPublishMessagePolicy: { parameter: 'TopicName', kind: TOPIC, write: true },
-  EventBridgePutEventsPolicy: { parameter: 'EventBusName', kind: BUS, write: true },
-  LambdaInvokePolicy: { parameter: 'FunctionName', kind: FUNCTION, write: true },
+const TABLE_READ = ['dynamodb:GetItem', 'dynamodb:BatchGetItem', 'dynamodb:Query', 'dynamodb:Scan'];
+const BUCKET_ALL = ['s3:GetObject', 's3:PutObject', 's3:DeleteObject', 's3:ListBucket'];
+
+/** SAM policy templates: the parameter that names the resource, and the actions on its data that the policy allows. */
+const POLICY_TEMPLATES: Record<string, { parameter: string; kind: string; actions: string[]; read?: boolean; write?: boolean; remove?: boolean; list?: boolean }> = {
+  DynamoDBCrudPolicy: { parameter: 'TableName', kind: TABLE, actions: [...TABLE_READ, 'dynamodb:ConditionCheckItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem', 'dynamodb:BatchWriteItem'], read: true, write: true },
+  DynamoDBReadPolicy: { parameter: 'TableName', kind: TABLE, actions: TABLE_READ, read: true },
+  DynamoDBWritePolicy: { parameter: 'TableName', kind: TABLE, actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:BatchWriteItem'], write: true },
+  S3ReadPolicy: { parameter: 'BucketName', kind: BUCKET, actions: ['s3:GetObject', 's3:ListBucket'], read: true, list: true },
+  S3WritePolicy: { parameter: 'BucketName', kind: BUCKET, actions: ['s3:PutObject'], write: true },
+  S3CrudPolicy: { parameter: 'BucketName', kind: BUCKET, actions: BUCKET_ALL, read: true, write: true, remove: true, list: true },
+  S3FullAccessPolicy: { parameter: 'BucketName', kind: BUCKET, actions: BUCKET_ALL, read: true, write: true, remove: true, list: true },
+  SQSSendMessagePolicy: { parameter: 'QueueName', kind: QUEUE, actions: ['sqs:SendMessage*'], write: true },
+  SNSPublishMessagePolicy: { parameter: 'TopicName', kind: TOPIC, actions: ['sns:Publish'], write: true },
+  EventBridgePutEventsPolicy: { parameter: 'EventBusName', kind: BUS, actions: ['events:PutEvents'], write: true },
+  LambdaInvokePolicy: { parameter: 'FunctionName', kind: FUNCTION, actions: ['lambda:InvokeFunction'], write: true },
 };
 /** Policy templates that only let a function read its own trigger; the trigger's arrow already says that. */
 const TRIGGER_TEMPLATES = new Set(['SQSPollerPolicy', 'DynamoDBStreamReadPolicy', 'KinesisStreamReadPolicy']);
@@ -391,29 +512,38 @@ const QUIET_ACTIONS = /^(logs|xray|cloudwatch):/;
 
 const any = (actions: string[], re: RegExp): boolean => actions.some((a) => re.test(a));
 
+/** True when an action of a policy, which may have wildcards, allows this action. IAM ignores upper and lower case. */
+export function allowsAction(pattern: string, action: string): boolean {
+  return new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`, 'i').test(action);
+}
+
+/**
+ * What a policy lets a function do with the data of a resource. Only exact data actions count:
+ * `s3:GetBucketLocation` and `dynamodb:GetRecords` start with Get, but read no objects and no items.
+ */
 function classify(kind: string, actions: string[]): { read: boolean; write: boolean; remove: boolean; list: boolean } | undefined {
   const none = { read: false, write: false, remove: false, list: false };
-  const all = actions.includes('*');
+  const has = (...wanted: string[]) => wanted.some((w) => actions.some((a) => allowsAction(a, w)));
   switch (kind) {
     case TABLE: {
-      const read = all || any(actions, /^dynamodb:(\*|Get|BatchGet|Query|Scan|ConditionCheck|PartiQLSelect)/);
-      const write = all || any(actions, /^dynamodb:(\*|Put|Update|Delete|BatchWrite|PartiQL(Insert|Update|Delete))/);
+      const read = has(...TABLE_READ, 'dynamodb:ConditionCheckItem', 'dynamodb:PartiQLSelect');
+      const write = has('dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem', 'dynamodb:BatchWriteItem', 'dynamodb:PartiQLInsert', 'dynamodb:PartiQLUpdate', 'dynamodb:PartiQLDelete');
       return read || write ? { ...none, read, write } : undefined;
     }
     case BUCKET: {
-      const r = { read: all || any(actions, /^s3:(\*|Get)/), write: all || any(actions, /^s3:(\*|Put)/), remove: all || any(actions, /^s3:(\*|Delete)/), list: all || any(actions, /^s3:(\*|List)/) };
+      const r = { read: has('s3:GetObject', 's3:GetObjectVersion'), write: has('s3:PutObject'), remove: has('s3:DeleteObject', 's3:DeleteObjectVersion'), list: has('s3:ListBucket', 's3:ListBucketVersions') };
       return r.read || r.write || r.remove || r.list ? r : undefined;
     }
     case QUEUE:
-      return all || any(actions, /^sqs:(\*|SendMessage)/) ? { ...none, write: true } : undefined;
+      return has('sqs:SendMessage') ? { ...none, write: true } : undefined;
     case TOPIC:
-      return all || any(actions, /^sns:(\*|Publish)/) ? { ...none, write: true } : undefined;
+      return has('sns:Publish') ? { ...none, write: true } : undefined;
     case BUS:
-      return all || any(actions, /^events:(\*|PutEvents)/) ? { ...none, write: true } : undefined;
+      return has('events:PutEvents') ? { ...none, write: true } : undefined;
     case FUNCTION:
-      return all || any(actions, /^lambda:(\*|Invoke)/) ? { ...none, write: true } : undefined;
+      return has('lambda:InvokeFunction', 'lambda:InvokeAsync', 'lambda:InvokeFunctionUrl') ? { ...none, write: true } : undefined;
     case ENDPOINT:
-      return all || any(actions, /^execute-api:(\*|ManageConnections|Invoke)/) ? { ...none, write: true } : undefined;
+      return has('execute-api:ManageConnections', 'execute-api:Invoke') ? { ...none, write: true } : undefined;
     default:
       // A generic box, or a kind from another plugin: the permission shows that the function uses it.
       return { ...none, write: true };
@@ -429,6 +559,7 @@ function statementsOf(document: unknown, at: string, what: string): Statement[] 
       actions: asList(st['Action']).map(String),
       resources: asList(st['Resource']),
       condition: st['Condition'],
+      inverted: st['NotAction'] !== undefined || st['NotResource'] !== undefined,
       evidence: { kind: 'policy', detail: what, pointer: `${at}/Statement/${i}` },
     });
   });
@@ -470,7 +601,14 @@ function policies(s: ImportState): void {
     a.evidence.push(evidence);
   };
 
+  const allow = (fn: ImportedResource, what: Allowed) => void (s.allowed.get(fn.logicalId) ?? s.allowed.set(fn.logicalId, []).get(fn.logicalId)!).push(what);
+
   const apply = (fn: ImportedResource, st: Statement) => {
+    allow(fn, { actions: st.actions, resources: st.resources.map((x) => subText(x) ?? JSON.stringify(x)), condition: st.condition });
+    if (st.inverted) {
+      s.notImported(`A permission of '${fn.logicalId}' is written with NotAction or NotResource (${st.evidence.detail}), so it was not turned into an arrow.`);
+      return;
+    }
     const unresolved: string[] = [];
     for (const resource of st.resources) {
       const text = subText(resource) ?? JSON.stringify(resource);
@@ -532,6 +670,7 @@ function policies(s: ImportState): void {
         return;
       }
       record(access(fn, target, ''), template, evidence);
+      allow(fn, { actions: template.actions, resources: { all: target.logicalId } });
     });
   }
   for (const [roleId, { users, attached }] of [...rolesInUse(s)].sort(([a], [b]) => compareStrings(a, b))) {
@@ -570,6 +709,11 @@ function browserUploads(s: ImportState): void {
     const rules = isPlainObject(cors) ? asList(cors['CorsRules']).filter(isPlainObject) : [];
     if (!rules.some((r) => asList(r['AllowedMethods']).some((m) => m === 'PUT' || m === 'POST'))) continue;
     const at = pointer('Resources', shape.logicalId, 'Properties', 'CorsConfiguration');
+    // aws-viz writes one rule, for every address unless a parameter says otherwise. That must not replace a stricter one.
+    const [only] = rules;
+    const sites = asList(only['AllowedOrigins']);
+    const own = rules.length === 1 && sites.length === 1 && (sites[0] === '*' || (isPlainObject(sites[0]) && sites[0]['Ref'] === 'AllowedDomain')) && deepEqual(asList(only['AllowedMethods']), ['PUT']);
+    if (!own) s.limit(at, 'its CORS rules are not the one aws-viz writes');
     const client = virtualShape(s, CLIENT, 'Client', 'Client', {}, at, () => true);
     s.connect(client, shape, '', { kind: 'policy', detail: `CORS rule of '${shape.logicalId}' allows uploads from a browser`, pointer: at });
   }
@@ -604,6 +748,7 @@ export function findStrongConnections(s: ImportState): void {
   queuePolicies(s);
   apis(s);
   eventRules(s);
+  bucketNotifications(s);
   arrowsFromCatalog(s);
   lambdaPermissions(s);
   claimRoles(s);

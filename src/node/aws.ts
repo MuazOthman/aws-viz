@@ -1,6 +1,6 @@
 import { execFile } from 'child_process';
 import type { DeployedResource, DeployedState, DeployedStatus, PropertyDifference } from '../core/drift/index.js';
-import { deepEqual, isPlainObject } from '../core/util.js';
+import { deepEqual, getAt, isPlainObject, pointerOf } from '../core/util.js';
 import { readYaml } from '../core/yaml/cfn.js';
 
 /**
@@ -18,7 +18,10 @@ export interface CommandResult {
 /** Runs a program with arguments. Replaced by a fake in tests. */
 export type CommandRunner = (command: string, args: string[]) => Promise<CommandResult>;
 
-/** The exact permissions `aws-viz import --stack` and `aws-viz drift --stack` need. All are read-only. */
+/**
+ * The CloudFormation permissions `aws-viz import --stack` and `aws-viz drift --stack` need. All are read-only.
+ * To detect drift, CloudFormation also reads each resource of the stack with the caller's permissions: see `DRIFT_POLICY_NOTE`.
+ */
 export const IMPORT_POLICY = {
   Version: '2012-10-17',
   Statement: [
@@ -31,11 +34,15 @@ export const IMPORT_POLICY = {
     {
       Sid: 'AwsVizDrift',
       Effect: 'Allow',
-      Action: ['cloudformation:DetectStackDrift', 'cloudformation:DescribeStackDriftDetectionStatus', 'cloudformation:DescribeStackResourceDrifts', 'cloudformation:ListStackResources'],
+      Action: ['cloudformation:DetectStackDrift', 'cloudformation:DetectStackResourceDrift', 'cloudformation:DescribeStackDriftDetectionStatus', 'cloudformation:DescribeStackResourceDrifts', 'cloudformation:ListStackResources', 'cloudformation:BatchDescribeTypeConfigurations'],
       Resource: '*',
     },
   ],
 } as const;
+
+/** Printed beside the policy, which can't list this: it depends on what is in the stack. */
+export const DRIFT_POLICY_NOTE =
+  "For 'aws-viz drift --stack', the identity also needs read access to every resource in the stack, because CloudFormation reads\nthem with its permissions. Without it the detection fails and drift exits with 1.";
 
 export class AwsCliError extends Error {
   constructor(message: string, readonly hint?: string, readonly stderr?: string) {
@@ -139,14 +146,23 @@ function comparable(resource: unknown): unknown {
 export function compareTemplates(local: unknown, deployed: unknown): NonNullable<DeployedState['template']> {
   const a = isPlainObject(local) && isPlainObject(local['Resources']) ? local['Resources'] : {};
   const b = isPlainObject(deployed) && isPlainObject(deployed['Resources']) ? deployed['Resources'] : {};
+  const sections: string[] = [];
+  for (const section of ['Globals', 'Parameters', 'Mappings', 'Conditions', 'Outputs']) {
+    // Something that is not a template says nothing about its parts.
+    if (!isPlainObject(local) || !isPlainObject(deployed)) break;
+    const [x, y] = [local[section], deployed[section]].map((v) => (isPlainObject(v) ? v : {}));
+    const part = (v: unknown) => (section === 'Globals' && isPlainObject(v) ? Object.fromEntries(Object.entries(v).filter(([k]) => !PACKAGED.has(k))) : v);
+    for (const name of [...new Set([...Object.keys(x), ...Object.keys(y)])].sort()) if (!deepEqual(part(x[name]), part(y[name]))) sections.push(pointerOf([section, name]));
+  }
   return {
     onlyLocal: Object.keys(a).filter((k) => !(k in b)).sort(),
     onlyDeployed: Object.keys(b).filter((k) => !(k in a)).sort(),
     changed: Object.keys(a).filter((k) => k in b && !deepEqual(comparable(a[k]), comparable(b[k]))).sort(),
+    ...(sections.length > 0 ? { sections } : {}),
   };
 }
 
-const STATUS: Record<string, DeployedStatus> = { IN_SYNC: 'in-sync', MODIFIED: 'modified', DELETED: 'deleted', NOT_CHECKED: 'not-checked' };
+const STATUS: Record<string, DeployedStatus> = { IN_SYNC: 'in-sync', MODIFIED: 'modified', DELETED: 'deleted', NOT_CHECKED: 'not-checked', UNKNOWN: 'unknown' };
 
 function parseMaybeJson(v: unknown): unknown {
   if (typeof v !== 'string') return v;
@@ -160,6 +176,8 @@ function parseMaybeJson(v: unknown): unknown {
 export interface DeployedOptions extends AwsOptions {
   /** The local template as data. With it, the deployed template is fetched and compared. */
   localTemplate?: unknown;
+  /** The local templates of nested stacks, by file name. */
+  nestedTemplates?: Record<string, unknown>;
   /** Waits between polls. Replaced in tests. */
   sleep?: (ms: number) => Promise<void>;
   pollMs?: number;
@@ -168,9 +186,10 @@ export interface DeployedOptions extends AwsOptions {
 
 /**
  * Asks CloudFormation to detect drift for a stack, waits for the result, and returns it with the list of
- * resources that could not be checked. Changes nothing in AWS.
+ * resources that could not be checked. Nested stacks are checked one by one, because CloudFormation does not
+ * include them. Changes nothing in AWS.
  */
-export async function readDeployedState(stack: string, options: DeployedOptions = {}): Promise<DeployedState> {
+export async function readDeployedState(stack: string, options: DeployedOptions = {}, depth = 0): Promise<DeployedState> {
   checkStack(stack);
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const started = await cloudformation(options, ['detect-stack-drift', '--stack-name', stack]);
@@ -178,10 +197,12 @@ export async function readDeployedState(stack: string, options: DeployedOptions 
   if (detectionId === undefined) throw new AwsCliError(`CloudFormation did not start drift detection for '${stack}'.`);
 
   const detection: DeployedState['detection'] = { status: 'timed-out' };
+  let region: string | undefined;
   const maxPolls = options.maxPolls ?? 120;
   for (let i = 0; i < maxPolls; i++) {
     const status = await cloudformation(options, ['describe-stack-drift-detection-status', '--stack-drift-detection-id', detectionId]);
     const state = isPlainObject(status) ? status['DetectionStatus'] : undefined;
+    if (isPlainObject(status) && typeof status['StackId'] === 'string') region = status['StackId'].split(':')[3] || undefined;
     if (state === 'DETECTION_COMPLETE') {
       detection.status = 'complete';
       break;
@@ -203,8 +224,18 @@ export async function readDeployedState(stack: string, options: DeployedOptions 
     if (typeof r['PhysicalResourceId'] === 'string') resource.physicalId = r['PhysicalResourceId'];
     byId.set(resource.logicalId, resource);
   }
-  const drifts = await cloudformation(options, ['describe-stack-resource-drifts', '--stack-name', stack]);
-  for (const d of isPlainObject(drifts) && Array.isArray(drifts['StackResourceDrifts']) ? drifts['StackResourceDrifts'] : []) {
+  // The AWS CLI does not follow the pages of this command by itself.
+  const drifts: unknown[] = [];
+  const seen = new Set<string>();
+  for (let token: string | undefined; ; ) {
+    const answer = await cloudformation(options, ['describe-stack-resource-drifts', '--stack-name', stack, ...(token !== undefined ? ['--next-token', token] : [])]);
+    if (isPlainObject(answer) && Array.isArray(answer['StackResourceDrifts'])) drifts.push(...(answer['StackResourceDrifts'] as unknown[]));
+    token = isPlainObject(answer) && typeof answer['NextToken'] === 'string' && answer['NextToken'] !== '' ? answer['NextToken'] : undefined;
+    if (token === undefined) break;
+    if (seen.has(token)) throw new AwsCliError('aws cloudformation describe-stack-resource-drifts returned the same page twice.');
+    seen.add(token);
+  }
+  for (const d of drifts) {
     if (!isPlainObject(d) || typeof d['LogicalResourceId'] !== 'string') continue;
     const resource = byId.get(d['LogicalResourceId']) ?? { logicalId: d['LogicalResourceId'], type: String(d['ResourceType'] ?? ''), status: 'not-checked' as DeployedStatus, differences: [] };
     resource.status = STATUS[String(d['StackResourceDriftStatus'])] ?? 'not-checked';
@@ -216,15 +247,37 @@ export async function readDeployedState(stack: string, options: DeployedOptions 
     byId.set(resource.logicalId, resource);
   }
   const state: DeployedState = { stack, detection, resources: [...byId.values()].sort((a, b) => (a.logicalId < b.logicalId ? -1 : a.logicalId > b.logicalId ? 1 : 0)) };
+  if (region !== undefined) state.region = region;
 
   if (options.localTemplate !== undefined) {
     try {
       const deployed = await getStackTemplate(stack, options);
       // Only like is compared with like: a processed template has SAM resources expanded.
       if (deployed.stage === 'Original') state.template = compareTemplates(options.localTemplate, deployed.template);
+      else state.templateProblem = 'only the template after transforms could be fetched.';
     } catch (e) {
       if (!(e instanceof AwsCliError)) throw e;
+      state.templateProblem = e.message;
     }
+  }
+
+  for (const r of state.resources) {
+    if (r.type !== 'AWS::CloudFormation::Stack' || r.physicalId === undefined || r.status === 'deleted') continue;
+    const at = getAt(options.localTemplate, ['Resources', r.logicalId, 'Properties', 'Location']);
+    const file = typeof at === 'string' ? Object.keys(options.nestedTemplates ?? {}).find((f) => f.split('/').pop() === at.split('/').pop()) : undefined;
+    const { localTemplate: _local, ...rest } = options;
+    const failed = (reason: string): DeployedState => ({ stack: r.physicalId!, detection: { status: 'failed', reason }, resources: [] });
+    let nested: DeployedState;
+    if (depth >= 5) nested = failed('it is nested too deeply');
+    else {
+      try {
+        nested = await readDeployedState(r.physicalId, { ...rest, ...(file !== undefined ? { localTemplate: options.nestedTemplates![file] } : {}) }, depth + 1);
+      } catch (e) {
+        if (!(e instanceof AwsCliError)) throw e;
+        nested = failed(e.message);
+      }
+    }
+    (state.nested ??= []).push({ logicalId: r.logicalId, state: nested });
   }
   return state;
 }

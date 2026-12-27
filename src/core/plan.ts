@@ -1,4 +1,5 @@
-import { buildModel } from './build.js';
+import { existingPointers, keptHash, keptOnAdoption, plainFunctions } from './adopt.js';
+import { buildModel, EXISTING_PROPERTY } from './build.js';
 import type { Config } from './config.js';
 import { emitContracts, emitOpenApi, mayWriteOpenApi, OPENAPI_FILE } from './contracts/index.js';
 import { findDataLoss, resourcesWithData } from './data-loss.js';
@@ -424,6 +425,14 @@ export function plan(input: PlanInput): Plan {
   for (const [, values] of dissolved) {
     base = { ...base, ...Object.fromEntries(Object.entries(values).filter(([pointer]) => pathOf(pointer)[0] === 'Resources')) };
   }
+  // What the diagram shows but aws-viz leaves alone. Values recorded for it before are the user's now.
+  const shownOnly = existingPointers(parsed);
+  for (const e of shownOnly) for (const p of Object.keys(base)) if (e.path[e.path.length - 1] !== 'Policies' && (p === e.pointer || p.startsWith(`${e.pointer}/`))) delete base[p];
+  if (merges) for (const d of plainFunctions(currentValue, sam.template, base, config.template)) diagnostics.add(d);
+  /** On taking over a template: values the diagram has no words for, which are left out of the starting point. */
+  const kept = adopted && merges ? keptOnAdoption(currentValue, sam.template) : { pointers: new Set<string>(), diagnostics: [] };
+  const keptValues = adopted ? Object.fromEntries([...kept.pointers].map((p) => [p, keptHash(getAt(currentValue, pathOf(p)))])) : (lock?.kept ?? {});
+  for (const d of kept.diagnostics) diagnostics.add({ ...d, file: config.template });
   const resourceNames = new Set(model.resources.map((r) => r.logicalId));
   /** Without a lock file, what is in a template now is the starting point, so the plan shows each correction. */
   const startFrom = (value: unknown, wanted: Record<string, unknown>, old: Array<Record<string, unknown>>): Record<string, unknown> => {
@@ -431,7 +440,7 @@ export function plan(input: PlanInput): Plan {
     for (const [pointer, d] of Object.entries(wanted)) {
       const path = pathOf(pointer);
       const c = getAt(value, path);
-      if (c === undefined) continue;
+      if (c === undefined || (value === currentValue && kept.pointers.has(pointer))) continue;
       const key = keyedBy(path);
       if (isSetList(path)) {
         // Only items known to come from aws-viz, so that yours are never removed.
@@ -788,7 +797,7 @@ export function plan(input: PlanInput): Plan {
     return uniq(entries.filter(([user, body]) => user !== name && referencesOf(body).has(name)).map(([user]) => user)).sort();
   };
   if (adopted) {
-    for (const name of notDrawn(currentValue, sam.template).filter((n) => !pruned.includes(n))) {
+    for (const name of notDrawn(currentValue, sam.template).filter((n) => !pruned.includes(n) && !shownOnly.some((e) => e.pointer === pointerOf(['Resources', n])))) {
       const users = usersOf(name);
       diagnostics.add({
         code: 'AVZ406',
@@ -829,6 +838,19 @@ export function plan(input: PlanInput): Plan {
     }
   }
   if (input.adoptOnly) merge.conflicts.length = merge.notes.length = 0; // Nothing is merged: the template is recorded as it is.
+  // An arrow or shape that stands for something in a template creates nothing itself, so that must be there.
+  const templates = [currentValue, ...Object.values(stackFiles).map((f) => (f.text === undefined ? undefined : readYaml(f.text).value))];
+  for (const e of shownOnly) {
+    if (merges && templates.some((t) => getAt(t, e.path) !== undefined)) continue;
+    diagnostics.add({
+      code: 'AVZ606',
+      message: merges
+        ? `${e.what} stands for ${e.pointer}, which is not in ${config.template}, so nothing creates it.`
+        : `${e.what} stands for ${e.pointer}, which aws-viz does not write. Target '${target.name}' has files of its own, so they do not have it.`,
+      hint: `If aws-viz should write it, delete the property ${EXISTING_PROPERTY} (Edit Data) and check the plan: it can be wider than the original was. If not, write it yourself.`,
+      shapes: [e.shape],
+    });
+  }
   // Moving a stateful resource between stacks makes CloudFormation delete it and create an empty one.
   for (const r of model.resources) {
     const was = previousLocation[r.logicalId];
@@ -1039,6 +1061,9 @@ export function plan(input: PlanInput): Plan {
     files.push({ path: file, op: 'delete', before: existing, owner: 'shared' });
   }
   if (Object.keys(stacks).length > 0) newLock.stacks = stacks;
+  // Only while the diagram still asks for something else there.
+  const stillKept = Object.entries(keptValues).filter(([p]) => p in desired);
+  if (merges && stillKept.length > 0) newLock.kept = Object.fromEntries(stillKept);
 
   const handlers = emitHandlers(model, config, catalog, oldCode);
   // Other targets replace the SAM template with their own files. The template is still built above,

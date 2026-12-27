@@ -24,7 +24,14 @@ export interface BuildInput {
   declared?: Set<string>;
 }
 
-const META_PROPERTIES = new Set(['aws-viz.kind', 'aws-viz.ignore', 'logicalId']);
+/** On an arrow or a shape: JSON pointer of what it stands for in the template, which aws-viz shows and leaves as it is. */
+export const EXISTING_PROPERTY = 'aws-viz.existing';
+/** On an arrow: name of the event in the template that it stands for. */
+export const EVENT_PROPERTY = 'aws-viz.event';
+/** Set by `import --update` on shapes that match nothing in the template. They are marked, never deleted. */
+export const UNMATCHED_PROPERTY = 'aws-viz.unmatched';
+
+const META_PROPERTIES = new Set(['aws-viz.kind', 'aws-viz.ignore', 'logicalId', EXISTING_PROPERTY, EVENT_PROPERTY, UNMATCHED_PROPERTY]);
 const CONTAINER_KEYWORDS = new Set(['stack', 'group']);
 const SECRET_KEY = /(pass(word|wd)?|secret|token|api[-_]?key|private[-_]?key|credential)/i;
 const SECRET_VALUE = /(AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY|gh[pousr]_[A-Za-z0-9]{30,}|xox[abprs]-[A-Za-z0-9-]{10,}|sk_live_[A-Za-z0-9]{16,})/;
@@ -246,6 +253,18 @@ export function buildModel(input: BuildInput): AppModel {
           continue;
         }
         const label = cell.label.replace(/[\r\n]+/g, ' ').trim() || (kind.nameOptional ? kind.title : '');
+        const existing = cell.properties[EXISTING_PROPERTY];
+        if (existing) {
+          diagnostics.add({
+            code: 'AVZ605',
+            message: `'${label || explicitId || kind.title}' stands for ${existing} in the template, which aws-viz shows and leaves as it is.`,
+            hint: `To let aws-viz write it instead, delete the property ${EXISTING_PROPERTY} from the shape (Edit Data).`,
+            shapes: [ref],
+          });
+          model.unused.push({ shape: ref, what: 'decoration', detail: label, existing });
+          notManaged.set(key, `'${label || explicitId || kind.title}' is only shown, not managed`);
+          continue;
+        }
         if (label === '' && !explicitId) {
           diagnostics.add({
             code: 'AVZ202',
@@ -846,6 +865,20 @@ export function buildModel(input: BuildInput): AppModel {
       model.unused.push({ shape: ref, what: 'unsupported-connection', detail: 'guessed by import; not confirmed' });
       continue;
     }
+    const stands = cell.properties[EXISTING_PROPERTY];
+    if (stands) {
+      diagnostics.add(
+        {
+          code: 'AVZ605',
+          message: `The arrow '${from.label}' → '${to.label}' stands for ${stands} in the template, which aws-viz shows and leaves as it is.`,
+          hint: `To let aws-viz write it instead, remove that from the template and delete the property ${EXISTING_PROPERTY} from the arrow (Edit Data).`,
+          shapes: [ref],
+        },
+        { ...from.ignored, ...to.ignored },
+      );
+      model.unused.push({ shape: ref, what: 'unsupported-connection', detail: `already in the template: ${stands}`, existing: stands });
+      continue;
+    }
     const rule = catalog.rule(from.kind, to.kind);
     if (!rule) {
       const fromTitle = ctx.kindOf(from).title;
@@ -880,11 +913,29 @@ export function buildModel(input: BuildInput): AppModel {
       continue;
     }
     const connection: Connection = { id, from: from.id, to: to.id, intent: rule.intent, label: fullLabel, options: {}, filters: {}, grants: [], shapes: [ref] };
+    if (cell.properties[EVENT_PROPERTY]) connection.eventName = cell.properties[EVENT_PROPERTY];
     interpretLabel(connection, rule, from, to, diagnostics);
     connections.set(id, connection);
     rules.set(id, rule);
   }
   model.connections.push(...[...connections.values()].sort((a, b) => compareStrings(byId.get(a.from)!.logicalId + '>' + byId.get(a.to)!.logicalId + a.label, byId.get(b.from)!.logicalId + '>' + byId.get(b.to)!.logicalId + b.label)));
+
+  // An arrow that is copied in draw.io keeps its properties. Both would write the same event, over each other.
+  const events = new Map<string, Connection>();
+  for (const c of model.connections) {
+    if (c.eventName === undefined) continue;
+    const key = `${c.to}|${c.eventName}`;
+    const first = events.get(key);
+    if (!first) events.set(key, c);
+    else {
+      diagnostics.add({
+        code: 'AVZ610',
+        message: `Two arrows to '${byId.get(c.to)!.label}' stand for its event '${c.eventName}': from '${byId.get(first.from)!.label}' and from '${byId.get(c.from)!.label}'.`,
+        hint: `Delete the property ${EVENT_PROPERTY} from the one that was added later (Edit Data).`,
+        shapes: [...first.shapes, ...c.shapes],
+      });
+    }
+  }
 
   // ---- 8. Service-specific inference, grants and checks ------------------------------------------
   const full = createContext(model, config, catalog, diagnostics);

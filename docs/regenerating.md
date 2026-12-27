@@ -161,6 +161,25 @@ first plan for the new target, and `aws-viz switch cdk`, list each one, and `gen
 them with `--accept-diagram` ([AVZ425](diagnostics/AVZ425.md)). Make the same changes in the files of the new project
 that are yours first, above all an authoriser on an API.
 
+## A template that aws-viz did not write
+
+The first `generate` over a template you had already (after `import` or `adopt`) starts from its present values.
+What the diagram has no words for is not replaced:
+
+- An arrow whose trigger or permission says more than its label can is only shown: a filter, an authoriser, a
+  schedule that is turned off, a permission for one action. The same goes for triggers that are resources of their
+  own. aws-viz writes nothing for it, so it is neither doubled nor widened ([AVZ605](diagnostics/AVZ605.md)). To hand it
+  over, remove the original from the template and delete the property `aws-viz.existing` from the arrow.
+- The name of an event bus, the CORS rules of a bucket, lifecycle rules, tags that are not plain text, and indexes
+  such as those with several key attributes are kept ([AVZ607](diagnostics/AVZ607.md)).
+- A function whose code is in another folder is named first ([AVZ609](diagnostics/AVZ609.md)): `CodeUri` will point at
+  the new handler, so move your code there before you deploy.
+- Functions of the type `AWS::Lambda::Function` stop the plan ([AVZ608](diagnostics/AVZ608.md)) until you have made SAM
+  functions of them.
+
+`aws-viz drift` finds hand edits later. It also reads the templates of nested stacks, and lists policies you added
+without counting them as drift. A difference in AWS that you accept is accepted for that stack only.
+
 ## Applying
 
 `generate` refuses to write if any file changed after the plan was made. It writes every file beside
