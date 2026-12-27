@@ -196,6 +196,21 @@ describe('aws-viz ci report', () => {
       expect((await run({ base: 'HEAD~1', labels: DEFAULT_APPROVAL_LABEL })).code).toBe(0);
     });
 
+    it.each([
+      ['the key of a table', 'table', {}, { partitionKey: 'userId' }, 'Work', "its KeySchema can't be changed in place"],
+      ['the dead-letter queue of a queue', 'queue', { dlq: 'true' }, {}, 'WorkDLQ', 'it is no longer in the template'],
+    ])('asks for approval to change %s', async (_name, type, from, to, logicalId, reason) => {
+      const page = (props: Record<string, string>) => drawio({ id: 'data', name: 'Data', shapes: [{ id: 'd', type, label: 'Work', props }] });
+      commit(page(from), ['*']);
+      commit(page(to), ['*']);
+      const r = await run({ base: 'HEAD~1' });
+      expect(r.err).toBe('');
+      expect(r.code).toBe(1);
+      expect(JSON.parse(read('result.json')).counts.statefulRemovals).toEqual([logicalId]);
+      expect(read('comment.md')).toContain(reason);
+      expect((await run({ base: 'HEAD~1', labels: `allow-remove:${logicalId}` })).code).toBe(0);
+    });
+
     it('does not take a new label for a replacement', async () => {
       commit(table(), ['*']);
       commit(table().replace('Ledger', 'Main Ledger'));

@@ -56,6 +56,10 @@ export function applyPlan(root: string, plan: Plan): ApplyResult {
       resolveInside(root, relative);
       const temp = `${target}${suffix}.tmp`;
       fs.writeFileSync(temp, plan.writes[relative]);
+      // An edited file keeps its mode, and a new script can be run. (Windows has no such modes.)
+      const existing = fs.existsSync(target) ? fs.statSync(target).mode & 0o777 : undefined;
+      if (existing !== undefined) fs.chmodSync(temp, existing);
+      else if (plan.writes[relative].startsWith('#!')) fs.chmodSync(temp, 0o755);
       staged.push({ target, temp, relative });
     }
     const deleteTargets = plan.deletes.map((relative) => ({ relative, target: resolveInside(root, relative) }));

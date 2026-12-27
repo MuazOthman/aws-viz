@@ -39,6 +39,21 @@ describe('safe apply (F-17)', () => {
     expect(planProject({ root }).changeSet.files).toEqual([]);
   });
 
+  // Windows has no executable bit.
+  (process.platform === 'win32' ? test.skip : test)('a new script can be run, and an edited file keeps its mode', () => {
+    fs.writeFileSync(path.join(root, 'aws-viz.config.json'), JSON.stringify({ version: 1, target: 'terraform' }));
+    applyPlan(root, planProject({ root }));
+    const mode = (file: string) => fs.statSync(path.join(root, file)).mode & 0o777;
+    expect(mode('infra/build.sh') & 0o100).toBe(0o100);
+    expect(mode('infra/main.tf') & 0o111).toBe(0);
+    fs.writeFileSync(path.join(root, 'app.drawio'), diagram.replace('read', 'write'));
+    const plan = planProject({ root });
+    expect(Object.keys(plan.writes)).toContain('infra/generated/iam.tf');
+    fs.chmodSync(path.join(root, 'infra/generated/iam.tf'), 0o640);
+    applyPlan(root, plan);
+    expect(mode('infra/generated/iam.tf')).toBe(0o640);
+  });
+
   test('refuses if a file changed since the plan', () => {
     const plan = planProject({ root });
     fs.writeFileSync(path.join(root, 'template.yaml'), 'Resources: {}\n');

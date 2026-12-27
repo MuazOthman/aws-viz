@@ -1,3 +1,4 @@
+import { findDataLoss, TemplateResource } from './data-loss';
 import type { Catalog } from './kinds/registry';
 import { AppModel, Connection, Grant, Resource } from './model';
 import { normaliseLabel } from './names';
@@ -8,6 +9,8 @@ export interface ModelDiff {
   removed: Resource[];
   /** The same shape, but CloudFormation deletes the resource and creates a new, empty one. */
   replaced: Array<{ before: Resource; after: Resource; reason: string }>;
+  /** Resources with data that `owner` (still in the diagram) no longer creates, or creates again, such as a dead-letter queue. */
+  dataLost: Array<{ logicalId: string; type: string; op: 'remove' | 'replace'; owner: Resource; reason: string }>;
   relabelled: Array<{ before: Resource; after: Resource }>;
   changed: Array<{ before: Resource; after: Resource; settings: Array<{ key: string; before: unknown; after: unknown }> }>;
   connectionsAdded: Connection[];
@@ -17,18 +20,27 @@ export interface ModelDiff {
 
 const SKIP_SETTINGS = new Set(['cost']);
 
-/** For each version, which nested stack a logical ID is in (`Plan.stacks`). */
-export interface StackPlaces {
-  before?: Record<string, string> | undefined;
-  after?: Record<string, string> | undefined;
+/** What a version of a project deploys, as far as the model does not say (`Plan.deployed`). */
+export interface Deployed {
+  /** Logical ID → the nested stack it is in, for those that are in one. Missing if the target has no nested stacks. */
+  stacks?: Record<string, string>;
+  /** Logical ID → resource, for those that hold data. */
+  data: Record<string, TemplateResource & { owner: string }>;
+}
+
+/** What two versions deploy, and the catalog that knows their types. */
+export interface DeployedPair {
+  before: Deployed;
+  after: Deployed;
+  catalog: Catalog;
 }
 
 /**
  * Compares two models of the same diagram, for example the working copy and an earlier commit. Without
- * `stacks`, a resource that moves to another nested stack is not reported as replaced.
+ * `deployed`, only a resource whose logical ID changes is reported as replaced.
  */
-export function diffModels(before: AppModel, after: AppModel, stacks: StackPlaces = {}): ModelDiff {
-  const diff: ModelDiff = { added: [], removed: [], replaced: [], relabelled: [], changed: [], connectionsAdded: [], connectionsRemoved: [], permissions: { added: [], removed: [] } };
+export function diffModels(before: AppModel, after: AppModel, deployed?: DeployedPair): ModelDiff {
+  const diff: ModelDiff = { added: [], removed: [], replaced: [], dataLost: [], relabelled: [], changed: [], connectionsAdded: [], connectionsRemoved: [], permissions: { added: [], removed: [] } };
   // Resources are paired by logical ID first, then by a shared shape, so renames are seen as renames.
   const pairs = new Map<Resource, Resource>();
   const usedBefore = new Set<Resource>();
@@ -47,6 +59,8 @@ export function diffModels(before: AppModel, after: AppModel, stacks: StackPlace
     const a = before.resources.find((x) => !usedBefore.has(x) && x.kind === b.kind && shapeKeys(x).some((k) => keys.has(k)));
     if (a) pair(a, b);
   }
+  const losses = deployed ? findDataLoss(deployed.before.data, deployed.after.data, deployed.catalog) : [];
+  const stacks = { before: deployed?.before.stacks, after: deployed?.after.stacks };
   for (const b of after.resources) {
     const a = pairs.get(b);
     if (!a) {
@@ -60,6 +74,12 @@ export function diffModels(before: AppModel, after: AppModel, stacks: StackPlace
       // Nothing to replace.
     } else if (a.logicalId !== b.logicalId) diff.replaced.push({ before: a, after: b, reason: `its logical ID changes from ${a.logicalId} to ${b.logicalId}` });
     else if (stacks.before && stacks.after && from !== to) diff.replaced.push({ before: a, after: b, reason: `it moves from ${place(from)} to ${place(to)}` });
+    if (!diff.replaced.some((r) => r.after === b)) {
+      for (const loss of losses.filter((l) => deployed!.before.data[l.logicalId].owner === a.id)) {
+        if (loss.logicalId === a.logicalId && loss.op === 'replace') diff.replaced.push({ before: a, after: b, reason: loss.reason });
+        else diff.dataLost.push({ logicalId: loss.logicalId, type: loss.type, op: loss.op, owner: b, reason: loss.reason });
+      }
+    }
     if (normaliseLabel(a.label) !== normaliseLabel(b.label) || a.label !== b.label) diff.relabelled.push({ before: a, after: b });
     const keys = [...new Set([...Object.keys(a.settings), ...Object.keys(b.settings)])].filter((k) => !SKIP_SETTINGS.has(k)).sort();
     const settings = keys.filter((k) => !deepEqual(a.settings[k], b.settings[k])).map((key) => ({ key, before: a.settings[key], after: b.settings[key] }));
@@ -87,7 +107,7 @@ export function diffModels(before: AppModel, after: AppModel, stacks: StackPlace
 }
 
 export function isEmptyDiff(d: ModelDiff): boolean {
-  return d.added.length + d.removed.length + d.replaced.length + d.relabelled.length + d.changed.length + d.connectionsAdded.length + d.connectionsRemoved.length === 0;
+  return d.added.length + d.removed.length + d.replaced.length + d.dataLost.length + d.relabelled.length + d.changed.length + d.connectionsAdded.length + d.connectionsRemoved.length === 0;
 }
 
 export function formatModelDiff(d: ModelDiff, before: AppModel, after: AppModel, catalog: Catalog): string {
@@ -96,6 +116,7 @@ export function formatModelDiff(d: ModelDiff, before: AppModel, after: AppModel,
   for (const r of d.added) lines.push(`  + ${r.label}  (${title(r)})`);
   for (const r of d.removed) lines.push(`  - ${r.label}  (${title(r)})`);
   for (const r of d.replaced) lines.push(`  ! ${r.after.label}  (${title(r.after)}) is replaced: ${r.reason}`);
+  for (const r of d.dataLost) lines.push(`  ! ${r.logicalId}  (${r.type}, part of ${r.owner.label}) is ${r.op === 'replace' ? 'replaced' : 'removed'}: ${r.reason}`);
   for (const r of d.relabelled) lines.push(`  = ${r.before.label} is now "${r.after.label}"  (${title(r.after)})`);
   for (const r of d.changed) for (const s of r.settings) lines.push(`  ~ ${r.after.label}  ${s.key}: ${JSON.stringify(s.before) ?? '(none)'} → ${JSON.stringify(s.after) ?? '(none)'}`);
   const label = (m: AppModel, id: string) => m.resources.find((r) => r.id === id)?.label ?? id;

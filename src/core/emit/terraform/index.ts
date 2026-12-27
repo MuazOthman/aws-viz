@@ -719,7 +719,7 @@ function buildScaffold(config: Config, catalog: Catalog): string {
 ${others.map((l) => `#   ${l.title.padEnd(10)} (${dir}/<Name>/${l.detect}): ${l.doc}\n`).join('')}#
 # Run it before 'terraform apply' (or 'tofu apply') whenever the code changes:
 #
-#   ./infra/build.sh && terraform -chdir=infra apply
+#   bash infra/build.sh && terraform -chdir=infra apply
 #
 # Needs: zip, and for TypeScript the esbuild package (npm install).
 set -euo pipefail

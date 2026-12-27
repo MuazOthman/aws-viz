@@ -66,9 +66,9 @@ const render: Command = {
       const diagrams = after.changeSet.summary.diagrams;
       const earlier = planProject({ root: ctx.cwd, ...projectAtCommit(ctx.cwd, ref, diagrams, ctx.args.length > 0), catalog });
       before = earlier.model;
-      const stacks = { before: earlier.stacks, after: after.stacks };
-      changeSet = changeSetFromModels(before, model, catalog, stacks);
-      planText = `${diagrams.join(', ')} compared with ${ref}\n\n${formatModelDiff(diffModels(before, model, stacks), before, model, catalog)}`;
+      const deployed = { before: earlier.deployed, after: after.deployed, catalog };
+      changeSet = changeSetFromModels(before, model, catalog, deployed);
+      planText = `${diagrams.join(', ')} compared with ${ref}\n\n${formatModelDiff(diffModels(before, model, deployed), before, model, catalog)}`;
     }
 
     // The model does not keep the order of pages, so it is read from the files: "the first page" is the first drawn.

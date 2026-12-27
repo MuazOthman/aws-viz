@@ -9,6 +9,9 @@
  * Pure: two templates in, a report out.
  */
 
+import { createOnlyChanges, STATEFUL_TYPES } from '../../data-loss';
+import { isPlainObject } from '../../util';
+
 type Json = Record<string, unknown>;
 
 export interface SwitchResource {
@@ -37,68 +40,14 @@ export interface SwitchReport {
   message: string;
 }
 
-/** Types whose resources hold data or state that a replacement loses. */
-export const STATEFUL_TYPES: readonly string[] = [
-  'AWS::DynamoDB::Table', 'AWS::DynamoDB::GlobalTable', 'AWS::S3::Bucket', 'AWS::SQS::Queue', 'AWS::Kinesis::Stream',
-  'AWS::Logs::LogGroup', 'AWS::Cognito::UserPool', 'AWS::Cognito::IdentityPool', 'AWS::RDS::DBInstance', 'AWS::RDS::DBCluster',
-  'AWS::SecretsManager::Secret', 'AWS::SSM::Parameter', 'AWS::KMS::Key', 'AWS::EFS::FileSystem', 'AWS::ElastiCache::CacheCluster',
-  'AWS::ElastiCache::ReplicationGroup', 'AWS::OpenSearchService::Domain', 'AWS::Elasticsearch::Domain', 'AWS::ECR::Repository',
-  'AWS::Timestream::Table', 'AWS::Timestream::Database',
-];
-
-/** Properties that can't be changed in place, for the types that hold data and the ones aws-viz names. */
-const CREATE_ONLY: Record<string, string[]> = {
-  'AWS::DynamoDB::Table': ['TableName', 'KeySchema', 'LocalSecondaryIndexes'],
-  'AWS::S3::Bucket': ['BucketName', 'ObjectLockEnabled'],
-  'AWS::SQS::Queue': ['QueueName', 'FifoQueue'],
-  'AWS::SNS::Topic': ['TopicName', 'FifoTopic'],
-  'AWS::Events::EventBus': ['Name'],
-  'AWS::Kinesis::Stream': ['Name'],
-  'AWS::Logs::LogGroup': ['LogGroupName'],
-  'AWS::ApiGatewayV2::Api': ['ProtocolType'],
-  'AWS::Lambda::Function': ['FunctionName'],
-  'AWS::IAM::Role': ['RoleName', 'Path'],
-};
-
 /** Resources CDK adds for its own bookkeeping. */
 const IGNORED_TYPES = new Set(['AWS::CDK::Metadata']);
 
-function isObject(v: unknown): v is Json {
-  return typeof v === 'object' && v !== null && !Array.isArray(v);
-}
-
-function stable(v: unknown): string {
-  if (Array.isArray(v)) return `[${v.map(stable).join(',')}]`;
-  if (isObject(v)) return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${stable(v[k])}`).join(',')}}`;
-  return JSON.stringify(v) ?? 'null';
-}
-
-/**
- * Writes simple intrinsic functions one way, so that `!Sub ${EnvironmentName}-Shop` and a join that
- * means the same compare equal.
- */
-function canonical(v: unknown): unknown {
-  if (Array.isArray(v)) return v.map(canonical);
-  if (!isObject(v)) return v;
-  const keys = Object.keys(v);
-  if (keys.length === 1 && keys[0] === 'Ref' && typeof v['Ref'] === 'string') return `\${${v['Ref']}}`;
-  if (keys.length === 1 && keys[0] === 'Fn::GetAtt' && Array.isArray(v['Fn::GetAtt'])) return `\${${(v['Fn::GetAtt'] as unknown[]).join('.')}}`;
-  if (keys.length === 1 && keys[0] === 'Fn::Sub' && typeof v['Fn::Sub'] === 'string') return v['Fn::Sub'];
-  if (keys.length === 1 && keys[0] === 'Fn::Join' && Array.isArray(v['Fn::Join'])) {
-    const [separator, items] = v['Fn::Join'] as [unknown, unknown];
-    if (typeof separator === 'string' && Array.isArray(items)) {
-      const parts = items.map(canonical);
-      if (parts.every((p) => typeof p === 'string')) return parts.join(separator);
-    }
-  }
-  return Object.fromEntries(keys.map((k) => [k, canonical(v[k])]));
-}
-
 function resourcesOf(template: unknown): Record<string, Json> {
   const out: Record<string, Json> = {};
-  if (!isObject(template) || !isObject(template['Resources'])) return out;
+  if (!isPlainObject(template) || !isPlainObject(template['Resources'])) return out;
   for (const [id, r] of Object.entries(template['Resources'])) {
-    if (isObject(r) && typeof r['Type'] === 'string' && !IGNORED_TYPES.has(r['Type'])) out[id] = r;
+    if (isPlainObject(r) && typeof r['Type'] === 'string' && !IGNORED_TYPES.has(r['Type'])) out[id] = r;
   }
   return out;
 }
@@ -131,9 +80,9 @@ export function checkSwitch(samTemplateTransformed: unknown, cdkTemplate: unknow
       report.replaced.push({ logicalId: id, type, stateful, reason: 'type-changed', newType: String(now['Type']) });
       continue;
     }
-    const oldProps = isObject(old['Properties']) ? old['Properties'] : {};
-    const newProps = isObject(now['Properties']) ? now['Properties'] : {};
-    const differing = (CREATE_ONLY[type] ?? []).filter((p) => stable(canonical(oldProps[p])) !== stable(canonical(newProps[p])));
+    const oldProps = isPlainObject(old['Properties']) ? old['Properties'] : {};
+    const newProps = isPlainObject(now['Properties']) ? now['Properties'] : {};
+    const differing = createOnlyChanges(type, oldProps, newProps);
     if (differing.length > 0) {
       report.replaced.push({ logicalId: id, type, stateful, reason: `${differing.join(', ')} can't be changed in place` });
       if (type === 'AWS::ApiGatewayV2::Api') {

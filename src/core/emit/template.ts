@@ -17,6 +17,8 @@ export class TemplateBuilder {
   readonly template: Template = {};
   /** Logical ID in the template → Resource.id in the model. */
   readonly owners: Record<string, string> = {};
+  /** Logical IDs that two different resources were written under: [logical ID, Resource.id of the first, of the second]. */
+  readonly clashes: Array<[string, string | undefined, string | undefined]> = [];
 
   /** Deep-merges `value` into the template at `path`. */
   merge(path: string[], value: unknown): void {
@@ -26,13 +28,22 @@ export class TemplateBuilder {
       node = node[path[i]] as Record<string, unknown>;
     }
     const key = path[path.length - 1];
+    if (path.length === 2 && path[0] === 'Resources') {
+      const [old, now] = [node[key], value].map((v) => (isPlainObject(v) ? v['Type'] : undefined));
+      if (old !== undefined && now !== undefined && old !== now) this.clash(key, undefined);
+    }
     node[key] = mergeValues(node[key], value);
   }
 
   /** Adds or extends a resource, and records which model resource owns it. */
   resource(ownerId: string, logicalId: string, body: Record<string, unknown>): void {
+    if (this.has(logicalId) && this.owners[logicalId] !== ownerId) this.clash(logicalId, ownerId);
     this.owners[logicalId] ??= ownerId;
     this.merge(['Resources', logicalId], body);
+  }
+
+  private clash(logicalId: string, ownerId: string | undefined): void {
+    if (!this.clashes.some((c) => c[0] === logicalId)) this.clashes.push([logicalId, this.owners[logicalId], ownerId]);
   }
 
   /** Appends to a list unless an equal item is already there. */

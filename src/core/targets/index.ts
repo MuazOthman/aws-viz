@@ -27,6 +27,6 @@ export const cdk = defineTarget({
 export const terraform = defineTarget({
   name: 'terraform',
   title: 'Terraform',
-  deploy: './infra/build.sh && terraform -chdir=infra apply',
+  deploy: 'bash infra/build.sh && terraform -chdir=infra apply',
   emit: (ctx) => emitTerraform(ctx.model, ctx.config, ctx.catalog, ctx.diagnostics),
 });

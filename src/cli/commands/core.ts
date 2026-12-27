@@ -374,7 +374,7 @@ const diff: Command = {
       return EXIT.problems;
     }
     const before = planProject({ root: ctx.cwd, ...projectAtCommit(ctx.cwd, ref, after.changeSet.summary.diagrams, ctx.args.length > 1), catalog: after.catalog });
-    const d = diffModels(before.model, after.model, { before: before.stacks, after: after.stacks });
+    const d = diffModels(before.model, after.model, { before: before.deployed, after: after.deployed, catalog: after.catalog });
     if (ctx.flags['json']) ctx.out(JSON.stringify(d, null, 2) + '\n');
     else ctx.out(`${after.changeSet.summary.diagrams.join(', ')} compared with ${ref}\n\n` + formatModelDiff(d, before.model, after.model, after.catalog));
     return EXIT.ok;

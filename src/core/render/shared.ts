@@ -1,6 +1,6 @@
 /** Helpers shared by the SVG, Mermaid and HTML renderers. Pure: text and data in, text out. */
 import { Diagnostics } from '../diagnostics';
-import { diffModels, StackPlaces } from '../diff';
+import { DeployedPair, diffModels } from '../diff';
 import { kindWord } from '../format';
 import type { Catalog } from '../kinds/registry';
 import type { AppModel, ChangeSet, Rect, Resource, ResourceChange, ResourceOp, ShapeRef } from '../model';
@@ -218,8 +218,8 @@ export function indexChanges(model: AppModel, changeSet: ChangeSet | undefined):
  * of a diagram. Only `resources`, `permissions` and `summary` are filled in: it is not a plan, and it
  * cannot be applied.
  */
-export function changeSetFromModels(before: AppModel, after: AppModel, catalog?: Catalog, stacks?: StackPlaces): ChangeSet {
-  const d = diffModels(before, after, stacks);
+export function changeSetFromModels(before: AppModel, after: AppModel, catalog?: Catalog, deployed?: DeployedPair): ChangeSet {
+  const d = diffModels(before, after, deployed);
   const stateful = (r: Resource) => catalog?.kind(r.kind)?.stateful ?? false;
   const entry = (op: ResourceOp, r: Resource): ResourceChange => ({ op, resourceId: r.id, logicalId: r.logicalId, label: r.label, kind: r.kind, stateful: stateful(r), dataLoss: 'none', details: [] });
   const changes = new Map<Resource, ResourceChange>();
@@ -241,7 +241,19 @@ export function changeSetFromModels(before: AppModel, after: AppModel, catalog?:
     c.note = p.reason;
     changes.set(p.after, c);
   }
-  const resources = [...changes.values(), ...d.removed.map((r) => entry('remove', r))].sort(
+  // Part of a resource that stays, so it has no shape of its own.
+  const lost = d.dataLost.map((l): ResourceChange => ({
+    op: l.op,
+    resourceId: `${l.owner.id}/${l.logicalId}`,
+    logicalId: l.logicalId,
+    label: l.logicalId,
+    kind: catalog?.kinds.find((k) => k.cfnTypes?.includes(l.type))?.kind ?? l.owner.kind,
+    stateful: true,
+    dataLoss: 'none',
+    details: [],
+    note: `part of '${l.owner.label}'; ${l.reason}`,
+  }));
+  const resources = [...changes.values(), ...lost, ...d.removed.map((r) => entry('remove', r))].sort(
     (a, b) => compareStrings(a.logicalId, b.logicalId) || compareStrings(a.resourceId, b.resourceId) || compareStrings(a.op, b.op),
   );
   return {

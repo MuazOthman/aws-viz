@@ -143,8 +143,8 @@ const report: Command = {
     const before = planProject({ root: ctx.cwd, ...earlier, catalog, pluginDiagnostics: pluginDiagnostics.filter((d) => d.severity !== 'error') });
     const config = loadConfig(ctx.cwd).config;
     const configBefore = loadConfig(ctx.cwd, earlier.read).config;
-    const stacks = { before: before.stacks, after: after.stacks };
-    const changeSet = changeSetFromModels(before.model, after.model, catalog, stacks);
+    const deployed = { before: before.deployed, after: after.deployed, catalog };
+    const changeSet = changeSetFromModels(before.model, after.model, catalog, deployed);
 
     // Removing a stateful resource is decided by the approval label, not by the plan's own refusal.
     const own = (d: Diagnostic) => d.code !== 'AVZ403' && d.code !== 'AVZ404';
@@ -158,7 +158,7 @@ const report: Command = {
     const fromEnv = env['GITHUB_SERVER_URL'] && env['GITHUB_REPOSITORY'] && env['GITHUB_RUN_ID'] ? `${env['GITHUB_SERVER_URL']}/${env['GITHUB_REPOSITORY']}/actions/runs/${env['GITHUB_RUN_ID']}` : undefined;
     const runUrl = safeUrl(typeof ctx.flags['run-url'] === 'string' ? ctx.flags['run-url'] : fromEnv);
     const cost = costFor(after.model, before.model, catalog, env, typeof ctx.flags['region'] === 'string' ? ctx.flags['region'] : undefined);
-    const planText = `${diagrams.join(', ')} compared with ${ref}\n\n${formatModelDiff(diffModels(before.model, after.model, stacks), before.model, after.model, catalog)}`;
+    const planText = `${diagrams.join(', ')} compared with ${ref}\n\n${formatModelDiff(diffModels(before.model, after.model, deployed), before.model, after.model, catalog)}`;
 
     const parts = { model: after.model, before: before.model, changeSet, review: findings, reviewBefore: findingsBefore, pendingFiles };
     const summary = summarise(parts);

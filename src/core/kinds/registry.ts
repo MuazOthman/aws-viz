@@ -135,6 +135,8 @@ export interface KindDefinition {
   settings: SettingsSchema;
   /** CloudFormation types this kind is imported from. */
   cfnTypes?: string[];
+  /** Properties of `cfnTypes` that CloudFormation can't change in place. For a stateful kind, changing one needs confirmation. */
+  createOnly?: string[];
   /** The name used by aws-viz 0.0.x for this kind. */
   legacyType?: string;
   /** Shapes of this kind may be unnamed. */

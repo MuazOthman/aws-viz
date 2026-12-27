@@ -220,6 +220,11 @@ templates. A deleted diagram shows as removed, and a changed default shows as a 
 logical ID or nested stack changes counts as replaced, because CloudFormation creates a new, empty one. If you
 name diagrams, only those are compared. Plugins are the ones installed now.
 
+**D51. What loses data is decided from the template, not from the shape.** One shape can create several
+resources, and one setting can force a replacement. Changing the key of a table, adding `fifo` to a queue or
+turning off `dlq` therefore needs `--allow-remove` (AVZ403, AVZ404), or the approval label on a pull request.
+Log groups are left out: they go with the function or service they belong to.
+
 **D50. `watch --write` stops if a removal can't be avoided.** With SAM, what is no longer drawn stays in the
 templates, nested ones too. CDK and Terraform files are written anew, so there the run is refused (AVZ403).
 

@@ -1,6 +1,8 @@
 import { buildModel } from './build';
 import type { Config } from './config';
 import { emitContracts, emitOpenApi, mayWriteOpenApi, OPENAPI_FILE } from './contracts';
+import { findDataLoss, resourcesWithData } from './data-loss';
+import { Deployed } from './diff';
 import { Diagnostics } from './diagnostics';
 import { emitHandlers, PROJECT_FILES } from './emit/handlers';
 import { emitSam } from './emit/sam';
@@ -14,7 +16,7 @@ import { allGenerated, emptyLock, LOCK_FILE_NAME, LockFile, parseLock, serialise
 import { flattenTemplate, isSetList, mergeTemplate } from './merge';
 import { AppModel, ChangeSet, FileChange, Grant, ResourceChange, ValueChange } from './model';
 import { parseDrawio, ParsedDiagram } from './parser/drawio';
-import { deepEqual, getAt, isPlainObject, pathOf, pointerOf, sha256, stableStringify, uniq } from './util';
+import { clone, deepEqual, getAt, isPlainObject, pathOf, pointerOf, setAt, sha256, stableStringify, uniq } from './util';
 import { emitYaml, readYaml } from './yaml/cfn';
 import { applyEdits, EditError } from './yaml/edit';
 
@@ -57,8 +59,8 @@ export interface Plan {
   inputs: Record<string, string | null>;
   adopted: boolean;
   template: Record<string, unknown>;
-  /** Logical ID → the nested stack it is in, for those that are in one. Missing if the target has no nested stacks. */
-  stacks?: Record<string, string>;
+  /** What a comparison with another version needs beyond the model. */
+  deployed: Deployed;
 }
 
 const LEGACY_POLICIES = ['DynamoDBCrudPolicy', 'S3CrudPolicy', 'SQSSendMessagePolicy', 'SNSPublishMessagePolicy', 'EventBridgePutEventsPolicy'];
@@ -158,6 +160,13 @@ function mergePackageJson(text: string | undefined, wanted: { dependencies: Reco
   return JSON.stringify(pkg, null, indent) + '\n';
 }
 
+/** The template that `flattenTemplate` made these values from. */
+function unflatten(values: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [pointer, value] of Object.entries(values)) setAt(out, pathOf(pointer), value);
+  return out;
+}
+
 /** Plans every change for a project. Pure: reads through `input.read`, and returns what to write. */
 export function plan(input: PlanInput): Plan {
   const catalog = withBuiltInOutputs(input.catalog);
@@ -215,6 +224,7 @@ export function plan(input: PlanInput): Plan {
     }
     applyEnvironments(sam.template, perEnvironment, diagnostics);
   }
+  const withData = resourcesWithData(clone(sam.template), catalog);
   const split = splitStacks(sam.template, sam.owners, model, config, diagnostics);
   const desired = flattenTemplate(sam.template);
 
@@ -347,9 +357,12 @@ export function plan(input: PlanInput): Plan {
     }
     return out;
   };
+  // Only SAM has a template that people edit. For other targets, what is there now is what was generated last time.
+  const merges = target.mergesTemplate === true;
+  const currentOf = (value: unknown, recorded: Record<string, unknown>) => (merges || !lock ? value : unflatten(recorded));
   const merge = mergeTemplate({
     base,
-    current: currentValue,
+    current: currentOf(currentValue, base),
     desired: withKept(base, desired),
     file: config.template,
     keepResources,
@@ -357,7 +370,7 @@ export function plan(input: PlanInput): Plan {
     ...(input.keepMine ? { keepMine: input.keepMine } : {}),
   });
   let newTemplate = templateText;
-  if (!templateBroken) {
+  if (merges && !templateBroken) {
     try {
       if (templateText === undefined || templateText.trim() === '') newTemplate = emitYaml(sam.template);
       else if (merge.edits.length > 0) newTemplate = applyEdits(templateText, merge.edits);
@@ -385,7 +398,7 @@ export function plan(input: PlanInput): Plan {
     }
     const childMerge = mergeTemplate({
       base: lock?.stacks?.[file] ?? {},
-      current: parsedChild?.value,
+      current: currentOf(parsedChild?.value, lock?.stacks?.[file] ?? {}),
       desired: withKept(lock?.stacks?.[file] ?? {}, flattenTemplate(split.children[file])),
       file,
       keepResources,
@@ -393,7 +406,7 @@ export function plan(input: PlanInput): Plan {
       ...(input.keepMine ? { keepMine: input.keepMine } : {}),
     });
     let next = text;
-    try {
+    if (merges) try {
       if (text === undefined || text.trim() === '') next = emitYaml(split.children[file]);
       else if (childMerge.edits.length > 0) next = applyEdits(text, childMerge.edits);
     } catch (e) {
@@ -422,6 +435,56 @@ export function plan(input: PlanInput): Plan {
     });
   }
 
+  // ---- data lost by a change inside a resource that stays in the diagram -----------------------------
+  const inTemplates = (texts: Array<[string, string | undefined]>) => Object.assign({}, ...texts.map(([, text]) => resourcesWithData(text === undefined ? {} : readYaml(text).value, catalog))) as ReturnType<typeof resourcesWithData>;
+  const recordedStacks = Object.entries(lock?.stacks ?? {});
+  const removedNames = new Set(removedLock.map(([, old]) => old.logicalId));
+  if (!input.adoptOnly && !templateBroken) {
+    const recorded = Object.assign({}, ...[base, ...recordedStacks.map(([, values]) => values)].map((values) => resourcesWithData(unflatten(values), catalog))) as ReturnType<typeof resourcesWithData>;
+    // Where templates are edited, what counts is what is in the files now and what this run would write.
+    const files = [...new Set([...recordedStacks.map(([f]) => f), ...Object.keys(split.children)])];
+    const onDisk = merges ? inTemplates([[config.template, templateText], ...files.map((f): [string, string | undefined] => [f, stackFiles[f]?.text ?? read(f)])]) : {};
+    const next = merges
+      ? inTemplates([[config.template, newTemplate], ...files.map((f): [string, string | undefined] => [f, stackFiles[f] ? stackFiles[f].next : input.noRemove ? read(f) : undefined])])
+      : withData;
+    const now = Object.fromEntries(Object.entries(recorded).map(([id, r]) => [id, onDisk[id] ?? r]));
+    /** The shape a resource came from. For one that is gone from a nested stack, the lock file has only the names. */
+    const ownerName = (name: string) =>
+      Object.values(lockResources).find((r) => `/Resources/${name}/Type` in r.generated)?.logicalId ??
+      Object.values(lockResources).map((r) => r.logicalId).filter((n) => name.startsWith(n)).sort((a, b) => b.length - a.length)[0];
+    for (const loss of findDataLoss(now, next, catalog)) {
+      const ownerId = sam.owners[loss.logicalId];
+      const owner = model.resources.find((r) => (ownerId !== undefined ? r.id === ownerId : r.logicalId === ownerName(loss.logicalId)));
+      // The removal of a whole shape, and a move to another stack, are asked about above.
+      if (removedNames.has(loss.logicalId) || removedNames.has(ownerName(loss.logicalId) ?? '') || input.prune?.includes(loss.logicalId)) continue;
+      const [was, is] = [previousLocation[loss.logicalId], split.location[loss.logicalId]];
+      if (was && is && was !== is) continue;
+      const own = owner?.logicalId === loss.logicalId ? owner : undefined;
+      const label = own?.label ?? loss.logicalId;
+      const note = `${own || !owner ? '' : `part of '${owner.label}'; `}${loss.reason}`;
+      resources.push({
+        op: loss.op,
+        resourceId: own?.id ?? `${owner?.id ?? ''}/${loss.logicalId}`,
+        logicalId: loss.logicalId,
+        label,
+        kind: catalog.kinds.find((k) => k.cfnTypes?.includes(loss.type))?.kind ?? owner?.kind ?? loss.type,
+        stateful: true,
+        dataLoss: loss.retained ? 'orphaned' : 'destroyed',
+        details: [],
+        note,
+      });
+      if (allowed(label, loss.logicalId)) continue;
+      diagnostics.add({
+        code: loss.op === 'replace' ? 'AVZ404' : 'AVZ403',
+        message:
+          `'${label}' (${loss.type}) would be ${loss.op === 'replace' ? 'replaced by a new, empty one' : 'removed'}: ${note}. ` +
+          (loss.retained ? 'The deployed one and its data are kept, but nothing manages it any more.' : 'Its data would be deleted on the next deployment.'),
+        hint: `Undo the change, or confirm with --allow-remove ${loss.logicalId}${loss.op === 'replace' ? ' and move the data yourself' : ''}.`,
+        ...(owner ? { shapes: owner.shapes } : {}),
+      });
+    }
+  }
+
   for (const c of merge.conflicts) {
     const owner = pathOf(c.path)[0] === 'Resources' ? sam.owners[pathOf(c.path)[1]] : undefined;
     if (owner) c.resourceId = owner;
@@ -434,14 +497,14 @@ export function plan(input: PlanInput): Plan {
     const owner = path[0] === 'Resources' ? sam.owners[path[1]] : undefined;
     if (owner) (changesByResource.get(owner) ?? changesByResource.set(owner, []).get(owner)!).push(change);
   }
-  const replacedIds = new Set(resources.filter((r) => r.op === 'replace').map((r) => r.resourceId));
+  const replacedIds = new Set(resources.filter((r) => r.op === 'replace' || (r.op === 'remove' && modelIds.has(r.resourceId))).map((r) => r.resourceId));
   for (const r of model.resources) {
     const kind = catalog.kind(r.kind)!;
     const old = lockResources[r.id];
     const details = (changesByResource.get(r.id) ?? []).filter((d) => !(d.note && d.before !== undefined && deepEqual(d.before, d.after)));
     const baseChange = { resourceId: r.id, logicalId: r.logicalId, label: r.label, kind: r.kind, stateful: kind.stateful, dataLoss: 'none' as const };
     if (replacedIds.has(r.id)) {
-      resources.find((x) => x.op === 'replace' && x.resourceId === r.id)!.details.push(...details);
+      resources.find((x) => (x.op === 'replace' || x.op === 'remove') && x.resourceId === r.id)!.details.push(...details);
       continue;
     }
     if (!old) {
@@ -492,9 +555,8 @@ export function plan(input: PlanInput): Plan {
     files.push(change);
   };
 
-  const writesTemplate = target.mergesTemplate === true;
-  if (writesTemplate && !templateBroken && newTemplate !== undefined) put(config.template, newTemplate, 'shared', templateText);
-  for (const [file, f] of Object.entries(stackFiles)) if (writesTemplate && !templateBroken && f.next !== undefined) put(file, f.next, 'shared', f.text);
+  if (merges && !templateBroken && newTemplate !== undefined) put(config.template, newTemplate, 'shared', templateText);
+  for (const [file, f] of Object.entries(stackFiles)) if (merges && !templateBroken && f.next !== undefined) put(file, f.next, 'shared', f.text);
   // A nested stack that is no longer drawn loses its template file.
   for (const [file, recorded] of Object.entries(lock?.stacks ?? {})) {
     if (file in split.children || input.noRemove) continue;
@@ -662,7 +724,11 @@ export function plan(input: PlanInput): Plan {
     inputHash: sha256(stableStringify(inputs)),
     summary: { resources: model.resources.length, connections: model.connections.length, diagrams: newLock.diagrams },
   };
-  return { catalog, model, changeSet, writes, deletes, lock: newLock, blocked, inputs, adopted, template: sam.template, ...(target.stacks ? { stacks: split.stack } : {}) };
+  const deployed: Deployed = {
+    ...(target.stacks ? { stacks: split.stack } : {}),
+    data: Object.fromEntries(Object.entries(withData).map(([id, r]) => [id, { ...r, owner: sam.owners[id] ?? '' }])),
+  };
+  return { catalog, model, changeSet, writes, deletes, lock: newLock, blocked, inputs, adopted, template: sam.template, deployed };
 }
 
 /** True when a plan would change nothing but the bookkeeping of a first run. */

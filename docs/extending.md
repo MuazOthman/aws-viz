@@ -77,6 +77,9 @@ variables are carried over without it. A service or arrow with no entry is repor
 [AVZ413](diagnostics/AVZ413.md), never dropped silently; so is one marked `'cloudformation'` that uses
 something only the SAM transform understands, such as `Events` of a function.
 
+If the service holds data, set `stateful: true`, its `cfnTypes`, and `createOnly`: the properties
+CloudFormation can't change in place. Changing one of those then needs confirmation, as removing it does.
+
 For code in functions, `sdk` holds the client for TypeScript and Python, and `sdk.languages.java` (or any
 other name) the client for other languages. `trigger` on a rule describes the event a function receives.
 

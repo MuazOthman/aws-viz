@@ -65,6 +65,17 @@ export function emitSam(model: AppModel, config: Config, catalog: Catalog, diagn
       else t.merge(['Resources', a.logicalId], a.body);
     }
   }
+  for (const [logicalId, ...ids] of t.clashes) {
+    // One would be written over the other, and what refers to either would get the wrong one.
+    const owners = model.resources.filter((r) => ids.includes(r.id) || r.logicalId === logicalId);
+    const names = owners.map((r) => `'${r.label}'`).join(' and ');
+    diagnostics.add({
+      code: 'AVZ211',
+      message: `Two resources would both have the logical ID '${logicalId}'${names ? `: one of its own, and one that aws-viz adds (from ${names})` : ''}.`,
+      hint: `Rename the shape that is called '${logicalId}', or set logicalId on it.`,
+      shapes: owners.flatMap((r) => r.shapes.slice(0, 1)),
+    });
+  }
   if (!isPlainObject(t.template['Resources'])) t.merge(['Resources'], {});
   return { template: t.template, owners: t.owners };
 }
