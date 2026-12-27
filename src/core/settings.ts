@@ -1,4 +1,4 @@
-import { nearest } from './util.js';
+import { isPlainObject, nearest } from './util.js';
 
 /**
  * A small schema language for settings on shapes and options on arrows.
@@ -121,6 +121,16 @@ export function validateSettings(
     else values[key] = result.value;
   }
   return { values, problems };
+}
+
+/** `{ env: { A: 1 } }` becomes `{ 'env.A': 1 }`, the way settings are written on shapes. */
+export function flattenSettings(values: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(values)) {
+    if (isPlainObject(v)) for (const [k2, v2] of Object.entries(v)) out[`${k}.${k2}`] = v2;
+    else out[k] = v;
+  }
+  return out;
 }
 
 export function settingDefaults(schema: SettingsSchema): Record<string, unknown> {

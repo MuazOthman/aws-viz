@@ -116,12 +116,13 @@ export type AWSVizOptions = {
 export class AWSViz {
   private readonly _options: AWSVizOptions;
   private readonly _config: Config;
+  private readonly _problems = new Diagnostics();
 
   constructor(options?: AWSVizOptions) {
     this._options = options ?? {};
     const { afterAppCompiled: _callback, ...rest } = this._options;
     void _callback;
-    this._config = normaliseConfig(rest);
+    this._config = normaliseConfig(rest, this._problems, 'options');
   }
 
   /** Plans without writing. The first run on a project without a lock file adopts it and never removes anything. */
@@ -145,8 +146,9 @@ export class AWSViz {
 
   public updateWorkspace(file: string, workspaceRoot: string): void {
     const result = this._run('updateWorkspace', file, workspaceRoot);
-    if (result.blocked) {
-      const errors = result.changeSet.diagnostics.filter((d) => d.severity === 'error');
+    // An option that can't be used was left out of the plan, so writing it could be wrong.
+    if (result.blocked || this._problems.hasErrors) {
+      const errors = [...this._problems.items, ...result.changeSet.diagnostics].filter((d) => d.severity === 'error');
       const lines = [...errors.map((d) => `${d.code} ${d.message}`), ...result.changeSet.conflicts.filter(() => errors.length === 0).map((c) => c.message)];
       throw new Error(`aws-viz found problems, so nothing was written:\n${lines.join('\n')}`);
     }
