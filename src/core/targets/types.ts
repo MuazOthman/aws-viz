@@ -54,6 +54,8 @@ export interface TargetOutput {
    * Kept in the lock file, because CloudFormation creates the API again, under another address, when it changes.
    */
   httpApi?: 'routes' | 'openapi';
+  /** What of the diagram is not in this output, so that nobody is stopped by a problem with it: a shape, or one arrow of it. */
+  unsupported?: Array<{ resourceId: string; connectionId?: string }>;
 }
 
 export interface TargetDefinition {

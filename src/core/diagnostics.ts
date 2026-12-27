@@ -52,6 +52,7 @@ export const CODES: Record<string, { severity: Severity; meaning: string }> = {
   AVZ362: { severity: 'error', meaning: 'Notifications of one bucket overlap' },
   AVZ363: { severity: 'warning', meaning: 'Something in a VPC cannot reach a service it uses without a NAT gateway' },
   AVZ364: { severity: 'error', meaning: 'Lambda refuses this batch size or window for a queue' },
+  AVZ365: { severity: 'warning', meaning: 'A prefix is plain text, but looks as if it stands for a value' },
   AVZ401: { severity: 'error', meaning: 'Files changed since the plan was made' },
   AVZ402: { severity: 'error', meaning: 'You and the diagram changed the same value' },
   AVZ403: { severity: 'error', meaning: 'Stateful resource would be removed' },

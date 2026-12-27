@@ -2,7 +2,7 @@ import { recordedValue } from '../../lock.js';
 import { Connection, Resource } from '../../model.js';
 import { shortHash } from '../../util.js';
 import { ConnectionRule, defineConnection, defineKind, ModelContext, Plugin } from '../registry.js';
-import { CLIENT, FUNCTION, TABLE, grant, tagsOf, words } from './helpers.js';
+import { CLIENT, FUNCTION, TABLE, fromTemplate, grant, tagsOf, words } from './helpers.js';
 import { GRAPHQL, USERPOOL, distinctNames, emitServiceRole, externalOf, problem, statementOf } from './common.js';
 
 // ============================================================================================
@@ -54,7 +54,7 @@ const graphqlApi = defineKind({
   cfnTypes: ['AWS::AppSync::GraphQLApi'],
   shapes: [{ resIcon: 'mxgraph.aws4.appsync' }],
   settings: {
-    schema: { type: 'string', default: 'schema.graphql', doc: 'Path of your GraphQL schema file. aws-viz never writes it; `sam deploy` uploads it.', example: 'graphql/schema.graphql' },
+    schema: { type: 'string', default: 'schema.graphql', doc: 'Path of your GraphQL schema file, relative to the project. aws-viz never writes it; `sam deploy` uploads it.', example: 'graphql/schema.graphql' },
     tracing: { type: 'boolean', doc: 'X-Ray tracing.' },
   },
   refSub: apiId,
@@ -84,7 +84,7 @@ const graphqlApi = defineKind({
         const tags = tagsOf(r);
         if (tags) props['Tags'] = tags;
         ctx.t.resource(r.id, r.logicalId, { Type: 'AWS::AppSync::GraphQLApi', Properties: props });
-        ctx.t.resource(r.id, schemaId(r), { Type: 'AWS::AppSync::GraphQLSchema', Properties: { ApiId: ctx.sub(apiId(r)), DefinitionS3Location: r.settings['schema'] } });
+        ctx.t.resource(r.id, schemaId(r), { Type: 'AWS::AppSync::GraphQLSchema', Properties: { ApiId: ctx.sub(apiId(r)), DefinitionS3Location: fromTemplate(ctx.config.template, String(r.settings['schema'])) } });
         ctx.t.merge(['Outputs', `${r.logicalId}Url`], { Description: `GraphQL endpoint of '${r.label}'`, Value: { 'Fn::GetAtt': [r.logicalId, 'GraphQLUrl'] } });
       }
       // One data source and one role for each target, however many arrows point at it.

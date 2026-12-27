@@ -89,7 +89,7 @@ projects use. `npm install typescript-eslint` fails there, because it accepts on
 npx @muazothman/aws-viz deploy --stack-name my-app
 ```
 
-`deploy` first checks that the generated files are up to date. It then runs `sam build`, creates a
+`deploy` first checks that the generated files are up to date. It then runs `sam build` (after webpack, in a project from 0.0.x), creates a
 CloudFormation change set with `sam deploy`, shows it, and asks before going on. If the change set
 would or could replace or delete anything that holds data, or can't be checked, `deploy` stops, whatever
 you answer: only `--allow-data-loss` lets it go on. It waits for the result, and exits with code 1 if the

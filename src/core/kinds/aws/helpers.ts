@@ -34,14 +34,17 @@ export function languageOf(r: Resource, ctx: Lookup): LanguageDefinition | undef
   return preferred?.matches(runtime) ? preferred : ctx.catalog.languages.find((l) => l.matches(runtime));
 }
 
-/** A path of the project as the template has to write it: SAM reads paths relative to the template's folder. */
+/**
+ * A path of the project as the template has to write it: SAM reads paths relative to the template's folder, and nested
+ * templates are in the same folder. An address such as `s3://…` and an absolute path stay as they are.
+ */
 export function fromTemplate(template: string, path: string): string {
   const folders: string[] = [];
   for (const part of template.split(/[\\/]+/).slice(0, -1)) {
     if (part === '..') folders.pop();
     else if (part !== '' && part !== '.') folders.push(part);
   }
-  if (folders.length === 0) return path;
+  if (folders.length === 0 || /^([a-z][a-z\d+.-]*:|[\\/])/i.test(path)) return path;
   return '../'.repeat(folders.length) + path.replace(/^(\.\/)+/, '');
 }
 
