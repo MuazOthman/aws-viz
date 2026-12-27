@@ -35,7 +35,9 @@ Properties are checked. A misspelt one is an error with a suggestion: `'memroy' 
 here. Did you mean 'memory'?`
 
 `external` marks a resource that already exists somewhere else. aws-viz grants access to it but does
-not create it.
+not create it, and can't change it either: an existing table can't trigger a function from the diagram,
+and an existing bucket only if it already sends its events to EventBridge (`via=eventbridge` on the
+arrow). Give the ARN, or the name if it is in the same account and region. Functions can't be `external`.
 
 A value that looks like a secret stops generation ([AVZ207](diagnostics/AVZ207.md)). Keep secrets
 out of diagrams.
@@ -59,6 +61,12 @@ separated by new lines or semicolons:
 | Event bus → Function | `source=orders; detail-type=OrderPlaced; retries=3; dlq=Failed` | Rule, retry policy and dead-letter queue |
 | Topic → Queue | `filter.type=refund; raw=true` | Filtered subscription |
 | Function → Function | `invoke; async=true` | Invoke permission |
+
+Arrows must not form a loop in which each resource has to exist before the other, such as two functions
+that call each other. CloudFormation can't create those, so they stop generation
+([AVZ351](diagnostics/AVZ351.md)); a queue or an event bus between them breaks the loop. Terraform can
+create functions that call each other. Two arrows that leave one bucket must not match the same objects
+([AVZ362](diagnostics/AVZ362.md)): give them a `prefix` or `suffix`, or put a topic or event bus between.
 
 Long settings can go in the arrow's own properties (Edit Data) instead of the label. Every arrow,
 its default, its verbs and its options are in the [connection reference](connections.md).
