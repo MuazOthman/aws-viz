@@ -45,7 +45,7 @@ Smaller gaps inside tasks that are otherwise done:
 
 | Check | Result |
 |---|---|
-| Unit and behaviour tests (`pnpm test`) | 1,124 tests in 58 files pass, on Linux (Node 22, 24, 26), Windows and macOS in the pull request checks |
+| Unit and behaviour tests (`pnpm test`) | 1,917 tests in 103 files pass on Linux with Node 22. The pull request checks also run them with Node 24 and 26, on Windows and on macOS |
 | Lint and types (`pnpm lint`) | Clean. Strict TypeScript 7 and Oxlint; the engine may not import Node.js APIs |
 | Generated-output checks (`pnpm check:output`) | All 26 sample diagrams pass all six checks: cfn-lint 1.64 with no errors; the SAM transform, then no circular dependency; every arrow changes the template; the generated project type-checks and bundles; its starter tests pass; a second run changes nothing |
 | Random tests | Planning after applying is empty; order and position of shapes never change the output; no input makes a path outside the project; damaged files never crash the parser; random YAML edits leave untouched lines byte for byte |
