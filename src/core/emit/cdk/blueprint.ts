@@ -22,6 +22,7 @@ import { combineFilters, isWebSocket } from '../../kinds/aws/serverless.js';
 import { parseHttpRoute } from '../../labels.js';
 import { AppModel, Connection, Resource } from '../../model.js';
 import { cleanString } from '../../names.js';
+import { configuredAlarms } from '../../ops/alarms.js';
 import { isPlainObject, shortHash, stableStringify } from '../../util.js';
 
 /** A string in `Fn::Sub` form: `${Orders.Arn}/index/*`. */
@@ -256,6 +257,8 @@ export interface Blueprint {
   /** CloudFormation resources those services describe, by logical ID. */
   cloudFormation: Record<string, Record<string, unknown>>;
   unsupported: Unsupported[];
+  /** The environment a deployment that names none is for: the first in the config, as in the SAM output. */
+  defaultEnvironment: string;
   /**
    * Logical IDs whose reference is a fixed text: the stage of a WebSocket API is always 'Production'.
    * Writing the text instead of the reference keeps a function that both serves and sends to an API
@@ -265,6 +268,10 @@ export interface Blueprint {
 }
 
 export const ENVIRONMENT_DEFAULT = 'dev';
+/** EventBridge accepts at most 64 characters. Cut as the SAM transform does, so a stack deployed with SAM keeps its targets. */
+const targetIdOf = (ruleId: string) => `${ruleId.slice(0, 64 - 'LambdaTarget'.length)}LambdaTarget`;
+/** Text in which `${Name}` means those characters and not a reference, as a `Fn::Sub` string. */
+export const literalSub = (text: string): Sub => text.replace(/\$\{([^}]*)\}/g, '${!$1}');
 export const HTTP_API_ID = 'HttpApiResource';
 /** The diagnostic for anything an output can't express. Never silent. */
 export const UNSUPPORTED_CODE = 'AVZ413';
@@ -308,6 +315,7 @@ export function buildBlueprint(model: AppModel, config: Config, catalog: Catalog
   const bp: Blueprint = {
     parameters: [], tables: [], buckets: [], queues: [], topics: [], buses: [], functions: [], webSockets: [],
     mappings: [], subscriptions: [], rules: [], schedulers: [], outputs: [], services: [], serviceArrows: [], cloudFormation: {}, unsupported: [], literals: {},
+    defaultEnvironment: Object.keys(config.environments)[0] ?? ENVIRONMENT_DEFAULT,
   };
   const parameter = (name: string, value: string, description?: string) => {
     if (!bp.parameters.some((p) => p.name === name)) bp.parameters.push({ name, default: value, ...(description ? { description } : {}) });
@@ -365,6 +373,7 @@ export function buildBlueprint(model: AppModel, config: Config, catalog: Catalog
   const hasTables = resources.some((r) => r.kind === TABLE && !isExternal(r));
   if (config.legacy.defaultTableProperties !== undefined && hasTables) configGap('legacy.defaultTableProperties', 'holds raw CloudFormation properties');
   if (config.legacy.globals !== undefined && hasFunctions) configGap('legacy.globals', 'holds raw SAM globals');
+  if (configuredAlarms(model, catalog, config).length > 0 && !cloudFormation && carry !== 'cdk') configGap('alarms', 'asks for CloudWatch alarms and a dashboard');
 
   // ---- tables ---------------------------------------------------------------------------------
   for (const r of resources.filter((x) => x.kind === TABLE && !isExternal(x))) {
@@ -457,9 +466,9 @@ export function buildBlueprint(model: AppModel, config: Config, catalog: Catalog
     if (found) found.value = value;
     else list.push({ name, value });
   };
-  if (isPlainObject(defaults['env'])) for (const [k, v] of Object.entries(defaults['env'])) setIn(globalEnv, k, String(v));
+  if (isPlainObject(defaults['env'])) for (const [k, v] of Object.entries(defaults['env'])) setIn(globalEnv, k, literalSub(String(v)));
   for (const [k, v] of Object.entries(config.legacy.additionalGlobalEnvironmentVariables ?? {})) {
-    if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') setIn(globalEnv, k, String(v));
+    if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') setIn(globalEnv, k, literalSub(String(v)));
     else if (isPlainObject(v) && typeof v['Ref'] === 'string') setIn(globalEnv, k, `\${${v['Ref']}}`);
     else if (isPlainObject(v) && typeof v['Fn::Sub'] === 'string') setIn(globalEnv, k, v['Fn::Sub']);
     else if (hasFunctions) configGap(`legacy.additionalGlobalEnvironmentVariables.${k}`, 'is a CloudFormation expression');
@@ -479,9 +488,9 @@ export function buildBlueprint(model: AppModel, config: Config, catalog: Catalog
     if (typeof s['architecture'] === 'string') spec.architecture = s['architecture'];
     if (typeof s['concurrency'] === 'number') spec.concurrency = s['concurrency'];
     if (typeof s['description'] === 'string') spec.description = s['description'];
-    if (isPlainObject(s['env'])) for (const [k, v] of Object.entries(s['env'])) setIn(spec.env, k, String(v));
+    if (isPlainObject(s['env'])) for (const [k, v] of Object.entries(s['env'])) setIn(spec.env, k, literalSub(String(v)));
     if (insights !== false) spec.layers.push(`arn:\${AWS::Partition}:lambda:\${AWS::Region}:580247275435:layer:LambdaInsightsExtension:${insights}`);
-    else if (typeof xrayLayer === 'string') spec.layers.push(xrayLayer);
+    else if (typeof xrayLayer === 'string') spec.layers.push(literalSub(xrayLayer));
     // The SAM transform numbers inline policies by their place in the list, managed policies included.
     let index = 0;
     if (spec.tracing) {
@@ -590,7 +599,7 @@ export function buildBlueprint(model: AppModel, config: Config, catalog: Catalog
         if (prefix && suffix) detail['object'] = { key: [{ wildcard: `${prefix}*${suffix}` }] };
         else if (prefix) detail['object'] = { key: [{ prefix }] };
         else if (suffix) detail['object'] = { key: [{ suffix }] };
-        bp.rules.push({ id, functionId: fn, permissionId: `${id}Permission`, targetId: `${id}LambdaTarget`, pattern: { source: ['aws.s3'], 'detail-type': types, detail } });
+        bp.rules.push({ id, functionId: fn, permissionId: `${id}Permission`, targetId: targetIdOf(id), pattern: { source: ['aws.s3'], 'detail-type': types, detail } });
         continue;
       }
       const bucket = bp.buckets.find((b) => b.resource.id === from.id);
@@ -631,7 +640,7 @@ export function buildBlueprint(model: AppModel, config: Config, catalog: Catalog
       const id = `${fn}${eventKey(ctx, c, `${from.logicalId}Rule`)}`;
       const dlq = named(c.options['dlq']);
       bp.rules.push({
-        id, functionId: fn, permissionId: `${id}Permission`, targetId: `${id}LambdaTarget`, pattern: eventPattern(c.filters),
+        id, functionId: fn, permissionId: `${id}Permission`, targetId: targetIdOf(id), pattern: eventPattern(c.filters),
         ...(from.settings['external'] !== 'default' ? { busName: ctx.refSub(from) } : {}),
         ...(typeof c.options['retries'] === 'number' ? { retries: c.options['retries'] } : {}),
         ...(dlq ? { dlqArn: ctx.arnSub(dlq) } : {}),
@@ -641,21 +650,23 @@ export function buildBlueprint(model: AppModel, config: Config, catalog: Catalog
       const expression = from.settings['expression'];
       if (typeof expression !== 'string') {
         parameter(`${from.logicalId}Expression`, 'rate(1 day)');
-        bp.rules.push({ id, functionId: fn, permissionId: `${id}Permission`, targetId: `${id}LambdaTarget`, scheduleExpression: `\${${from.logicalId}Expression}` });
+        bp.rules.push({ id, functionId: fn, permissionId: `${id}Permission`, targetId: targetIdOf(id), scheduleExpression: `\${${from.logicalId}Expression}` });
       } else if (typeof from.settings['timezone'] === 'string') {
         bp.schedulers.push({ id, roleId: `${id}Role`, policyName: `${id}LambdaPolicy`, functionId: fn, expression, timezone: from.settings['timezone'] });
       } else {
-        bp.rules.push({ id, functionId: fn, permissionId: `${id}Permission`, targetId: `${id}LambdaTarget`, scheduleExpression: expression });
+        bp.rules.push({ id, functionId: fn, permissionId: `${id}Permission`, targetId: targetIdOf(id), scheduleExpression: literalSub(expression) });
       }
     }
   }
   carryServices(bp, ctx, (emit) => (emit?.[carry] ?? (cloudFormation ? 'cloudformation' : undefined)) === 'cloudformation', (fn, name, value) => env(fn, name, value), parameter, leftOut, target);
+  // Alarms are plain CloudFormation, which an output that can hold it takes as it is.
+  if (cloudFormation || carry === 'cdk') for (const a of configuredAlarms(model, catalog, config)) bp.cloudFormation[a.logicalId] ??= a.body;
   return bp;
 }
 
 /** `{ Ref: X }`, `{ 'Fn::GetAtt': [X, 'Arn'] }` or `{ 'Fn::Sub': text }` as an `Fn::Sub` string; undefined for anything else. */
 export function cfnToSub(value: unknown): Sub | undefined {
-  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return String(value).replace(/\$\{/g, '${!');
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return literalSub(String(value));
   if (!isPlainObject(value) || Object.keys(value).length !== 1) return undefined;
   if (typeof value['Ref'] === 'string') return `\${${value['Ref']}}`;
   if (typeof value['Fn::Sub'] === 'string') return value['Fn::Sub'];

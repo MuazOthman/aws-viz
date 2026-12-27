@@ -17,7 +17,7 @@ import { toCamelCase } from '../../names.js';
 import { isPlainObject } from '../../util.js';
 import { CDK_DEPENDENCIES, CDK_DEV_DEPENDENCIES } from '../versions.js';
 import {
-  Blueprint, buildBlueprint, cfnToSub, KeySpec, parseSub, RuleSpec, StatementSpec, Sub, SubRef, Unsupported, ENVIRONMENT_DEFAULT,
+  Blueprint, buildBlueprint, cfnToSub, KeySpec, parseSub, RuleSpec, StatementSpec, Sub, SubRef, Unsupported,
 } from './blueprint.js';
 import { commentText, Raw, raw, ts, tsString, tsTemplateText } from './code.js';
 
@@ -418,7 +418,10 @@ function writeStack(bp: Blueprint, options: CdkOptions): string {
         )});`,
       );
     } else {
-      w.add(`${I}${field} = new lambda.Function(this, ${tsString(f.id)}, ${ts({ code: raw(`lambda.Code.fromAsset(path.join(__dirname, ${tsString(up + f.code.folder)}))`), handler: f.code.handler, ...common }, I)});`);
+      const folder = `path.join(__dirname, ${tsString(up + f.code.folder)})`;
+      // Python packages listed in requirements.txt have to be installed; a folder is otherwise uploaded as it is.
+      const code = f.runtimeFamily === 'PYTHON' ? `pythonCode(${folder}, ${tsString(f.runtime)}, ${tsString(f.architecture ?? 'x86_64')})` : `lambda.Code.fromAsset(${folder})`;
+      w.add(`${I}${field} = new lambda.Function(this, ${tsString(f.id)}, ${ts({ code: raw(code), handler: f.code.handler, ...common }, I)});`);
     }
     w.add(keep(field, f.id));
     if (f.tracing || f.layers.length > 0) {
@@ -664,7 +667,9 @@ function writeStack(bp: Blueprint, options: CdkOptions): string {
     sqs: 'aws-cdk-lib/aws-sqs',
   };
   const text = w.body.join('\n');
+  const python = /\bpythonCode\(/.test(text);
   let out = HEADER;
+  if (python) out += "import { spawnSync } from 'child_process';\nimport * as fs from 'fs';\n";
   if (/\bpath\.join\(/.test(text)) out += "import * as path from 'path';\n";
   out += "import * as cdk from 'aws-cdk-lib';\n";
   for (const name of Object.keys(MODULES).sort()) if (w.modules.has(name)) out += `import * as ${name} from '${MODULES[name]}';\n`;
@@ -674,7 +679,7 @@ export interface GeneratedStackProps extends cdk.StackProps {
   /**
    * The environment name, as the EnvironmentName parameter of the SAM output. It can also be given as the
    * context value 'environmentName'. When neither is set, the stack keeps a template parameter
-   * 'EnvironmentName' that defaults to '${ENVIRONMENT_DEFAULT}', so a stack that was deployed with SAM keeps its value.
+   * 'EnvironmentName' that defaults to '${bp.defaultEnvironment}', so a stack that was deployed with SAM keeps its value.
    */
   readonly environmentName?: string;
 }
@@ -694,7 +699,7 @@ function keepChildLogicalId(scope: IConstruct, type: string, logicalId: string):
   if (found.length !== 1) throw new Error(\`Expected one \${type} under \${scope.node.path}, found \${found.length}.\`);
   found[0].overrideLogicalId(logicalId);
 }
-
+${python ? PYTHON_CODE : ''}
 /**
  * Everything in the diagram. Extend this class in lib/app-stack.ts; every resource is a property.
  */
@@ -706,13 +711,46 @@ ${w.fields.join('\n')}${w.fields.length > 0 ? '\n' : ''}
     const environmentName: string | undefined = props.environmentName ?? this.node.tryGetContext('environmentName');
     this.environmentName =
       environmentName ??
-      new cdk.CfnParameter(this, 'EnvironmentName', { type: 'String', description: 'The Environment Name', default: ${tsString(ENVIRONMENT_DEFAULT)} }).valueAsString;
+      new cdk.CfnParameter(this, 'EnvironmentName', { type: 'String', description: 'The Environment Name', default: ${tsString(bp.defaultEnvironment)} }).valueAsString;
 ${text}
   }
 }
 `;
   return out;
 }
+
+/** Part of the generated stack when a function is written in Python. */
+const PYTHON_CODE = `
+/**
+ * The code of a Python function: its folder, with the packages of its requirements.txt installed, as \`sam build\`
+ * does. The packages are the ones for Lambda, not for this computer. pip installs them when it can; a package that
+ * has to be compiled is installed in a container, for which Docker must be running.
+ */
+function pythonCode(folder: string, runtime: string, architecture: string): lambda.Code {
+  const file = path.join(folder, 'requirements.txt');
+  if (!fs.existsSync(file) || !/^\\s*[^\\s#]/m.test(fs.readFileSync(file, 'utf-8'))) return lambda.Code.fromAsset(folder);
+  const machine = architecture === 'arm64' ? 'aarch64' : 'x86_64';
+  const version = runtime.replace(/^python/, '');
+  // Lambda runs Python 3.12 and later on Amazon Linux 2023, which takes packages for a newer Linux too.
+  const platforms = [...(Number(version.split('.')[1]) >= 12 ? ['manylinux_2_28'] : []), 'manylinux_2_17', 'manylinux2014'].flatMap((p) => ['--platform', \`\${p}_\${machine}\`]);
+  return lambda.Code.fromAsset(folder, {
+    bundling: {
+      image: new lambda.Runtime(runtime, lambda.RuntimeFamily.PYTHON).bundlingImage,
+      platform: architecture === 'arm64' ? 'linux/arm64' : 'linux/amd64',
+      command: ['bash', '-c', 'pip install -r requirements.txt -t /asset-output && cp -R . /asset-output'],
+      local: {
+        tryBundle(output: string): boolean {
+          const pip = ['-m', 'pip', 'install', '--quiet', '--disable-pip-version-check', '--requirement', 'requirements.txt', '--target', output, '--python-version', version, '--implementation', 'cp', '--only-binary=:all:', ...platforms];
+          const python = process.platform === 'win32' ? 'python' : 'python3';
+          if (spawnSync(python, pip, { cwd: folder, stdio: ['ignore', 'inherit', 'inherit'] }).status !== 0) return false;
+          fs.cpSync(folder, output, { recursive: true });
+          return true;
+        },
+      },
+    },
+  });
+}
+`;
 
 /** `GET /orders/{id}` becomes `getOrdersIdRoute`. */
 function routeProperty(method: string, path: string): string {

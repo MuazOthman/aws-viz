@@ -53,9 +53,12 @@ export const deploy: Command = {
       return exitCodeFor(p) !== EXIT.ok ? exitCodeFor(p) : EXIT.pending;
     }
 
+    // `sam build` looks for esbuild on the PATH, and it is in the project's packages.
+    const pathName = Object.keys(ctx.env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
+    const env = { ...ctx.env, [pathName]: [ctx.env[pathName], path.join(ctx.cwd, 'node_modules', '.bin')].filter(Boolean).join(path.delimiter) };
     const run = (cmd: string, args: string[], capture = false) => {
       ctx.out(`$ ${cmd} ${args.join(' ')}\n`);
-      return runTool(cmd, args, { cwd: ctx.cwd, env: ctx.env, capture });
+      return runTool(cmd, args, { cwd: ctx.cwd, env, capture });
     };
     const build = run('sam', ['build', '--template', config.template]);
     if (build.missing) {

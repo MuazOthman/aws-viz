@@ -2,6 +2,7 @@ import { emitPython, quote } from '../contracts/schema.js';
 import { PYTHON_RUNTIME } from '../emit/versions.js';
 import { toSnakeCase } from '../names.js';
 import { compareStrings } from '../util.js';
+import { commentSafe } from './describe.js';
 import { defineLanguage, FunctionDescription, HandlerOutput } from './types.js';
 
 const CONTRACT_HEADER = '# Rewritten by aws-viz on every run. Do not edit: change the schema files instead.\n';
@@ -29,7 +30,7 @@ function emit({ fn, dir, triggers, targets, sockets, sampleEvent }: FunctionDesc
   h += `import aws_viz_generated as generated  # noqa: F401\n\n\n`;
   h += `def handler(event: dict[str, Any], context: Any) -> ${ret ? 'dict[str, Any]' : 'None'}:\n`;
   if (triggers.length > 0) h += `    """Invoked by ${triggers.map((t) => t.what).join('; ')}."""\n`;
-  for (const t of targets) h += `    # ${t.sdk!.pyHint(t.r.label, toSnakeCase(t.envName), t.c).replace(/\benv\./g, 'generated.env.').replace(/^('[^']*': )/, '$1generated.')}\n`;
+  for (const t of targets) h += `    # ${commentSafe(t.sdk!.pyHint(t.r.label, toSnakeCase(t.envName), t.c)).replace(/\benv\./g, 'generated.env.').replace(/^('[^']*': )/, '$1generated.')}\n`;
   h += `    print(json.dumps(event))\n`;
   h += ret ? `    return ${ret.replace(/'/g, '"')}\n` : `    return None\n`;
   out.scaffolds[`${dir}/handler.py`] = h;
@@ -53,9 +54,9 @@ export const python = defineLanguage({
     return { sam: { codeUri: `${dir}/`, handler: 'handler.handler' }, code: { folder: dir, handler: 'handler.handler' } };
   },
   emit,
-  finish(_functions, out) {
+  finish(_functions, out, { config }) {
     // Every handler folder has a test_handler.py, so pytest must not import them by bare module name.
-    out.scaffolds['pytest.ini'] = '[pytest]\naddopts = --import-mode=importlib\ntestpaths = src\n';
+    out.scaffolds['pytest.ini'] = '[pytest]\naddopts = --import-mode=importlib\ntestpaths = ' + (config.handlers.directory.split('/')[0] || '.') + '\n';
     out.optional.push('pytest.ini');
   },
   // Python functions are packaged one folder each, so each gets the types it uses in its own folder.

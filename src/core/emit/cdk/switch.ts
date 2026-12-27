@@ -12,6 +12,9 @@
 import { createOnlyChanges, STATEFUL_TYPES } from '../../data-loss.js';
 import { isPlainObject } from '../../util.js';
 
+/** Deleting one of these deletes everything in it, and the template that names it does not say what that is. */
+const NESTED_STACK = 'AWS::CloudFormation::Stack';
+
 type Json = Record<string, unknown>;
 
 export interface SwitchResource {
@@ -62,7 +65,7 @@ export interface SwitchOptions {
  * diagram, and says what CloudFormation would delete or replace if the second were deployed over the first.
  */
 export function checkSwitch(samTemplateTransformed: unknown, cdkTemplate: unknown, options: SwitchOptions = {}): SwitchReport {
-  const blocking = new Set([...STATEFUL_TYPES, ...(options.statefulTypes ?? [])]);
+  const blocking = new Set([...STATEFUL_TYPES, NESTED_STACK, ...(options.statefulTypes ?? [])]);
   const before = resourcesOf(samTemplateTransformed);
   const after = resourcesOf(cdkTemplate);
   const report: SwitchReport = { replaced: [], added: [], kept: [], risks: [], blocked: false, message: '' };
@@ -91,6 +94,7 @@ export function checkSwitch(samTemplateTransformed: unknown, cdkTemplate: unknow
       continue;
     }
     report.kept.push(id);
+    if (type === NESTED_STACK) report.risks.push(`${id} is a nested stack in both templates. What is in it is not compared.`);
     if (stateful && old['DeletionPolicy'] === 'Retain' && now['DeletionPolicy'] !== 'Retain') {
       report.risks.push(`${id} (${type}) is kept on deletion in the SAM template but not in the CDK template.`);
     }
@@ -114,6 +118,12 @@ export function checkSwitch(samTemplateTransformed: unknown, cdkTemplate: unknow
       `Switching to CDK would replace ${stateful.length === 1 ? 'a resource that holds data' : `${stateful.length} resources that hold data`}: ` +
       stateful.map((r) => `${r.logicalId} (${r.type}; ${r.reason === 'type-changed' ? `becomes ${r.newType}` : r.reason})`).join(', ') +
       '. CloudFormation would delete them, and their contents with them unless they are retained, in which case the stack would lose track of them. Nothing was changed.';
+    const nested = stateful.filter((r) => r.type === NESTED_STACK).map((r) => r.logicalId);
+    if (nested.length > 0) {
+      report.message +=
+        ` ${nested.join(', ')} ${nested.length === 1 ? 'is a nested stack' : 'are nested stacks'}. The CDK app has one stack, so everything in ${nested.length === 1 ? 'it' : 'them'} is created again, empty, ` +
+        `and the old resources are deleted. What a nested stack holds can't be seen in this template, so it counts as holding data.`;
+    }
   } else if (report.replaced.length > 0) {
     report.message =
       `Switching to CDK keeps every resource that holds data. ${report.replaced.length === 1 ? 'One resource that holds none is' : `${report.replaced.length} resources that hold none are`} deleted or created again: ` +

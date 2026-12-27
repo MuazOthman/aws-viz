@@ -14,7 +14,7 @@ export const NODE_MAJOR = 26;
 export const AWS_SDK_VERSION = '^3.1197.0';
 
 const NODE_TYPES = '^26.0.0';
-const ESBUILD = '^0.28.2';
+export const ESBUILD = '^0.28.2';
 const TYPESCRIPT = '^7.1.2';
 
 /** devDependencies of a project with TypeScript handlers. */
@@ -40,6 +40,7 @@ export const TERRAFORM_AWS_PROVIDER = '>= 6.58';
 export const WORKFLOW_ACTIONS = {
   checkout: 'actions/checkout@v7',
   setupNode: 'actions/setup-node@v7',
+  setupPython: 'actions/setup-python@v7',
   uploadArtifact: 'actions/upload-artifact@v7',
   downloadArtifact: 'actions/download-artifact@v8',
   setupSam: 'aws-actions/setup-sam@v3',

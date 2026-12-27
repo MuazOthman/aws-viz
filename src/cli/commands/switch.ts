@@ -109,7 +109,8 @@ export function switchCommands(deps: { run?: CommandRunner } = {}): Command[] {
     help:
       'Compares the template your stack runs on now (after the SAM transform) with the template CDK synthesises\n' +
       'for the same diagram, and lists what CloudFormation would keep, replace and add. If a resource that holds\n' +
-      'data (a table, a bucket, a queue, ...) would be replaced, it stops and changes nothing. Otherwise, after you\n' +
+      'data (a table, a bucket, a queue, ...) would be replaced, it stops and changes nothing. A nested stack counts as\n' +
+      'holding data, because its own template is not read. Otherwise, after you\n' +
       `confirm, it sets "target": "cdk" in ${CONFIG_FILE_NAME}. Nothing in AWS is changed: with --stack, the template\n` +
       'is read with your own AWS CLI and profile (cloudformation:GetTemplate).',
     flags: {
@@ -256,11 +257,16 @@ export function switchCommands(deps: { run?: CommandRunner } = {}): Command[] {
       }
       if (report.blocked) {
         result(false);
+        const nested = report.replaced.filter((r) => r.stateful && r.type === 'AWS::CloudFormation::Stack');
         ctx.err(
           (json ? `${report.message}\n` : '') +
             `The switch was stopped, and ${CONFIG_FILE_NAME} was not changed.\n` +
             'To go on, make the CDK template keep the logical ID, the type and the listed properties of every resource marked HOLDS DATA ' +
-            "(in lib/app-stack.ts, 'overrideLogicalId' sets a logical ID), synthesise again, and run this check again.\n",
+            "(in lib/app-stack.ts, 'overrideLogicalId' sets a logical ID), synthesise again, and run this check again.\n" +
+            (nested.length > 0
+              ? `A nested stack (${nested.map((r) => r.logicalId).join(', ')}) can't be kept that way. Look at what is in it: ` +
+                `aws cloudformation list-stack-resources --stack-name <its name or ARN>. If nothing there holds data you need, or you have moved it, set "target": "cdk" in ${CONFIG_FILE_NAME} yourself.\n`
+              : ''),
         );
         return EXIT.problems;
       }

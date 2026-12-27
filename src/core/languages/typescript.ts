@@ -1,7 +1,7 @@
 import type { ModelContext } from '../kinds/registry.js';
 import { AWS_SDK_VERSION, NODE_RUNTIME, TYPESCRIPT_DEV_DEPENDENCIES } from '../emit/versions.js';
 import { uniq } from '../util.js';
-import { generatedDir, relativeImport } from './describe.js';
+import { commentSafe, generatedDir, helperFile, relativeImport } from './describe.js';
 import { defineLanguage, FunctionDescription, HandlerOutput } from './types.js';
 
 const HEADER = '// Rewritten by aws-viz on every run. Do not edit: your code belongs in the handler file.\n';
@@ -67,10 +67,12 @@ function emit({ fn, dir, triggers, targets, sockets, sampleEvent }: FunctionDesc
   let g = HEADER;
   if (lambdaTypes.length > 0) g += `import type { ${lambdaTypes.join(', ')} } from 'aws-lambda';\n`;
   for (const s of services) g += s.imports.join('\n') + '\n';
+  const runtime = `./${helperFile(ctx, 'runtime').split('/').pop()}`;
+  const websocket = helperFile(ctx, 'websocket');
   const runtimeImports = [...(targets.length + sockets.length > 0 ? ['requireEnv'] : [])];
-  if (runtimeImports.length > 0) g += `import { ${runtimeImports.join(', ')} } from './runtime';\n`;
-  if (needsS3Detail) g += `import type { S3ObjectDetail } from './runtime';\n`;
-  if (sockets.length > 0) g += `import { createBroadcaster } from './websocket';\n`;
+  if (runtimeImports.length > 0) g += `import { ${runtimeImports.join(', ')} } from '${runtime}';\n`;
+  if (needsS3Detail) g += `import type { S3ObjectDetail } from '${runtime}';\n`;
+  if (sockets.length > 0) g += `import { createBroadcaster } from './${websocket.split('/').pop()}';\n`;
   g += `\n/** What '${fn.label}' is invoked with${triggers.length ? `: ${triggers.map((t) => t.what).join('; ')}` : ''}. */\n`;
   g += `export type Event = ${eventTypes.length > 0 ? eventTypes.join(' | ') : 'unknown'};\n`;
   g += `export type Result = ${resultTypes.length > 0 ? resultTypes.join(' | ') + (resultTypes.length < triggers.length ? ' | void' : '') : 'void'};\n`;
@@ -82,7 +84,7 @@ function emit({ fn, dir, triggers, targets, sockets, sampleEvent }: FunctionDesc
   if (services.length > 0) g += '\n' + services.map((s) => s.declaration).join('\n') + '\n';
   for (const s of sockets) {
     g += `\n/** Sends a message to connections of '${s.r.label}', and reports the ones that have gone away. */\nexport const broadcastTo${s.r.logicalId} = createBroadcaster(() => env.${s.prop});\n`;
-    out.generated[`${gen}/websocket.ts`] = WEBSOCKET_HELPER;
+    out.generated[`${websocket}.ts`] = WEBSOCKET_HELPER;
     out.dependencies['@aws-sdk/client-apigatewaymanagementapi'] = AWS_SDK_VERSION;
   }
   out.generated[`${gen}/${fn.logicalId}.ts`] = g;
@@ -90,10 +92,12 @@ function emit({ fn, dir, triggers, targets, sockets, sampleEvent }: FunctionDesc
 
   const importPath = relativeImport(dir, `${gen}/${fn.logicalId}`);
   const hints = [
-    ...targets.map((t) => t.sdk!.hint(t.r.label, t.prop, t.c)),
+    ...targets.map((t) => t.sdk!.hint(t.r.label, t.prop, t.c)).map(commentSafe),
     ...sockets.map((s) => `Send to '${s.r.label}': const { stale } = await broadcastTo${s.r.logicalId}(connectionIds, JSON.stringify({ ... })); then forget the stale connection IDs.`),
   ];
-  const ret = triggers.find((t) => t.ret)?.ret;
+  const returned = triggers.find((t) => t.ret)?.ret;
+  // Some triggers want their event back. With another kind of trigger beside them, the event can be of either type.
+  const ret = returned === 'event' && eventTypes.length > 1 ? 'event as Result' : returned;
   let h = `import type { Event, Result } from '${importPath}';\n`;
   h += `\n// This file is yours: aws-viz created it once and will not change it.\n`;
   h += `// Clients, environment names and event types for this function are in ${gen}/${fn.logicalId}.ts,\n// which aws-viz keeps up to date when the diagram changes.\n`;
@@ -140,7 +144,7 @@ export const typescript = defineLanguage({
   },
   emit,
   finish(_functions, out, ctx) {
-    out.generated[`${generatedDir(ctx.config)}/runtime.ts`] = RUNTIME;
+    out.generated[`${helperFile(ctx, 'runtime')}.ts`] = RUNTIME;
     Object.assign(out.devDependencies, TYPESCRIPT_DEV_DEPENDENCIES);
     Object.assign(out.scripts, { typecheck: 'tsc --noEmit', test: 'vitest run' });
   },

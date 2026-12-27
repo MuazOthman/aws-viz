@@ -35,6 +35,7 @@ Smaller gaps inside tasks that are otherwise done:
   resources become plain boxes with a note.
 - **CDK and Terraform (T-11, X-04):** cover the original nine kinds. Anything else in the diagram is
   reported (AVZ413), not silently dropped. Stack boxes are ignored by these targets, with a warning.
+  Alarms are written for CDK; for Terraform they are reported.
 - **Simulation (X-10 to X-12):** covers the original nine kinds; other arrows are followed and marked
   "no simulation rule".
 - **Extension (W-11):** the settings editor is a pick-list and input box, not a form panel.
@@ -179,8 +180,8 @@ Bugs found and fixed while building that the plan did not list:
 | T-07 to T-10 Drift | ✔ | `src/core/drift`; AWS side stand-in only |
 | T-11 CDK output | ◐ | `src/core/emit/cdk`; original nine kinds |
 | T-12 Switch from SAM to CDK | ✔ | `aws-viz switch`; not run against a stack |
-| T-13 Alarms and dashboards | ✔ | `src/core/ops/alarms.ts`, config `alarms: true` |
-| T-14 CI pipeline templates | ✔ | `aws-viz pipeline`; GitHub only |
+| T-13 Alarms and dashboards | ✔ | `src/core/ops/alarms.ts`, config `alarms: true`; SAM and CDK |
+| T-14 CI pipeline templates | ✔ | `aws-viz pipeline`; GitHub and SAM only |
 | T-15 Cross-account and multi-region | ✘ | |
 | T-16 Freeze public formats | ◐ | |
 | T-17 Performance and large diagrams | ◐ | A 1,500-shape test, and one measurement (below); no benchmark in CI |

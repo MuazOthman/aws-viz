@@ -154,6 +154,8 @@ const COMMON = ['logicalId', 'description', 'external', 'tags', 'cost'];
     AVZ427: 'Without the old lock file, aws-viz can\'t tell a renamed shape from a new one. Set the property `logicalId` on the shape: to the name in the template if it is the same resource, or to a new name if it is not.',
     AVZ428: 'Correct `package.json`, then run the command again.',
     AVZ429: 'Remove what still refers to the resource first. A role that a function uses, for example, is not a leftover.',
+    AVZ433: 'Rename one of the shapes, or give one a different `logicalId`. If the project is only ever used where upper and lower case differ in file names (Linux), you can turn the rule off.',
+    AVZ434: 'Run `aws-viz generate` once with the new target, stop every workflow that runs SAM, and delete the template when you no longer need it. aws-viz notes in the lock file how the HTTP API is described, so deleting it does not change the API.',
     AVZ703: 'This comes from a plugin. Report the message to its author. The service is listed without a price, and is not in the total.',
   };
   const review = new Map(REVIEW_RULES.map((r) => [r.code, r]));
@@ -203,7 +205,7 @@ const COMMON = ['logicalId', 'description', 'external', 'tags', 'cost'];
       version: { const: 1, description: 'Version of this file format.' },
       diagrams: { type: 'array', items: { type: 'string' }, description: 'The diagram files, relative to this file. Defaults to every diagram in the folder.' },
       target: { anyOf: [{ enum: catalog.targets.map((t) => t.name) }, { type: 'string' }], description: 'What to generate. A plugin can add others.' },
-      template: { type: 'string', description: 'Name of the template file. Default: template.yaml.' },
+      template: { type: 'string', description: 'The template file, relative to the project folder. Default: template.yaml. In a subfolder, the paths in it are written relative to that folder, as SAM reads them.' },
       handlers: {
         type: 'object',
         additionalProperties: false,

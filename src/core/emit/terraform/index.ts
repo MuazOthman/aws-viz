@@ -14,9 +14,10 @@ import { createContext } from '../../context.js';
 import type { Catalog, ModelContext, TerraformEmitContext } from '../../kinds/registry.js';
 import { AppModel } from '../../model.js';
 import { toSnakeCase } from '../../names.js';
-import { Blueprint, buildBlueprint, ENVIRONMENT_DEFAULT, parseSub, StatementSpec, Sub, SubRef, Unsupported, UNSUPPORTED_CODE } from '../cdk/blueprint.js';
+import { shortHash } from '../../util.js';
+import { Blueprint, buildBlueprint, parseSub, StatementSpec, Sub, SubRef, Unsupported, UNSUPPORTED_CODE } from '../cdk/blueprint.js';
 import { TERRAFORM_AWS_PROVIDER, TERRAFORM_VERSION } from '../versions.js';
-import { attr, Block, block, call, Expr, expr, HclValue, hclName, hclValue, Item, nested, template, writeFile } from './hcl.js';
+import { attr, Block, block, call, Expr, expr, HclValue, hclName, hclString, hclValue, Item, nested, template, writeFile } from './hcl.js';
 
 export type { Unsupported } from '../cdk/blueprint.js';
 
@@ -69,6 +70,8 @@ class Writer {
   readonly main: Block[] = [];
   readonly iam: Block[] = [];
   readonly outputs: Block[] = [];
+  /** What `limited` was asked for. */
+  readonly limitedNames = new Set<string>();
 
   constructor(private readonly bp: Blueprint, private readonly diagnostics: Diagnostics) {}
 
@@ -96,6 +99,12 @@ class Writer {
   /** `${var.environment_name}-Orders`, for the names Terraform needs and CloudFormation invents. */
   named(suffix: string): Expr {
     return template([expr('var.environment_name'), `-${suffix}`]) as Expr;
+  }
+
+  /** As `named`, for a name AWS limits to 64 characters: a longer one is cut in `local.names`, see `build`. */
+  limited(id: string): Expr {
+    this.limitedNames.add(id);
+    return expr(`local.names[${hclString(id)}]`);
   }
 
   /** Translates a `Fn::Sub` string into a string, a reference or a template. */
@@ -175,7 +184,8 @@ function permission(w: Writer, id: string, functionId: string, principal: string
   const name = w.name(id);
   w.main.push(
     block('resource', ['aws_lambda_permission', name], [
-      ...attr('statement_id', id),
+      // A statement ID can be 100 characters long.
+      ...attr('statement_id', id.length > 100 ? `${id.slice(0, 91)}-${shortHash(id, 8)}` : id),
       ...attr('action', 'lambda:InvokeFunction'),
       ...attr('function_name', expr(`${w.address(functionId)}.function_name`)),
       ...attr('principal', principal),
@@ -197,7 +207,7 @@ function build(bp: Blueprint, diagnostics: Diagnostics, ctx: ModelContext): { ma
 
   // ---- variables --------------------------------------------------------------------------------
   const variables: Block[] = [
-    block('variable', ['environment_name'], [...attr('description', 'The Environment Name'), ...attr('type', expr('string')), ...attr('default', ENVIRONMENT_DEFAULT)]),
+    block('variable', ['environment_name'], [...attr('description', 'The Environment Name'), ...attr('type', expr('string')), ...attr('default', bp.defaultEnvironment)]),
   ];
   w.variables.set('EnvironmentName', 'environment_name');
   for (const p of bp.parameters) {
@@ -373,7 +383,8 @@ function build(bp: Blueprint, diagnostics: Diagnostics, ctx: ModelContext): { ma
   for (const f of bp.functions) {
     w.register(f.id, 'function', 'aws_lambda_function');
     w.register(f.roleId, 'role', 'aws_iam_role');
-    w.functionNames.set(f.id, [expr('var.environment_name'), `-${f.id}`]);
+    // Written out while the environment name has at least 20 characters left; the others are cut when they must be.
+    w.functionNames.set(f.id, f.id.length > 43 ? [w.limited(f.id)] : [expr('var.environment_name'), `-${f.id}`]);
   }
 
   // ---- services that write their own HCL (before functions, which refer to them) ----------------
@@ -547,8 +558,7 @@ function build(bp: Blueprint, diagnostics: Diagnostics, ctx: ModelContext): { ma
     const busName = r.busName !== undefined ? w.sub(r.busName) : undefined;
     w.main.push(
       block('resource', ['aws_cloudwatch_event_rule', name], [
-        // A rule name can be 64 characters long.
-        ...attr('name', call('substr', w.named(r.id), 0, 64)),
+        ...attr('name', w.limited(r.id)),
         ...attr('event_bus_name', busName),
         ...attr('schedule_expression', r.scheduleExpression !== undefined ? w.sub(r.scheduleExpression) : undefined),
         ...attr('event_pattern', r.pattern ? json(w.data(r.pattern)) : undefined),
@@ -584,7 +594,7 @@ function build(bp: Blueprint, diagnostics: Diagnostics, ctx: ModelContext): { ma
     );
     w.main.push(
       block('resource', ['aws_scheduler_schedule', w.name(s.id)], [
-        ...attr('name', call('substr', w.named(s.id), 0, 64)),
+        ...attr('name', w.limited(s.id)),
         ...attr('schedule_expression', s.expression),
         ...attr('schedule_expression_timezone', s.timezone),
         ...nested('flexible_time_window', attr('mode', 'OFF')),
@@ -654,6 +664,14 @@ function build(bp: Blueprint, diagnostics: Diagnostics, ctx: ModelContext): { ma
   // ---- outputs of the diagram -------------------------------------------------------------------
   for (const o of bp.outputs) output(toSnakeCase(o.name), w.sub(o.value), o.description);
 
+  if (w.limitedNames.size > 0) {
+    // The names differ at the end, which is what cutting them loses, so a hash of the full name takes its place.
+    const full = '"${var.environment_name}-${id}"';
+    const cut = '"${substr("${var.environment_name}-${id}", 0, 55)}-${substr(sha1("${var.environment_name}-${id}"), 0, 8)}"';
+    const names = `{\n  for id in ${hclValue([...w.limitedNames].sort(), '  ')} :\n  id => length(${full}) <= 64 ? ${full} : ${cut}\n}`;
+    w.main.unshift(block('locals', [], attr('names', expr(names)), 'Names AWS limits to 64 characters. A longer one is cut and ends in a hash of the full name, so that no two are the same.'));
+  }
+
   const data = [...w.pseudo].sort().map((address) => block('data', address.split('.').slice(1), []));
   const versions = [
     block('terraform', [], [
@@ -696,7 +714,7 @@ function mainScaffold(bp: Blueprint): string {
   return writeFile(
     ['Created once by aws-viz; this file is yours.', '', 'Everything in the diagram. Its outputs, such as the names and ARNs of every resource, are in generated/outputs.tf.'],
     [
-      block('variable', ['environment_name'], [...attr('description', 'The Environment Name'), ...attr('type', expr('string')), ...attr('default', ENVIRONMENT_DEFAULT)]),
+      block('variable', ['environment_name'], [...attr('description', 'The Environment Name'), ...attr('type', expr('string')), ...attr('default', bp.defaultEnvironment)]),
       block('module', ['app'], [
         ...attr('source', './generated'),
         ...attr('environment_name', expr('var.environment_name')),
@@ -710,32 +728,38 @@ function mainScaffold(bp: Blueprint): string {
 function buildScaffold(config: Config, catalog: Catalog): string {
   const others = catalog.languages.flatMap((l) => (l.package ? [{ title: l.title, ...l.package }] : []));
   const dir = config.handlers.directory.replace(/[\r\n]+/g, ' ');
+  // A project from aws-viz 0.0.x keeps its webpack build, which writes build/<Name>/<Name>.js for every function.
+  const webpack = config.build === 'webpack';
   return `#!/usr/bin/env bash
 # Created once by aws-viz; this file is yours.
 #
 # Terraform does not build code. This script does: it packages every function in ${dir}/
 # into dist/<Name>.zip, which is where infra/generated/main.tf looks for it.
 #
-#   TypeScript (${dir}/<Name>/<Name>.ts): bundled with esbuild into index.js, so the handler is index.Handler.
+#   TypeScript (${dir}/<Name>/<Name>.ts): ${webpack ? 'bundled with webpack into build/<Name>/, so the handler is <Name>.Handler.' : 'bundled with esbuild into index.js, so the handler is index.Handler.'}
 #   Python     (${dir}/<Name>/handler.py): the folder as it is, plus requirements.txt if there is one.
 ${others.map((l) => `#   ${l.title.padEnd(10)} (${dir}/<Name>/${l.detect}): ${l.doc}\n`).join('')}#
 # Run it before 'terraform apply' (or 'tofu apply') whenever the code changes:
 #
 #   bash infra/build.sh && terraform -chdir=infra apply
 #
-# Needs: zip, and for TypeScript the esbuild package (npm install).
+# Needs: zip, and for TypeScript the ${webpack ? 'webpack' : 'esbuild'} package (npm install).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 HANDLERS='${dir.replace(/'/g, "'\\''")}'
 rm -rf dist
 mkdir -p dist
-
+${webpack ? '\n# Builds every TypeScript function at once.\nif [ -f webpack.config.ts ] || [ -f webpack.config.js ]; then\n  npx --no-install webpack\nfi\n' : ''}
 for dir in "$HANDLERS"/*/; do
   name="$(basename "$dir")"
   if [ -f "$dir$name.ts" ]; then
-    npx --no-install esbuild "$dir$name.ts" --bundle --platform=node --target=es2022 --sourcemap \\
-      '--external:@aws-sdk/*' --outfile="dist/$name/index.js" --log-level=warning
+${
+    webpack
+      ? '    cp -R "build/$name" "dist/$name"'
+      : `    npx --no-install esbuild "$dir$name.ts" --bundle --platform=node --target=es2022 --sourcemap \\
+      '--external:@aws-sdk/*' --outfile="dist/$name/index.js" --log-level=warning`
+  }
   elif [ -f "\${dir}handler.py" ]; then
     mkdir -p "dist/$name"
     cp -R "$dir". "dist/$name/"

@@ -71,6 +71,8 @@ export const CODES: Record<string, { severity: Severity; meaning: string }> = {
   AVZ427: { severity: 'error', meaning: 'A shape may be a resource that is in the template under another name' },
   AVZ428: { severity: 'warning', meaning: 'package.json could not be read, so nothing was added to it' },
   AVZ429: { severity: 'error', meaning: 'A resource to be pruned is still used' },
+  AVZ433: { severity: 'error', meaning: 'Two generated files have names that differ only in upper and lower case' },
+  AVZ434: { severity: 'warning', meaning: 'SAM template is left over from before the target changed' },
   AVZ501: { severity: 'warning', meaning: 'Permission uses a wildcard' },
   AVZ502: { severity: 'warning', meaning: 'Bucket is public' },
   AVZ503: { severity: 'info', meaning: "API route has no authoriser and isn't marked public" },

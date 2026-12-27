@@ -4,7 +4,7 @@ import { Diagnostics } from '../diagnostics.js';
 import type { Catalog } from '../kinds/registry.js';
 import { DEFAULT_MEMORY, DEFAULT_TIMEOUT, defaultRuntimeOf, FUNCTION } from '../kinds/aws/helpers.js';
 import { AppModel } from '../model.js';
-import { alarmResources } from '../ops/alarms.js';
+import { configuredAlarms } from '../ops/alarms.js';
 import { flattenSettings, validateSettings } from '../settings.js';
 import { clone, isPlainObject } from '../util.js';
 import { Template, TemplateBuilder } from './template.js';
@@ -57,12 +57,9 @@ export function emitSam(model: AppModel, config: Config, catalog: Catalog, diagn
     rule?.emit?.sam?.(c, ctx);
   }
   for (const c of model.containers) catalog.kind(c.kind)?.emitContainer?.sam?.(c, ctx);
-  if (config.alarms) {
-    const options = { ...(typeof defaults['timeout'] === 'number' ? { defaultTimeout: defaults['timeout'] } : {}), ...(config.alarmTopic ? { topicArn: config.alarmTopic } : {}) };
-    for (const a of alarmResources(model, catalog, options)) {
-      if (a.ownerId !== undefined) t.resource(a.ownerId, a.logicalId, a.body);
-      else t.merge(['Resources', a.logicalId], a.body);
-    }
+  for (const a of configuredAlarms(model, catalog, config)) {
+    if (a.ownerId !== undefined) t.resource(a.ownerId, a.logicalId, a.body);
+    else t.merge(['Resources', a.logicalId], a.body);
   }
   for (const [logicalId, ...ids] of t.clashes) {
     // One would be written over the other, and what refers to either would get the wrong one.

@@ -99,6 +99,12 @@ profile.
 Unless `samconfig.toml` or arguments after `--` say otherwise, `sam deploy` gets `--resolve-s3` (SAM keeps
 your code in a bucket it manages) and `--capabilities CAPABILITY_IAM` (your functions need roles).
 
+`npx @muazothman/aws-viz pipeline` writes a GitHub Actions workflow that does the same on every push. It fits the project
+as it is now: write it again (delete the file first) after you add functions in another language, or stack boxes.
+
+If `sam build` by itself says `Cannot find esbuild`, your project has `esbuild` under `devDependencies`, which
+SAM does not install. Move it to `dependencies`, or use `npm run build`.
+
 ## 5. Keep it true
 
 Add this to your CI. It fails when someone changes the diagram without regenerating, or edits a file in

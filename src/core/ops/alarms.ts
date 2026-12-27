@@ -1,8 +1,9 @@
 /** CloudWatch alarms and one dashboard for a model, as CloudFormation resources (data, not YAML). */
+import type { Config } from '../config.js';
 import type { Catalog } from '../kinds/registry.js';
 import { deadLetterQueues, DEFAULT_TIMEOUT, FUNCTION, QUEUE } from '../kinds/aws/helpers.js';
 import type { AppModel, Resource } from '../model.js';
-import { parseDuration } from '../settings.js';
+import { flattenSettings, parseDuration, validateSettings } from '../settings.js';
 import { compareStrings, isPlainObject } from '../util.js';
 
 export interface AlarmOptions {
@@ -32,6 +33,13 @@ export const ALARM_SETTINGS = {
 } as const;
 
 export const ALARM_DEFAULTS = { errors: 1, throttles: 1, durationShare: 0.8, ageSeconds: 600, dlqMessages: 0, periodSeconds: 300 } as const;
+
+/** The alarms a project asks for in its config, with its defaults. None when `alarms` is off. */
+export function configuredAlarms(model: AppModel, catalog: Catalog, config: Config): AlarmResource[] {
+  if (!config.alarms) return [];
+  const timeout = validateSettings(catalog.kind(FUNCTION)?.settings ?? {}, flattenSettings(config.defaults[FUNCTION] ?? {})).values['timeout'];
+  return alarmResources(model, catalog, { ...(typeof timeout === 'number' ? { defaultTimeout: timeout } : {}), ...(config.alarmTopic ? { topicArn: config.alarmTopic } : {}) });
+}
 
 /** CloudWatch refuses a dashboard with more widgets. */
 const MAX_WIDGETS = 500;

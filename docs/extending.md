@@ -147,6 +147,7 @@ What `ctx` offers, besides the model:
 | `ctx.template` | The finished SAM template as data |
 | `ctx.artifactOf(fn)` | Where a function's code is and how it is packaged, in any language |
 | `environments: true` on the target | Saying that you write the lookups and `Mappings` of `ctx.template`. Without it, values that differ by environment are an error |
+| `httpApi` in the result, and `ctx.httpApi` | Remembering in the lock file whether the HTTP API is written as routes or as an OpenAPI document. Changing it gives a deployed API a new address |
 | `ctx.unsupported(message, on)` | Reporting what the target leaves out |
 
 References in a blueprint are `Fn::Sub` strings such as `${Orders.Arn}`. `parseSub` splits them into parts.
@@ -162,7 +163,7 @@ A **language** has:
 | | |
 |---|---|
 | `matches(runtime)`, `defaultRuntime` | Which Lambda runtimes it runs on |
-| `artifact(fn, config)` | Where the code is: for `sam build`, and for targets that upload a finished folder or archive |
+| `artifact(fn, config)` | Where the code is: for `sam build`, and for targets that upload a finished folder or archive. Paths are relative to the project folder |
 | `emit(description, out, ctx)` | Writes the files of one function |
 | `finish(functions, out, ctx)` | Files shared by all functions, such as a solution file |
 | `contracts(...)` | Types for the event schemas a function uses |
@@ -172,6 +173,8 @@ A **language** has:
 
 `description` lists the function's `triggers` (what invokes it), `targets` (what it uses, with the name of
 the environment variable) and a sample event. It is the same for every language.
+Labels in it, and `what` of a trigger, can be pasted into a comment or a docstring as they are: they are on one line and
+can't end it. In a string literal they still need escaping.
 
 `endOfLife` maps a runtime to `{ supportEnds, creationBlocked }`: the day its support ends, and the day from
 which no new functions can be created on it. A plain date, such as `'2029-06-30'`, means that both happen on

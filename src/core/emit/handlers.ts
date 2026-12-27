@@ -3,7 +3,7 @@ import { createContext } from '../context.js';
 import { Diagnostics } from '../diagnostics.js';
 import { FUNCTION, languageOf } from '../kinds/aws/helpers.js';
 import type { Catalog } from '../kinds/registry.js';
-import { describeFunction } from '../languages/describe.js';
+import { describeFunction, generatedDir } from '../languages/describe.js';
 import type { FunctionDescription, HandlerOutput } from '../languages/types.js';
 import { AppModel } from '../model.js';
 
@@ -27,15 +27,19 @@ export function emitHandlers(model: AppModel, config: Config, catalog: Catalog, 
 }
 
 /** Files `init` creates when they are missing. They are yours afterwards. */
-export const PROJECT_FILES: Record<string, string> = {
-  'tsconfig.json':
-    JSON.stringify(
+export function projectFiles(config: Config): { 'tsconfig.json': string; '.gitignore': string } {
+  // `src` covers the handlers and the code generated beside them, unless the config puts them elsewhere.
+  const directory = config.handlers.directory;
+  const include = /^(\.\/)?src(\/|$)/.test(directory) && !/^(\.\/)?src$/.test(directory) ? ['src'] : [directory || '.', generatedDir(config)];
+  return {
+    'tsconfig.json': JSON.stringify(
       {
         compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler', strict: true, noEmit: true, esModuleInterop: true, resolveJsonModule: true, skipLibCheck: true, types: ['node'] },
-        include: ['src'],
+        include,
       },
       null,
       2,
     ) + '\n',
-  '.gitignore': 'node_modules/\n.aws-sam/\ndist/\nbuild/\ncoverage/\n*.log\n.env\n__pycache__/\n',
-};
+    '.gitignore': 'node_modules/\n.aws-sam/\ndist/\nbuild/\ncoverage/\n*.log\n.env\n__pycache__/\n',
+  };
+}

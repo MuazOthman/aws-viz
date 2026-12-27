@@ -36,6 +36,8 @@ export interface LockFile {
     build: 'esbuild' | 'webpack';
     /** The target of the last run, if it writes files of its own instead of editing the SAM template. */
     target?: string;
+    /** How the CDK app describes the HTTP API. Changing it would give a deployed API a new address. */
+    httpApi?: 'routes' | 'openapi';
   };
   resources: Record<string, LockResource>;
   /** Missing if there are no such boxes, and in files written before boxes were recorded. */
@@ -98,6 +100,8 @@ export function parseLock(text: string | undefined, diagnostics?: Diagnostics): 
   if (Array.isArray(raw['diagrams'])) lock.diagrams = raw['diagrams'].filter((d): d is string => typeof d === 'string').map(normalisePath);
   if (isPlainObject(raw['project']) && raw['project']['build'] === 'webpack') lock.project.build = 'webpack';
   if (isPlainObject(raw['project']) && typeof raw['project']['target'] === 'string') lock.project.target = raw['project']['target'];
+  const httpApi = isPlainObject(raw['project']) ? raw['project']['httpApi'] : undefined;
+  if (httpApi === 'routes' || httpApi === 'openapi') lock.project.httpApi = httpApi;
   if (isPlainObject(raw['resources'])) {
     for (const [id, value] of Object.entries(raw['resources'])) {
       if (!isPlainObject(value) || typeof value['kind'] !== 'string' || typeof value['logicalId'] !== 'string') {
