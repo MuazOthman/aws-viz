@@ -29,7 +29,7 @@ function short(v: unknown): string {
 
 function describeDetail(d: ValueChange): string {
   const path = pathOf(d.path);
-  const name = path.slice(path[0] === 'Resources' ? 2 : 0).filter((p) => p !== 'Properties').join('.');
+  const name = path.slice(path[0] === 'Resources' ? 2 : 0).filter((p) => p !== 'Properties').join('.') || 'whole resource';
   if (d.note === 'list item added') return `+ ${name}: ${short(d.after)}`;
   if (d.note === 'list item removed') return `- ${name}: ${short(d.before)}`;
   if (d.before === undefined) return `+ ${name}: ${short(d.after)}`;

@@ -210,7 +210,7 @@ export function detectDrift(input: DriftInput): DriftReport {
   if (template) {
     const generated = allGenerated(plan.lock);
     for (const pointer of Object.keys(generated).sort()) {
-      if (conflictPaths.has(pointer)) continue;
+      if ([...conflictPaths].some((c) => pointer === c || pointer.startsWith(`${c}/`))) continue;
       const path = pathOf(pointer);
       const wanted = generated[pointer];
       const current = getAt(template, path);

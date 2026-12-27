@@ -13,12 +13,12 @@ import { withBuiltInOutputs } from './kinds/index.js';
 import type { Catalog } from './kinds/registry.js';
 import { FUNCTION, languageOf } from './kinds/aws/helpers.js';
 import { allGenerated, emptyLock, LOCK_FILE_NAME, LockFile, parseLock, serialiseLock } from './lock.js';
-import { flattenTemplate, isSetList, mergeTemplate } from './merge.js';
+import { flattenTemplate, isSetList, keyedBy, mergeTemplate, policiesIn } from './merge.js';
 import { AppModel, ChangeSet, FileChange, Grant, ResourceChange, ValueChange } from './model.js';
 import { parseDrawio, ParsedDiagram } from './parser/drawio.js';
 import { clone, deepEqual, getAt, isPlainObject, pathOf, pointerOf, setAt, sha256, stableStringify, uniq } from './util.js';
-import { emitYaml, readYaml } from './yaml/cfn.js';
-import { applyEdits, EditError } from './yaml/edit.js';
+import { readYaml } from './yaml/cfn.js';
+import { applyEdits, EditError, emitNew } from './yaml/edit.js';
 
 export interface PlanInput {
   diagrams: Array<{ file: string; text: string }>;
@@ -246,7 +246,11 @@ export function plan(input: PlanInput): Plan {
       const path = pathOf(pointer);
       const c = getAt(currentValue, path);
       if (c === undefined) continue;
+      const key = keyedBy(path);
+      const wanted = desired[pointer];
       if (isSetList(path)) base[pointer] = Array.isArray(c) ? legacyPolicies(c, resourceNames) : [];
+      // Tags you added yourself are not ours to remove.
+      else if (key && Array.isArray(c) && Array.isArray(wanted)) base[pointer] = c.filter((x) => isPlainObject(x) && wanted.some((y) => isPlainObject(y) && y[key] === x[key]));
       else base[pointer] = c;
     }
     const known = new Set(Object.keys(isPlainObject(sam.template['Resources']) ? sam.template['Resources'] : {}));
@@ -372,7 +376,7 @@ export function plan(input: PlanInput): Plan {
   let newTemplate = templateText;
   if (merges && !templateBroken) {
     try {
-      if (templateText === undefined || templateText.trim() === '') newTemplate = emitYaml(sam.template);
+      if (templateText === undefined || templateText.trim() === '') newTemplate = emitNew(sam.template);
       else if (merge.edits.length > 0) newTemplate = applyEdits(templateText, merge.edits);
     } catch (e) {
       if (!(e instanceof EditError)) throw e;
@@ -388,6 +392,8 @@ export function plan(input: PlanInput): Plan {
   // ---- nested stacks: each has its own template file, merged the same way --------------------------
   const stackFiles: Record<string, { text: string | undefined; next: string | undefined }> = {};
   const stackBases: Record<string, Record<string, unknown>> = {};
+  /** The policies of each template now and after this run. */
+  const policies = { before: [policiesIn(currentOf(currentValue, base))], after: [policiesIn(merge.merged)] };
   for (const file of Object.keys(split.children).sort()) {
     const text = read(file);
     const parsedChild = text !== undefined ? readYaml(text) : undefined;
@@ -407,7 +413,7 @@ export function plan(input: PlanInput): Plan {
     });
     let next = text;
     if (merges) try {
-      if (text === undefined || text.trim() === '') next = emitYaml(split.children[file]);
+      if (text === undefined || text.trim() === '') next = emitNew(split.children[file]);
       else if (childMerge.edits.length > 0) next = applyEdits(text, childMerge.edits);
     } catch (e) {
       if (!(e instanceof EditError)) throw e;
@@ -418,7 +424,11 @@ export function plan(input: PlanInput): Plan {
     stackBases[file] = childMerge.newBase;
     merge.changes.push(...childMerge.changes);
     merge.conflicts.push(...childMerge.conflicts);
+    merge.notes.push(...childMerge.notes);
+    policies.before.push(policiesIn(currentOf(parsedChild?.value, lock?.stacks?.[file] ?? {})));
+    policies.after.push(policiesIn(childMerge.merged));
   }
+  if (input.adoptOnly) merge.conflicts.length = merge.notes.length = 0; // Nothing is merged: the template is recorded as it is.
   // Moving a stateful resource between stacks makes CloudFormation delete it and create an empty one.
   const previousLocation: Record<string, string> = {};
   for (const pointer of Object.keys(base)) if (pathOf(pointer)[0] === 'Resources') previousLocation[pathOf(pointer)[1]] = config.template;
@@ -491,6 +501,8 @@ export function plan(input: PlanInput): Plan {
     diagnostics.add({ code: 'AVZ402', file: c.file, message: c.message, hint: `Keep yours with --keep-mine ${c.path}, or take the diagram's with --accept-diagram ${c.path}.` });
   }
 
+  for (const n of merge.notes) diagnostics.add({ code: n.code, file: n.file, message: n.message });
+
   const changesByResource = new Map<string, ValueChange[]>();
   for (const change of merge.changes) {
     const path = pathOf(change.path);
@@ -521,11 +533,13 @@ export function plan(input: PlanInput): Plan {
 
   // ---- permissions --------------------------------------------------------------------------
   const ownerOf = (logicalId: string) => sam.owners[logicalId] ?? Object.entries(lockResources).find(([, v]) => v.logicalId === logicalId)?.[0];
-  const stackGrants = (stacks: Record<string, Record<string, unknown>> | undefined) => Object.values(stacks ?? {}).flatMap((values) => grantsFromBase(values, ownerOf));
+  const grantsOf = (values: Record<string, unknown>) => grantsFromBase(values, ownerOf);
   // A stack that is no longer drawn stays as it was when this run removes nothing.
   const stacks = { ...(input.noRemove ? lock?.stacks : {}), ...stackBases };
-  const before = [...grantsFromBase(base, ownerOf), ...stackGrants(lock?.stacks)];
-  const after = [...grantsFromBase(merge.newBase, ownerOf), ...stackGrants(stacks)];
+  const undrawn = Object.entries(lock?.stacks ?? {}).filter(([file]) => !(file in split.children)).flatMap(([, values]) => grantsOf(values));
+  // From the templates, not from the lock file: a policy you edited or wrote as a single value counts as it is.
+  const before = [...policies.before.flatMap(grantsOf), ...undrawn];
+  const after = [...policies.after.flatMap(grantsOf), ...(input.noRemove ? undrawn : [])];
   const beforeKeys = new Set(before.map(grantKey));
   const afterKeys = new Set(after.map(grantKey));
   const targetOf = new Map<string, Grant>();
