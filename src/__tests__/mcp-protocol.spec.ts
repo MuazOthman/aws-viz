@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { PassThrough } from 'stream';
+import { text } from 'stream/consumers';
 import { createServer, createTools, ERROR, handle, handleLine, INSTRUCTIONS, JsonRpcResponse, LATEST_PROTOCOL_VERSION, META, PER_REQUEST_PROTOCOL_VERSIONS, PROTOCOL_VERSIONS, runStdio, ServerContext } from '../mcp/index.js';
 
 const VERSION = '2026-07-28';
@@ -139,7 +140,8 @@ describe('both styles', () => {
     ];
     input.end(messages.map((m) => `${JSON.stringify({ jsonrpc: '2.0', ...m })}\n`).join(''));
     await served;
-    const lines = String(output.read()).trim().split('\n');
+    output.end();
+    const lines = (await text(output)).trim().split('\n');
     const replies = lines.map((l) => JSON.parse(l) as JsonRpcResponse & { result: Record<string, unknown> });
     expect(replies.map((r) => r.id)).toEqual([1, 2, 3, 4, 5, 6, 7]);
     expect(replies.map((r) => r.result?.resultType ?? r.error?.code)).toEqual(['complete', undefined, 'complete', undefined, -32022, undefined, -32601]);
