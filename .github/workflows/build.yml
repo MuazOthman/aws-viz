@@ -62,12 +62,12 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
-      - run: pip install cfn-lint
+      - run: pip install -r scripts/requirements.txt
       - run: yarn install --frozen-lockfile
       - run: yarn build
       # cfn-lint, the SAM transform with a cycle check, arrow coverage, then type-check, bundle and
       # test the generated project, for every sample diagram.
-      - run: yarn check:output
+      - run: yarn check:output --strict
       - name: Generated documentation, schema and shape library are up to date
         run: |
           node scripts/generate-docs.js --check

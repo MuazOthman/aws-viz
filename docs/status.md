@@ -50,7 +50,7 @@ Smaller gaps inside tasks that are otherwise done:
 | Random tests | Planning after applying is empty; order and position of shapes never change the output; no input makes a path outside the project; damaged files never crash the parser; random YAML edits leave untouched lines byte for byte |
 | Python projects | One sample generated with Python handlers: compiles, starter tests pass, cfn-lint clean |
 | SAM ↔ CDK (`yarn check:cdk`) | Real `cdk synth` (aws-cdk-lib 2.279). For every sample: same stateful resources with the same logical IDs, identical permissions per role, identical routes and outputs |
-| Terraform (`yarn check:terraform`) | `terraform validate` (1.17.3) and `tofu validate` (1.8.5) pass for every sample, with provider hashicorp/aws 6.75 |
+| Terraform (`yarn check:terraform`) | `terraform validate` (1.17.3) and `tofu validate` (1.13.13) pass for every sample, with provider hashicorp/aws 6.75 |
 | Import round trip | Generate → import → rebuild gives the same model for every original sample; generating again writes nothing but the lock file |
 | Playground | In Chromium: no network request after loading, hostile labels are inert, the zip equals the plan |
 | Extension | 70 tests pass against aws-viz 0.0.19 (29 skipped: they need the new engine) and 69 against this library; a headless VS Code host run passed on Linux |

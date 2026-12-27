@@ -26,7 +26,7 @@ const DOWNLOADS = {
   terraform: (v, arch) => `https://releases.hashicorp.com/terraform/${v}/terraform_${v}_linux_${arch}.zip`,
   tofu: (v, arch) => `https://github.com/opentofu/opentofu/releases/download/v${v}/tofu_${v}_linux_${arch}.zip`,
 };
-const VERSIONS = { terraform: process.env.TERRAFORM_VERSION || '1.17.3', tofu: process.env.OPENTOFU_VERSION || '1.8.5' };
+const VERSIONS = { terraform: process.env.TERRAFORM_VERSION || '1.17.3', tofu: process.env.OPENTOFU_VERSION || '1.13.13' };
 
 /** Finds a binary, or downloads it. Returns its path, or undefined with the reason printed. */
 function binary(name, download) {

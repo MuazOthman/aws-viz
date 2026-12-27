@@ -8,8 +8,9 @@
  *   5. the generated starter tests pass
  *   6. a second run changes nothing
  *
- * Usage: node scripts/check-output.js [--skip-project] [sample ...]
- * Needs `yarn build` first, and cfn-lint (pip install cfn-lint) on the PATH.
+ * Usage: node scripts/check-output.js [--strict] [--skip-project] [sample ...]
+ *   --strict   Fail if a check cannot run, instead of only saying so. CI uses it.
+ * Needs `yarn build` first, and the Python tools (pip install -r scripts/requirements.txt) on the PATH.
  */
 const fs = require('fs');
 const os = require('os');
@@ -19,6 +20,7 @@ const { spawnSync } = require('child_process');
 const root = path.join(__dirname, '..');
 const lib = require(path.join(root, 'dist'));
 const args = process.argv.slice(2);
+const strict = args.includes('--strict');
 const skipProject = args.includes('--skip-project');
 const wanted = args.filter((a) => !a.startsWith('--'));
 
@@ -204,6 +206,8 @@ function main() {
   }
   for (const s of skipped) console.log(`note: ${s}`);
   if (skipProject) console.log('note: checks 4 and 5 (type-check, bundle and starter tests of the generated project) were skipped');
+  if (strict && (skipped.size > 0 || skipProject)) failures.push('--strict: a check was skipped, see the notes above. Install what it needs with `pip install -r scripts/requirements.txt`.');
+  if (samples.length === 0) failures.push(`no sample matches ${wanted.join(', ')}`);
   if (failures.length > 0) {
     console.error(`\n${failures.length} problem${failures.length === 1 ? '' : 's'}:\n\n${failures.join('\n\n')}`);
     process.exit(1);
