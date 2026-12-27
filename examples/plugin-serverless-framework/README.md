@@ -12,9 +12,10 @@ npx aws-viz generate --plugins
 
 `serverless.yml` is yours. It reads `serverless.generated.json`, which follows the diagram.
 
-It is an example, not a complete target. It writes HTTP routes, queues, table streams, topics, fixed
-schedules, every permission, and any service that is plain CloudFormation. It reports (AVZ413) what it
-leaves out: WebSocket APIs, bucket and event bus triggers, schedules with a time zone, workflows and VPCs.
+It is an example, not a complete target. It writes functions with their tags, HTTP routes, queues, table
+streams with their failure queue, topics, fixed schedules, every permission, and any service that is plain
+CloudFormation. It reports (AVZ413) what it leaves out: WebSocket APIs, bucket and event bus triggers,
+schedules with a time zone, workflows and VPCs.
 
 `serverless.yml` asks for version 4 of the framework, which bundles TypeScript handlers itself. Version 4
 runs only after a sign-in (`serverless login`) or with a licence key, also in CI, and organisations with

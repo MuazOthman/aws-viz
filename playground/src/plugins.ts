@@ -23,9 +23,34 @@ function requireInPage(name: string): unknown {
   throw new Error(`it needs '${name}', which is not in the page. Bundle the plugin into one file, or build a playground with it (node playground/build.mjs --plugin <file>)`);
 }
 
-/** Runs the text of one plugin file: an ES module, or a CommonJS file as npm packages have. */
+/** The error of a file that was run in the wrong one of the two module formats. */
+function isWrongFormat(error: unknown, isModule: boolean): boolean {
+  return error instanceof SyntaxError || (isModule && error instanceof ReferenceError);
+}
+
+/**
+ * Runs the text of one plugin file: an ES module, or a CommonJS file as npm packages have. The extension
+ * .mjs or .cjs decides. Otherwise the text is a guess, because a line that looks like an import can be part of
+ * a string or a comment, so the other format is tried if the file can't run in the first.
+ */
 export async function loadPluginText(text: string, file: string): Promise<Plugin> {
-  const isModule = /^\s*(export\s+(default|const|\{)|import\s+[\w{*'"])/m.test(text);
+  if (/\.mjs$/i.test(file)) return run(text, file, true);
+  if (/\.cjs$/i.test(file)) return run(text, file, false);
+  const guess = /^\s*(export\s+(default|const|\{)|import\s+[\w{*'"])/m.test(text);
+  try {
+    return await run(text, file, guess);
+  } catch (error) {
+    if (!isWrongFormat(error, guess)) throw error;
+    try {
+      return await run(text, file, !guess);
+    } catch (other) {
+      // The first guess was right after all: its error is the one that says what is wrong.
+      throw isWrongFormat(other, !guess) ? error : other;
+    }
+  }
+}
+
+async function run(text: string, file: string, isModule: boolean): Promise<Plugin> {
   const engineUrl = new URL('./aws-viz.js', document.baseURI).href;
   const code = isModule
     ? text.replace(/(from\s*|import\s*)(['"])@muazothman\/aws-viz\2/g, (_all, before: string) => `${before}${JSON.stringify(engineUrl)}`)

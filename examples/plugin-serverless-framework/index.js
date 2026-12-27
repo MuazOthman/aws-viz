@@ -61,6 +61,9 @@ const target = {
         ...(f.architecture ? { architecture: f.architecture } : {}),
         ...(f.concurrency !== undefined ? { reservedConcurrency: f.concurrency } : {}),
         ...(f.description ? { description: f.description } : {}),
+        ...(f.tracing ? { tracing: 'Active' } : {}),
+        ...(f.layers.length > 0 ? { layers: f.layers.map(sub) } : {}),
+        ...(Object.keys(f.tags).length > 0 ? { tags: f.tags } : {}),
         environment: Object.fromEntries(f.env.map((e) => [e.name, sub(e.value)])),
         role: f.roleId,
         events: [],
@@ -74,7 +77,7 @@ const target = {
     for (const m of bp.mappings) {
       const common = { arn: sub(m.sourceArn), batchSize: m.batchSize, ...(m.window !== undefined ? { [m.source === 'sqs' ? 'maximumBatchingWindow' : 'batchWindow']: m.window } : {}), ...(m.reportFailures ? { functionResponseType: 'ReportBatchItemFailures' } : {}) };
       if (m.source === 'sqs') on(m.functionId, { sqs: { ...common, ...(m.maxConcurrency ? { maximumConcurrency: m.maxConcurrency } : {}) } });
-      else on(m.functionId, { stream: { type: 'dynamodb', ...common, startingPosition: m.startingPosition, bisectBatchOnFunctionError: m.bisect, ...(m.retries !== undefined ? { maximumRetryAttempts: m.retries } : {}) } });
+      else on(m.functionId, { stream: { type: 'dynamodb', ...common, startingPosition: m.startingPosition, bisectBatchOnFunctionError: m.bisect, ...(m.retries !== undefined ? { maximumRetryAttempts: m.retries } : {}), ...(m.onFailureArn ? { destinations: { onFailure: { arn: sub(m.onFailureArn), type: 'sqs' } } } : {}) } });
     }
     for (const r of bp.rules) if (r.scheduleExpression && !r.scheduleExpression.includes('${')) on(r.functionId, { schedule: r.scheduleExpression }), written.add(r.id);
     // The rest is a permission, and a resource that points at the function.
