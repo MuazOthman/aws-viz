@@ -110,7 +110,7 @@ export function describeConventions(catalog: Catalog): string {
   out.push('- The name in the template (the logical ID) is the label with spaces and punctuation removed: "Place Order" becomes `PlaceOrder`. Set the property `logicalId` to fix it.');
   out.push('- An HTTP endpoint is named by its route: `GET /items`, `POST /orders/{id}`, `ANY /{proxy+}`. One HTTP endpoint shape is one route with one function behind it.');
   out.push('- An endpoint with any other name is a WebSocket API; each of its arrows to a function is a route, labelled `$connect`, `$disconnect`, `$default` or a custom route key.');
-  out.push('- A shape with the same name and kind on another page is the same resource.');
+  out.push('- A shape with the same name and kind on another page is the same resource. Only case and extra spaces are ignored. Never copy `logicalId` to a shape with another name: that is an error (AVZ211).');
   out.push('', '## Arrows', '');
   out.push('**Direction rule: an arrow points from the thing that acts to the thing it acts on.** From the event source to the function it triggers; from a function to the table, bucket, queue, topic, bus or function it uses; from a client to the endpoint it calls. An arrow drawn the other way round is an error (AVZ301), not a guess.', '');
   out.push('Arrows must be attached to a shape at both ends (`source` and `target` set). These are all the arrows that exist:', '');

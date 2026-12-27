@@ -2,12 +2,12 @@ import type { Config } from './config.js';
 import { createContext } from './context.js';
 import { Diagnostics } from './diagnostics.js';
 import type { Catalog, ConnectionRule, KindDefinition } from './kinds/registry.js';
-import { isHttpRoute, isS3Event, isWebSocketRouteKey, parseLabel } from './labels.js';
-import type { LockFile } from './lock.js';
+import { isHttpRoute, isS3Event, isWebSocketRouteKey, parseHttpRoute, parseLabel } from './labels.js';
+import { LockFile, recordedTypes } from './lock.js';
 import { AppModel, Connection, Container, Resource, SettingSource, ShapeRef } from './model.js';
-import { normaliseLabel, toLogicalId, uniqueName } from './names.js';
+import { cleanString, labelKey, LOGICAL_ID_PATTERN, normaliseLabel, toLogicalId, uniqueName } from './names.js';
 import type { Cell, Page, ParsedDiagram } from './parser/drawio.js';
-import { validateSettings } from './settings.js';
+import { flattenSettings, validateSettings } from './settings.js';
 import { compareStrings, isPlainObject, nearest, shortHash, uniq } from './util.js';
 
 export interface BuildInput {
@@ -15,6 +15,8 @@ export interface BuildInput {
   config: Config;
   catalog: Catalog;
   lock?: LockFile;
+  /** Without a lock file: logical ID → type of what the template already has, so that those names are kept. */
+  existing?: Record<string, string>;
   diagnostics: Diagnostics;
   /** Build the model as it is in one environment (see `environments` in the config). */
   environment?: string;
@@ -62,6 +64,32 @@ function looksSecret(key: string, value: string): boolean {
   return value !== '' && !/^(arn:|\{\{resolve:|\$\{|true$|false$|\d+$)/i.test(value) && !/(Name|Arn|Id|Path|Ref)$/.test(name);
 }
 
+/** Secrets in the config would reach the template just as those on a shape would. */
+function checkConfigSecrets(config: Config, diagnostics: Diagnostics): void {
+  const check = (values: Record<string, unknown>, where: string) => {
+    for (const [k, v] of Object.entries(flattenSettings(values))) {
+      if ((typeof v !== 'string' && typeof v !== 'number') || !looksSecret(k, String(v))) continue;
+      diagnostics.add({
+        code: 'AVZ207',
+        file: 'aws-viz.config.json',
+        message: `aws-viz.config.json, ${where}: '${k}' looks like it contains a secret.`,
+        hint: 'Keep secrets out of the config. Store the value in Secrets Manager or Parameter Store and refer to it by name.',
+      });
+    }
+  };
+  for (const [kind, values] of Object.entries(config.defaults)) check(values, `defaults for ${kind}`);
+  for (const [name, environment] of Object.entries(config.environments)) {
+    for (const [kind, values] of Object.entries(environment.defaults ?? {})) check(values, `environment ${name}, defaults for ${kind}`);
+    for (const [resource, values] of Object.entries(environment.resources ?? {})) check(values, `environment ${name}, ${resource}`);
+  }
+}
+
+/** Shapes of one kind with the same key are one resource. A route is its method and path, whose case counts. */
+function identityOf(kind: string, label: string): string {
+  const route = kind === 'aws.apigateway.endpoint' ? parseHttpRoute(label) : undefined;
+  return route ? `${route.method} ${route.path}` : labelKey(label);
+}
+
 /** Builds the model from parsed diagrams, the config and the lock file. Pure: no file access. */
 export function buildModel(input: BuildInput): AppModel {
   const { diagrams, config, catalog, lock, diagnostics } = input;
@@ -75,11 +103,16 @@ export function buildModel(input: BuildInput): AppModel {
     stats: { files: diagrams.length, pages: 0, shapes: 0, arrows: 0 },
   };
 
+  /** Whether a box creates something of its own in the template, under its logical ID. */
+  const createsResources = (c: Container) => c.kind === 'stack' || catalog.kind(c.kind)?.emitContainer !== undefined;
+
   // ---- 1. Recognise every shape -------------------------------------------------------------
   const candidates = new Map<string, Candidate>();
   const cellOwner = new Map<string, string>(); // shapeKey → candidate key
   const containerCells = new Map<string, Container>(); // shapeKey → container
   const notManaged = new Map<string, string>(); // shapeKey → why
+  const explicitBoxes = new Map<string, Container>(); // logicalId property → the first box that has it
+  const boxesWithId = new Set<Container>();
   const edges: Array<{ file: string; page: Page; cell: Cell }> = [];
   const cellIndex = new Map<string, { file: string; page: Page; cell: Cell }>();
 
@@ -98,6 +131,45 @@ export function buildModel(input: BuildInput): AppModel {
         model.stats.shapes++;
         const ref = refOf(diagram.file, page, cell);
         const declared = cell.properties['aws-viz.kind'];
+        let explicitId = cell.properties['logicalId']?.trim() || undefined;
+        if (explicitId !== undefined && !LOGICAL_ID_PATTERN.test(explicitId)) {
+          diagnostics.add({
+            code: 'AVZ203',
+            message: `The logicalId '${explicitId}'${cell.label ? ` on '${firstLine(cell.label)}'` : ''} can't be used: it must start with a letter and have only letters and digits.`,
+            ...(toLogicalId(explicitId) ? { hint: `For example logicalId=${toLogicalId(explicitId)}.` } : {}),
+            shapes: [ref],
+          });
+          explicitId = undefined;
+        }
+        /** The properties of a box, without the ones that look like secrets. */
+        const boxProperties = () => {
+          const out = Object.entries(cell.properties).filter(([k, v]) => {
+            if (META_PROPERTIES.has(k) || k.startsWith('x-')) return false;
+            if (!looksSecret(k, v)) return true;
+            diagnostics.add({
+              code: 'AVZ207',
+              message: `The property '${k}' on the box '${firstLine(cell.label)}' looks like it contains a secret.`,
+              hint: 'Keep secrets out of diagrams. Store the value in Secrets Manager or Parameter Store and refer to it by name.',
+              shapes: [ref],
+            });
+            return false;
+          });
+          return Object.fromEntries(out);
+        };
+        const addBox = (c: Container) => {
+          containerCells.set(key, c);
+          if (explicitId === undefined || !createsResources(c)) return;
+          const other = explicitBoxes.get(explicitId);
+          // A VPC can be drawn on several pages. A stack box is always a stack of its own.
+          if (other && (other.kind !== c.kind || c.kind === 'stack' || labelKey(other.label) !== labelKey(c.label))) {
+            diagnostics.add({ code: 'AVZ211', message: `The boxes '${other.label}' and '${c.label}' both have logicalId=${explicitId}.`, hint: 'If one is a copy of the other, remove the property logicalId from the copy.', shapes: [other.shapes[0], ref] });
+            return;
+          }
+          explicitBoxes.set(explicitId, other ?? c);
+          boxesWithId.add(c);
+          c.logicalId = explicitId;
+          if (c.kind === 'stack') c.stackId = explicitId;
+        };
         let kind: KindDefinition | undefined;
         if (declared !== undefined) {
           if (CONTAINER_KEYWORDS.has(declared)) {
@@ -106,10 +178,10 @@ export function buildModel(input: BuildInput): AppModel {
               kind: declared,
               label: cell.label,
               logicalId: toLogicalId(cell.label) || `Group${shortHash(key, 4)}`,
-              settings: Object.fromEntries(Object.entries(cell.properties).filter(([k]) => !META_PROPERTIES.has(k))),
+              settings: boxProperties(),
               shapes: [ref],
             };
-            containerCells.set(key, c);
+            addBox(c);
             continue;
           }
           kind = catalog.kind(declared);
@@ -118,7 +190,7 @@ export function buildModel(input: BuildInput): AppModel {
             diagnostics.add({
               code: 'AVZ212',
               message: `'${declared}' in aws-viz.kind is not a kind aws-viz knows.`,
-              hint: guess ? `Did you mean '${guess}'?` : "Run 'aws-viz kinds' to list them.",
+              hint: guess ? `Did you mean '${guess}'?` : 'docs/services.md lists the kinds.',
               shapes: [ref],
             });
             model.unused.push({ shape: ref, what: 'unknown-aws-shape', detail: declared });
@@ -150,13 +222,13 @@ export function buildModel(input: BuildInput): AppModel {
           continue;
         }
         if (kind.container) {
-          const checked = validateSettings(kind.settings, Object.fromEntries(Object.entries(cell.properties).filter(([k]) => !META_PROPERTIES.has(k) && !k.startsWith('x-'))));
+          const checked = validateSettings(kind.settings, boxProperties());
           for (const p of checked.problems) {
             diagnostics.add({ code: 'AVZ203', message: `${kind.title} '${cell.label}': ${p.message}`, ...(p.hint ? { hint: p.hint } : {}), shapes: [ref] });
           }
           const settings: Record<string, unknown> = { ...checked.values };
           for (const [k, spec] of Object.entries(kind.settings)) if (spec.type !== 'map' && spec.default !== undefined && !(k in settings)) settings[k] = spec.default;
-          containerCells.set(key, {
+          addBox({
             id: `g_${shortHash(key)}`,
             kind: kind.kind,
             label: cell.label.replace(/[\r\n]+/g, ' ').trim(),
@@ -167,7 +239,6 @@ export function buildModel(input: BuildInput): AppModel {
           continue;
         }
         const label = cell.label.replace(/[\r\n]+/g, ' ').trim() || (kind.nameOptional ? kind.title : '');
-        const explicitId = cell.properties['logicalId']?.trim() || undefined;
         if (label === '' && !explicitId) {
           diagnostics.add({
             code: 'AVZ202',
@@ -179,7 +250,7 @@ export function buildModel(input: BuildInput): AppModel {
           notManaged.set(key, `a ${kind.title} has no name`);
           continue;
         }
-        const candidateKey = explicitId ? `id|${explicitId}` : `${kind.kind}|${normaliseLabel(label) || label}`;
+        const candidateKey = explicitId ? `id|${explicitId}` : `${kind.kind}|${identityOf(kind.kind, label)}`;
         let candidate = candidates.get(candidateKey);
         if (candidate && candidate.kind.kind !== kind.kind) {
           diagnostics.add({
@@ -188,6 +259,18 @@ export function buildModel(input: BuildInput): AppModel {
             shapes: [candidate.cells[0].ref, ref],
           });
           notManaged.set(key, `its logicalId is already used`);
+          model.unused.push({ shape: ref, what: 'unnamed', detail: 'duplicate logicalId' });
+          continue;
+        }
+        if (candidate && explicitId && label !== '' && identityOf(kind.kind, candidate.label) !== identityOf(kind.kind, label)) {
+          // draw.io copies properties with a shape, so this is usually a copy that was given a new name.
+          diagnostics.add({
+            code: 'AVZ211',
+            message: `'${candidate.label}' and '${label}' both have logicalId=${explicitId}, so only one of them can be created.`,
+            hint: `If one is a copy of the other, remove the property logicalId from the copy. If both are the same ${kind.title}, give them the same label.`,
+            shapes: [candidate.cells[0].ref, ref],
+          });
+          notManaged.set(key, `its logicalId is already used by '${candidate.label}'`);
           model.unused.push({ shape: ref, what: 'unnamed', detail: 'duplicate logicalId' });
           continue;
         }
@@ -200,6 +283,31 @@ export function buildModel(input: BuildInput): AppModel {
         cellOwner.set(key, candidateKey);
       }
     }
+  }
+
+  for (const [id, box] of explicitBoxes) {
+    const c = candidates.get(`id|${id}`);
+    if (c) diagnostics.add({ code: 'AVZ211', message: `logicalId '${id}' is set on '${c.label}' and on the box '${box.label}'.`, shapes: [c.cells[0].ref, box.shapes[0]] });
+  }
+  // A shape without a logicalId is the resource of the same name that has one.
+  for (const c of [...candidates.values()].filter((x) => !x.explicitId).sort((a, b) => compareStrings(a.key, b.key))) {
+    const same = [...candidates.values()].filter((x) => x.explicitId && x.kind.kind === c.kind.kind && identityOf(x.kind.kind, x.label) === identityOf(c.kind.kind, c.label)).sort((a, b) => compareStrings(a.key, b.key));
+    if (same.length === 0) continue;
+    const recorded = Object.values(lock?.resources ?? {}).filter((r) => r.kind === c.kind.kind);
+    // Deployed as two resources: joining them now would remove one.
+    const apart = recorded.some((r) => r.logicalId === same[0].explicitId) && recorded.some((r) => r.logicalId !== same[0].explicitId && identityOf(r.kind, r.label) === identityOf(c.kind.kind, c.label));
+    if (same.length === 1 && !apart) {
+      for (const x of c.cells) cellOwner.set(shapeKey(x.ref.file, x.ref.pageId, x.ref.cellId), same[0].key);
+      same[0].cells.push(...c.cells);
+      candidates.delete(c.key);
+      continue;
+    }
+    diagnostics.add({
+      code: 'AVZ221',
+      message: `'${c.label}' is drawn without a logicalId, and also with ${same.map((x) => `logicalId=${x.explicitId}`).join(' and with ')}. The one without is treated as another ${c.kind.title}.`,
+      hint: 'If it is the same resource, set the same logicalId on it. If it is another one, give it another name.',
+      shapes: [c.cells[0].ref, ...same.map((x) => x.cells[0].ref)],
+    });
   }
 
   // ---- 2. Containers ------------------------------------------------------------------------
@@ -219,6 +327,56 @@ export function buildModel(input: BuildInput): AppModel {
     model.containers.push(container);
   }
   model.containers.sort((a, b) => compareStrings(a.id, b.id));
+  /** The boxes around a shape, innermost first. */
+  const boxById = new Map(model.containers.map((c) => [c.id, c]));
+  const boxesAround = (inner: Container | undefined): Container[] => {
+    const out: Container[] = [];
+    for (let c = inner; c && !out.includes(c); c = c.parentId === undefined ? undefined : boxById.get(c.parentId)) out.push(c);
+    return out;
+  };
+
+  // Boxes that create something keep the ID in the lock file when their label changes, as shapes do.
+  const lockBoxes = Object.keys(lock?.containers ?? {}).sort().map((id) => lock!.containers![id]);
+  const boxNames = new Map<string, Container>(); // kind and logical ID → the first box that has it
+  const boxKey = (kind: string, logicalId: string) => `${kind}|${logicalId}`;
+  const boxes = model.containers.filter((c) => createsResources(c));
+  for (const c of boxes) if (boxesWithId.has(c) && !boxNames.has(boxKey(c.kind, c.logicalId))) boxNames.set(boxKey(c.kind, c.logicalId), c);
+  const named = new Set(boxesWithId);
+  const nameBox = (c: Container, wanted: (old: typeof lockBoxes[number]) => boolean) => {
+    if (named.has(c)) return;
+    for (const old of lockBoxes) {
+      if (old.kind !== c.kind || !wanted(old)) continue;
+      const holder = boxNames.get(boxKey(c.kind, old.logicalId));
+      if (holder && (c.kind === 'stack' || labelKey(holder.label) !== labelKey(c.label))) continue;
+      c.logicalId = old.logicalId;
+      if (old.stackId !== undefined) c.stackId = old.stackId;
+      if (!holder) boxNames.set(boxKey(c.kind, c.logicalId), c);
+      named.add(c);
+      return;
+    }
+  };
+  const sameShape = (c: Container) => (old: typeof lockBoxes[number]) => old.shapes.some((s) => s.file === c.shapes[0].file && s.page === c.shapes[0].pageId && s.cell === c.shapes[0].cellId);
+  const sameLabel = (c: Container) => (old: typeof lockBoxes[number]) => labelKey(old.label) === labelKey(c.label);
+  for (const c of boxes) nameBox(c, (old) => sameShape(c)(old) && sameLabel(c)(old));
+  for (const c of boxes) nameBox(c, sameShape(c));
+  for (const c of boxes) nameBox(c, sameLabel(c));
+  const keptBoxNames = [...named].map((c) => c.stackId ?? c.logicalId);
+  for (const c of boxes) {
+    // Nested stacks with the same name are numbered when the template is split.
+    if (named.has(c) || c.kind === 'stack') continue;
+    const same = [...boxNames.values()].find((x) => x.kind === c.kind && labelKey(x.label) === labelKey(c.label));
+    if (same) {
+      c.logicalId = same.logicalId;
+      continue;
+    }
+    const holder = boxNames.get(boxKey(c.kind, c.logicalId));
+    if (holder && normaliseLabel(holder.label) !== normaliseLabel(c.label)) {
+      const wanted = c.logicalId;
+      c.logicalId = uniqueName(wanted, catalog.kind(c.kind)?.suffix ?? '', { has: (n) => boxNames.has(boxKey(c.kind, n)) }).name;
+      diagnostics.add({ code: 'AVZ205', message: `The name '${wanted}' is already used by the box '${holder.label}', so the box '${c.label}' is called '${c.logicalId}' in the template.`, hint: 'Rename one of the boxes, or set a logicalId property, to choose the name yourself.', shapes: c.shapes });
+    }
+    if (!boxNames.has(boxKey(c.kind, c.logicalId))) boxNames.set(boxKey(c.kind, c.logicalId), c);
+  }
 
   // ---- 3. Match candidates to the lock file -------------------------------------------------
   const lockResources = lock?.resources ?? {};
@@ -238,29 +396,72 @@ export function buildModel(input: BuildInput): AppModel {
   const shapeMatches = (c: Candidate): string[] =>
     uniq(c.cells.map((x) => lockByShape.get(shapeKey(x.ref.file, x.ref.pageId, x.ref.cellId))).filter((x): x is string => x !== undefined)).sort();
   const nameMatches = (c: Candidate, id: string) => normaliseLabel(lockResources[id].label) === normaliseLabel(c.label);
+  const sameName = (c: Candidate, id: string) => identityOf(lockResources[id].kind, lockResources[id].label) === identityOf(c.kind.kind, c.label);
   // Strongest evidence first, so a weaker match can never take a lock entry from a stronger one.
   for (const c of sortedCandidates) {
     if (c.explicitId) tryAssign(c, Object.keys(lockResources).sort().find((id) => lockResources[id].logicalId === c.explicitId), 'logicalId');
   }
   // A shape with an explicit logicalId is only ever the resource of that name; this is how `aws-viz rename` works.
+  for (const c of sortedCandidates) if (!c.explicitId) for (const id of shapeMatches(c)) if (sameName(c, id)) tryAssign(c, id, 'shape');
   for (const c of sortedCandidates) if (!c.explicitId) for (const id of shapeMatches(c)) if (nameMatches(c, id)) tryAssign(c, id, 'shape');
   for (const c of sortedCandidates) if (!c.explicitId) for (const id of shapeMatches(c)) tryAssign(c, id, 'shape');
-  for (const c of sortedCandidates) {
-    if (c.explicitId) continue;
-    tryAssign(c, Object.keys(lockResources).sort().find((id) => !takenLock.has(id) && lockResources[id].kind === c.kind.kind && nameMatches(c, id)), 'name');
+  for (const matches of [sameName, nameMatches]) {
+    for (const c of sortedCandidates) {
+      if (c.explicitId) continue;
+      tryAssign(c, Object.keys(lockResources).sort().find((id) => !takenLock.has(id) && lockResources[id].kind === c.kind.kind && matches(c, id)), 'name');
+    }
   }
 
   // ---- 4. Names -----------------------------------------------------------------------------
   const takenNames = new Set<string>();
   const takenIds = new Set<string>();
-  for (const a of assigned.values()) takenNames.add(lockResources[a.id].logicalId);
+  /** Names in use for one kind, in lower case: folders of functions that differ only in case are one folder on some systems. */
+  const foldedNames = new Set<string>();
+  const folded = (c: Candidate, name: string) => `${c.kind.kind}|${name.toLowerCase()}`;
+  const takeName = (c: Candidate, name: string) => {
+    takenNames.add(name);
+    foldedNames.add(folded(c, name));
+  };
+  for (const c of sortedCandidates) if (assigned.has(c.key)) takeName(c, lockResources[assigned.get(c.key)!.id].logicalId);
+  for (const name of keptBoxNames) takenNames.add(name);
   // A new resource never reuses the ID of a lock entry, even one that is about to be removed.
   for (const id of Object.keys(lockResources)) takenIds.add(id);
   const resourceByCandidate = new Map<string, Resource>();
   const fresh = sortedCandidates.filter((c) => !assigned.has(c.key));
   // Explicit IDs are reserved before generated names are handed out.
-  for (const c of fresh) if (c.explicitId) takenNames.add(c.explicitId);
-  const wantedName = (c: Candidate) => c.explicitId ?? c.kind.nameOf?.(c.label) ?? toLogicalId(c.label);
+  for (const c of fresh) if (c.explicitId) takeName(c, c.explicitId);
+  // Without a lock file, a resource that is in the template already keeps its name, however that was made.
+  const existingNames = new Map<Candidate, string>();
+  const nameFor = (c: Candidate) => c.kind.nameOf?.(c.label) ?? toLogicalId(c.label);
+  const ways: Array<(c: Candidate, id: string) => boolean> = [
+    (c, id) => id === c.label.trim(),
+    (c, id) => id === nameFor(c),
+    (c, id) => id === cleanString(c.label),
+    (c, id) => normaliseLabel(id) === normaliseLabel(c.label),
+  ];
+  if (!lock) {
+    const ids = Object.keys(input.existing ?? {}).sort();
+    for (const matches of ways) {
+      for (const c of fresh) {
+        if (c.explicitId || existingNames.has(c)) continue;
+        const id = ids.find((x) => !takenNames.has(x) && c.kind.cfnTypes?.includes(input.existing![x]) && matches(c, x));
+        if (id === undefined) continue;
+        existingNames.set(c, id);
+        takeName(c, id);
+      }
+    }
+  }
+  const wantedName = (c: Candidate) => c.explicitId ?? existingNames.get(c) ?? nameFor(c);
+  /**
+   * The type that is deployed under a logical ID, if `c` would create another type there. CloudFormation refuses
+   * such a change ("Update of resource type is not permitted"), so the new resource needs an ID of its own.
+   */
+  const recorded = recordedTypes(lock);
+  const otherType = (c: Candidate, id: string): string | undefined => {
+    const type = recorded.get(id);
+    if (type === undefined || c.kind.virtual || c.kind.cfnTypes?.includes(type) || c.cells.some((x) => x.cell.properties['external'])) return undefined;
+    return Object.values(lockResources).some((r) => r.logicalId === id && r.kind === c.kind.kind) ? undefined : type;
+  };
   fresh.sort((a, b) => compareStrings(wantedName(a), wantedName(b)) || compareStrings(a.kind.kind, b.kind.kind) || compareStrings(a.key, b.key));
 
   const makeResource = (c: Candidate, id: string, logicalId: string, match: Resource['match']): Resource => {
@@ -309,10 +510,37 @@ export function buildModel(input: BuildInput): AppModel {
       continue;
     }
     let logicalId = wanted;
-    if (!c.explicitId) {
-      const unique = uniqueName(wanted, c.kind.suffix, takenNames);
+    const before = otherType(c, wanted);
+    if (c.explicitId && before) {
+      diagnostics.add({
+        code: 'AVZ223',
+        message: `logicalId '${wanted}' is on the ${c.kind.title} '${c.label}', but it was generated as ${before} before. CloudFormation can't change the type of a resource.`,
+        hint: 'Choose another logicalId. To use this one again, first remove the old resource from the diagram, generate and deploy.',
+        shapes: c.cells.map((x) => x.ref),
+      });
+    }
+    if (!c.explicitId && !existingNames.has(c)) {
+      const has = (n: string) => takenNames.has(n) || otherType(c, n) !== undefined || (!c.kind.nameOf && foldedNames.has(folded(c, n)));
+      const unique = uniqueName(wanted, c.kind.suffix, { has });
       logicalId = unique.name;
-      if (unique.clashed) {
+      // Before labels were compared in full, these shapes were one resource.
+      const joined = shapeMatches(c).map((id) => lockResources[id]).find((r) => r.kind === c.kind.kind && latinOnly(c.label) !== '' && latinOnly(r.label) === latinOnly(c.label));
+      if (joined) {
+        diagnostics.add({
+          code: 'AVZ220',
+          severity: c.kind.stateful ? 'error' : 'warning',
+          message: `'${c.label}' and '${joined.label}' were generated as one ${c.kind.title}, '${joined.logicalId}'. Their names differ, so '${c.label}' is now a new one, '${logicalId}'.`,
+          hint: `If they are the same, give both shapes the same label. If not, set logicalId=${logicalId} on '${c.label}' to confirm.`,
+          shapes: c.cells.map((x) => x.ref),
+        });
+      } else if (unique.clashed && !takenNames.has(wanted) && before) {
+        diagnostics.add({
+          code: 'AVZ205',
+          message: `'${wanted}' is the name of a deployed resource of another type (${before}), and CloudFormation can't change the type of a resource. So the ${c.kind.title} '${c.label}' is called '${logicalId}' in the template.`,
+          hint: 'To choose the name yourself, set a logicalId property.',
+          shapes: c.cells.map((x) => x.ref),
+        });
+      } else if (unique.clashed) {
         diagnostics.add({
           code: 'AVZ205',
           message: `The name '${wanted}' is already used, so the ${c.kind.title} '${c.label}' is called '${logicalId}' in the template.`,
@@ -321,7 +549,7 @@ export function buildModel(input: BuildInput): AppModel {
         });
       }
     }
-    takenNames.add(logicalId);
+    takeName(c, logicalId);
     const first = c.cells[0].ref;
     const seed = shapeKey(first.file, first.pageId, first.cellId);
     let id = `r_${shortHash(seed)}`;
@@ -332,6 +560,23 @@ export function buildModel(input: BuildInput): AppModel {
   model.resources.sort((a, b) => compareStrings(a.logicalId, b.logicalId) || compareStrings(a.id, b.id));
 
   // ---- 5. Settings --------------------------------------------------------------------------
+  if (!input.environment) checkConfigSecrets(config, diagnostics);
+  /** The settings one environment has for a resource. An exact logical ID wins over a label, and a label over one that is only like it. */
+  const overrides = new Map<string, Map<Resource, Array<[string, Record<string, unknown>]>>>();
+  for (const [environment, { resources }] of Object.entries(config.environments)) {
+    const byResource = new Map<Resource, Array<[string, Record<string, unknown>]>>();
+    for (const [name, values] of Object.entries(resources ?? {})) {
+      if (!isPlainObject(values)) continue;
+      const found = [
+        (r: Resource) => r.logicalId === name,
+        (r: Resource) => identityOf(r.kind, r.label) === identityOf(r.kind, name),
+        (r: Resource) => normaliseLabel(r.label) === normaliseLabel(name),
+      ].map((matches) => model.resources.filter(matches)).find((list) => list.length > 0);
+      for (const r of found ?? []) byResource.set(r, [...(byResource.get(r) ?? []), [name, values]]);
+    }
+    overrides.set(environment, byResource);
+  }
+  const kindsInside = new Map<Container, Set<KindDefinition>>();
   for (const c of sortedCandidates) {
     const r = resourceByCandidate.get(c.key);
     if (!r) continue;
@@ -341,6 +586,7 @@ export function buildModel(input: BuildInput): AppModel {
       const at = cellIndex.get(shapeKey(ref.file, ref.pageId, ref.cellId))!;
       const container = containerOf(at.file, at.page, cell);
       if (container && r.containerId === undefined) r.containerId = container.id;
+      for (const box of boxesAround(container)) (kindsInside.get(box) ?? kindsInside.set(box, new Set()).get(box)!).add(c.kind);
       const ignore = cell.properties['aws-viz.ignore'];
       if (ignore !== undefined) {
         const parsed = parseIgnore(ignore);
@@ -419,32 +665,32 @@ export function buildModel(input: BuildInput): AppModel {
       }
     };
     layer(raw, 'shape', true, `${c.kind.title} '${r.label}'`);
-    const container = model.containers.find((x) => x.id === r.containerId);
-    if (container) {
+    for (const container of boxesAround(boxById.get(r.containerId ?? ''))) {
       const inherited: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(container.settings)) {
-        const base = k.includes('.') ? k.slice(0, k.indexOf('.')) : k;
-        if (base in c.kind.settings && base !== 'logicalId' && base !== 'external') inherited[k] = v;
+        if (passedOn(k) && baseOf(k) in c.kind.settings) inherited[k] = v;
       }
       layer(inherited, 'container', false, '');
     }
     // Values for one environment override everything else for the resources they name.
     const environment = input.environment ? config.environments[input.environment] : undefined;
     if (environment) {
-      for (const [name, values] of Object.entries(environment.resources ?? {})) {
-        if (name !== r.logicalId && normaliseLabel(name) !== normaliseLabel(r.label)) continue;
-        const checked = validateSettings(c.kind.settings, flatten(values));
+      for (const [name, values] of overrides.get(input.environment!)?.get(r) ?? []) {
+        const checked = validateSettings(c.kind.settings, flattenSettings(values));
         for (const p of checked.problems) diagnostics.add({ code: 'AVZ203', message: `aws-viz.config.json, environment ${input.environment}, ${name}: ${p.message}`, ...(p.hint ? { hint: p.hint } : {}), shapes: r.shapes });
         for (const [k, v] of Object.entries(checked.values)) {
-          r.settings[k] = v;
+          // One key of a map, such as one variable, leaves the others as they are.
+          r.settings[k] = isPlainObject(v) && isPlainObject(r.settings[k]) ? { ...r.settings[k], ...v } : v;
           r.settingSources[k] = 'environment';
         }
       }
       const envDefaults = environment.defaults?.[r.kind];
-      if (envDefaults) layer(flatten(envDefaults), 'config', true, `aws-viz.config.json, environment ${input.environment}, defaults for ${r.kind}`);
+      if (envDefaults) layer(flattenSettings(envDefaults), 'config', true, `aws-viz.config.json, environment ${input.environment}, defaults for ${r.kind}`);
     }
+    const varies = [...overrides.values()].flatMap((byResource) => (byResource.get(r) ?? []).flatMap(([, values]) => Object.keys(flattenSettings(values)).map(baseOf))).filter((k) => k in c.kind.settings);
+    if (varies.length > 0) r.variesBy = uniq(varies).sort();
     const configured = config.defaults[r.kind];
-    if (configured) layer(flatten(configured), 'config', true, `aws-viz.config.json, defaults for ${r.kind}`);
+    if (configured) layer(flattenSettings(configured), 'config', true, `aws-viz.config.json, defaults for ${r.kind}`);
     for (const [k, spec] of Object.entries(c.kind.settings)) {
       if (spec.type !== 'map' && spec.default !== undefined && !(k in r.settings)) {
         r.settings[k] = spec.default;
@@ -457,6 +703,38 @@ export function buildModel(input: BuildInput): AppModel {
         r.settings['external'] = r.label;
         r.settingSources['external'] = 'legacy';
       }
+    }
+  }
+
+  // What a box passes on is checked here, against what is inside it.
+  for (const box of model.containers) {
+    if (!CONTAINER_KEYWORDS.has(box.kind)) continue;
+    const inside = [...(kindsInside.get(box) ?? [])].sort((a, b) => compareStrings(a.kind, b.kind));
+    const known = inside.length > 0 ? inside : catalog.kinds.filter((k) => !k.container);
+    for (const [k, v] of Object.entries(box.settings)) {
+      if (v === '') continue;
+      const accepting = passedOn(k) ? known.filter((kind) => baseOf(k) in kind.settings) : [];
+      if (accepting.length === 0) {
+        const names = uniq(known.flatMap((kind) => Object.keys(kind.settings))).filter(passedOn).sort();
+        const guess = nearest(k, names);
+        diagnostics.add({
+          code: 'AVZ203',
+          message: `Box '${box.label}': '${k}' is not a setting of anything inside it.`,
+          hint: guess ? `Did you mean '${guess}'?` : 'A box passes its settings on to the shapes inside it. Set this one on the shape it is for.',
+          shapes: box.shapes,
+        });
+        continue;
+      }
+      const wrong = accepting.flatMap((kind) => validateSettings(kind.settings, { [k]: v }).problems.map((p) => ({ kind, p })));
+      if (wrong.length === 0) continue;
+      const some = wrong.length < accepting.length;
+      diagnostics.add({
+        code: 'AVZ203',
+        ...(some ? { severity: 'warning' as const } : {}),
+        message: `Box '${box.label}': ${wrong[0].p.message}${some ? ` It is not used for: ${wrong.map((w) => w.kind.title).join(', ')}.` : ''}`,
+        ...(wrong[0].p.hint ? { hint: wrong[0].p.hint } : {}),
+        shapes: box.shapes,
+      });
     }
   }
 
@@ -587,19 +865,16 @@ export function buildModel(input: BuildInput): AppModel {
   return model;
 }
 
+/** 'env' for 'env.LOG_LEVEL'. */
+const baseOf = (setting: string) => (setting.includes('.') ? setting.slice(0, setting.indexOf('.')) : setting);
+/** Whether a box can pass a setting on: what fixes the identity of one shape is not for others. */
+const passedOn = (setting: string) => !['logicalId', 'external'].includes(baseOf(setting));
+/** How labels were compared before letters of other scripts counted. */
+const latinOnly = (label: string) => normaliseLabel(label).replace(/[^a-z0-9]+/g, '');
+
 function firstLine(s: string): string {
   const line = s.split('\n')[0];
   return line.length > 40 ? `${line.slice(0, 40)}…` : line;
-}
-
-/** `{ env: { A: 1 } }` becomes `{ 'env.A': 1 }`, the way settings are written on shapes. */
-function flatten(values: Record<string, unknown>): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(values)) {
-    if (isPlainObject(v)) for (const [k2, v2] of Object.entries(v)) out[`${k}.${k2}`] = v2;
-    else out[k] = v;
-  }
-  return out;
 }
 
 function interpretLabel(c: Connection, rule: ConnectionRule, from: Resource, to: Resource, diagnostics: Diagnostics): void {

@@ -66,6 +66,8 @@ export interface Resource {
   match: 'logicalId' | 'shape' | 'name' | 'new';
   /** Rules switched off on this shape with `aws-viz.ignore`, with the reason given. */
   ignored: Record<string, string>;
+  /** Settings that `environments` in the config changes for this resource, so its own entry in the template must hold them. */
+  variesBy?: string[];
 }
 
 export type Intent =
@@ -130,6 +132,8 @@ export interface Container {
   settings: Record<string, unknown>;
   shapes: ShapeRef[];
   parentId?: string;
+  /** For a stack box: the logical ID of its nested stack, once that is fixed by the lock file or by a `logicalId` property. */
+  stackId?: string;
 }
 
 /** A shape or arrow that was read but is not part of the model, with the reason. */

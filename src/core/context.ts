@@ -2,7 +2,7 @@ import type { Config } from './config.js';
 import { Diagnostics } from './diagnostics.js';
 import type { Catalog, EmitContext, KindDefinition, ModelContext } from './kinds/registry.js';
 import { AppModel, Connection, Diagnostic, Resource, ShapeRef } from './model.js';
-import { normaliseLabel } from './names.js';
+import { labelKey, normaliseLabel } from './names.js';
 import type { TemplateBuilder } from './emit/template.js';
 
 function isResource(x: Resource | Connection): x is Resource {
@@ -51,7 +51,7 @@ export function createContext(model: AppModel, config: Config, catalog: Catalog,
     kindOf,
     byName(name) {
       const n = normaliseLabel(name);
-      return model.resources.find((r) => r.logicalId === name) ?? model.resources.find((r) => normaliseLabel(r.label) === n);
+      return model.resources.find((r) => r.logicalId === name) ?? model.resources.find((r) => labelKey(r.label) === labelKey(name)) ?? model.resources.find((r) => normaliseLabel(r.label) === n);
     },
     container: (id) => (id === undefined ? undefined : model.containers.find((c) => c.id === id)),
     refSub(r) {

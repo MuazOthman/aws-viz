@@ -12,9 +12,9 @@ import { applyEnvironments, configFor } from './environments.js';
 import { withBuiltInOutputs } from './kinds/index.js';
 import type { Catalog } from './kinds/registry.js';
 import { FUNCTION, languageOf } from './kinds/aws/helpers.js';
-import { allGenerated, emptyLock, LOCK_FILE_NAME, LockFile, parseLock, serialiseLock } from './lock.js';
+import { allGenerated, emptyLock, LOCK_FILE_NAME, LockContainer, LockFile, parseLock, serialiseLock } from './lock.js';
 import { flattenTemplate, isSetList, mergeTemplate } from './merge.js';
-import { AppModel, ChangeSet, FileChange, Grant, ResourceChange, ValueChange } from './model.js';
+import { AppModel, ChangeSet, Container, FileChange, Grant, ResourceChange, ValueChange } from './model.js';
 import { parseDrawio, ParsedDiagram } from './parser/drawio.js';
 import { clone, deepEqual, getAt, isPlainObject, pathOf, pointerOf, setAt, sha256, stableStringify, uniq } from './util.js';
 import { emitYaml, readYaml } from './yaml/cfn.js';
@@ -167,6 +167,96 @@ function unflatten(values: Record<string, unknown>): Record<string, unknown> {
   return out;
 }
 
+/** Logical ID → type, for every resource in a template that is there already, and in the nested stacks beside it. */
+function existingTypes(template: unknown, file: string, read: (path: string) => string | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  const collect = (value: unknown, nested: boolean) => {
+    const resources = getAt(value, ['Resources']);
+    if (!isPlainObject(resources)) return;
+    for (const [id, body] of Object.entries(resources)) {
+      if (!isPlainObject(body) || typeof body['Type'] !== 'string') continue;
+      out[id] ??= body['Type'];
+      const location = getAt(body, ['Properties', 'Location']);
+      if (nested || body['Type'] !== 'AWS::Serverless::Application' || typeof location !== 'string' || !/^\.\/[^/\\]+$/.test(location)) continue;
+      const text = read(`${file.slice(0, file.lastIndexOf('/') + 1)}${location.slice(2)}`);
+      const child = text === undefined ? undefined : readYaml(text);
+      if (child && child.errors.length === 0) collect(child.value, true);
+    }
+  };
+  collect(template, false);
+  return out;
+}
+
+/** The logical ID of what a box creates: its nested stack, or the resource itself. */
+const boxId = (c: Pick<Container, 'kind' | 'logicalId' | 'stackId'>) => (c.kind === 'stack' ? c.stackId : c.logicalId);
+
+/** The boxes the last run created. In lock files from before boxes were recorded, only their IDs are known. */
+function recordedBoxes(lock: LockFile, catalog: Catalog): LockContainer[] {
+  if (lock.containers) return Object.keys(lock.containers).sort().map((id) => lock.containers![id]);
+  const out: LockContainer[] = [];
+  const kinds = catalog.kinds.filter((k) => k.emitContainer);
+  for (const [pointer, type] of Object.entries(lock.shared.generated)) {
+    const path = pathOf(pointer);
+    if (path.length !== 3 || path[0] !== 'Resources' || path[2] !== 'Type') continue;
+    const id = path[1];
+    const kind = type === 'AWS::Serverless::Application' ? 'stack' : kinds.find((k) => k.cfnTypes?.includes(String(type)))?.kind;
+    if (kind) out.push({ kind, label: id, logicalId: id, ...(kind === 'stack' ? { stackId: id } : {}), shapes: [] });
+  }
+  return out;
+}
+
+/**
+ * What happens to the boxes that were created before. New ones show through what is in them. A replacement is a
+ * warning, but an error if the lock file is from before boxes were recorded: then it may only come from the upgrade.
+ */
+function boxChanges(before: LockContainer[], drawn: Container[], catalog: Catalog, diagnostics: Diagnostics, allowed: (label: string, logicalId: string) => boolean): ResourceChange[] {
+  const out: ResourceChange[] = [];
+  const key = (c: Pick<Container, 'kind' | 'logicalId' | 'stackId'>) => `${c.kind}|${boxId(c)}`;
+  const oldKeys = new Set(before.map(key));
+  const done = new Set<string>();
+  const change = (op: ResourceChange['op'], id: string, logicalId: string, label: string, kind: string, note: string) =>
+    out.push({ op, resourceId: id, logicalId, label, kind, stateful: false, dataLoss: 'none', details: [], note });
+  for (const old of before) {
+    if (done.has(key(old))) continue;
+    done.add(key(old));
+    const id = boxId(old) ?? old.logicalId;
+    const same = drawn.filter((c) => key(c) === key(old));
+    if (same.length > 0) {
+      if (old.shapes.length > 0 && same.every((c) => c.label !== old.label)) {
+        change('relabel', same[0].id, id, same[0].label, old.kind, `label is now "${same[0].label}" (was "${old.label}"); deployed name unchanged`);
+      }
+      continue;
+    }
+    const shapes = before.filter((x) => key(x) === key(old)).flatMap((x) => x.shapes);
+    const candidates = drawn.filter((c) => c.kind === old.kind && !oldKeys.has(key(c)));
+    const now = drawn.find((c) => c.kind === old.kind && shapes.some((s) => c.shapes.some((x) => x.file === s.file && x.pageId === s.page && x.cellId === s.cell))) ?? (old.shapes.length === 0 && candidates.length === 1 ? candidates[0] : undefined);
+    const title = old.kind === 'stack' ? 'nested stack' : catalog.kind(old.kind)?.title ?? old.kind;
+    if (!now) {
+      change('remove', key(old), id, old.label, old.kind, `the ${title} is no longer in the diagram; it is deleted, with everything only it creates`);
+      if (old.shapes.length === 0 && candidates.length > 0 && !allowed(old.label, id)) {
+        diagnostics.add({
+          code: 'AVZ222',
+          severity: 'error',
+          message: `The ${title} '${id}' would be deleted, and new ones created for ${candidates.map((c) => `'${c.label}'`).join(', ')}.`,
+          hint: `If one of these boxes is '${id}', set logicalId=${id} on it. If not, confirm with --allow-remove ${id}.`,
+          shapes: candidates.flatMap((c) => c.shapes),
+        });
+      }
+      continue;
+    }
+    const note = `its logical ID changes from ${id} to ${boxId(now)}, so CloudFormation creates a new ${title} and everything in it, and deletes the old one`;
+    change('replace', now.id, id, now.label, old.kind, note);
+    diagnostics.add({
+      code: 'AVZ222',
+      ...(old.shapes.length === 0 && !allowed(now.label, id) ? { severity: 'error' as const } : {}),
+      message: `The box '${now.label}' would be replaced: ${note}.`,
+      hint: `To keep what is deployed, set logicalId=${id} on the box.${old.shapes.length === 0 ? ` To replace it, confirm with --allow-remove ${id}.` : ''}`,
+      shapes: now.shapes,
+    });
+  }
+  return out;
+}
+
 /** Plans every change for a project. Pure: reads through `input.read`, and returns what to write. */
 export function plan(input: PlanInput): Plan {
   const catalog = withBuiltInOutputs(input.catalog);
@@ -206,7 +296,10 @@ export function plan(input: PlanInput): Plan {
   const target = catalog.target(config.target)!;
 
   const parsed: ParsedDiagram[] = input.diagrams.map((d) => parseDrawio(d.text, d.file, diagnostics));
-  const model = buildModel(lock ? { diagrams: parsed, config, catalog, lock, diagnostics } : { diagrams: parsed, config, catalog, diagnostics });
+  const current = templateText !== undefined ? readYaml(templateText) : undefined;
+  // Without a lock file, the names in the template are the ones to keep.
+  const known = lock ? { lock } : { existing: existingTypes(current?.errors.length === 0 ? current.value : undefined, config.template, read) };
+  const model = buildModel({ diagrams: parsed, config, catalog, diagnostics, ...known });
   const sam = emitSam(model, config, catalog, diagnostics);
   const environments = Object.keys(config.environments);
   if (environments.length > 0) {
@@ -216,11 +309,11 @@ export function plan(input: PlanInput): Plan {
     for (const environment of environments) {
       const envDiagnostics = new Diagnostics(config.rules);
       const envConfig = configFor(config, environment);
-      const envModel = buildModel({ diagrams: parsed, config: envConfig, catalog, diagnostics: envDiagnostics, environment, ...(lock ? { lock } : {}) });
+      const envModel = buildModel({ diagrams: parsed, config: envConfig, catalog, diagnostics: envDiagnostics, environment, ...known });
       perEnvironment[environment] = emitSam(envModel, envConfig, catalog, quiet).template;
       // Problems that only show in one environment (a bad value, a timeout that no longer fits) still count.
-      const known = new Set(diagnostics.items.map((d) => `${d.code}|${d.message}`));
-      diagnostics.addAll(envDiagnostics.items.filter((d) => !known.has(`${d.code}|${d.message}`)).map((d) => ({ ...d, message: `${d.message} (in environment ${environment})` })));
+      const seen = new Set(diagnostics.items.map((d) => `${d.code}|${d.message}`));
+      diagnostics.addAll(envDiagnostics.items.filter((d) => !seen.has(`${d.code}|${d.message}`)).map((d) => ({ ...d, message: `${d.message} (in environment ${environment})` })));
     }
     applyEnvironments(sam.template, perEnvironment, diagnostics);
   }
@@ -229,7 +322,6 @@ export function plan(input: PlanInput): Plan {
   const desired = flattenTemplate(sam.template);
 
   // ---- template.yaml ------------------------------------------------------------------------
-  const current = templateText !== undefined ? readYaml(templateText) : undefined;
   let templateBroken = false;
   if (current && current.errors.length > 0) {
     templateBroken = true;
@@ -331,6 +423,8 @@ export function plan(input: PlanInput): Plan {
     }
     resources.push(change);
   }
+  const drawnBoxes = model.containers.filter((c) => boxId(c) !== undefined && boxId(c)! in split.location);
+  if (lock) resources.push(...boxChanges(recordedBoxes(lock, catalog), drawnBoxes, catalog, diagnostics, allowed));
   for (const name of input.prune ?? []) {
     if (currentResource(name) !== undefined && !resourceNames.has(name) && !(name in (isPlainObject(sam.template['Resources']) ? sam.template['Resources'] : {}))) {
       base[`/Resources/${name}/Type`] = getAt(currentValue, ['Resources', name, 'Type']);
@@ -675,6 +769,15 @@ export function plan(input: PlanInput): Plan {
       ...(r.kind === FUNCTION ? { handlerDir: `${config.handlers.directory}/${r.logicalId}` } : {}),
       shapes: r.shapes.map((s) => ({ file: s.file, page: s.pageId, cell: s.cellId })),
       generated: {},
+    };
+  }
+  for (const c of drawnBoxes) {
+    (newLock.containers ??= {})[c.id] = {
+      kind: c.kind,
+      label: c.label,
+      logicalId: c.logicalId,
+      ...(c.stackId !== undefined ? { stackId: c.stackId } : {}),
+      shapes: c.shapes.map((s) => ({ file: s.file, page: s.pageId, cell: s.cellId })),
     };
   }
   for (const [id, old] of removedLock) {

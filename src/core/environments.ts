@@ -37,7 +37,10 @@ export function applyEnvironments(base: Template, perEnvironment: Record<string,
         code: 'AVZ214',
         file: 'aws-viz.config.json',
         message: `'${describe(pointer)}' can't differ by environment: only single values that exist in every environment can.`,
-        hint: 'Environments can change numbers and text such as memory, timeout and capacity. They cannot add or remove resources, permissions or lists.',
+        hint:
+          pointer in flatBase
+            ? 'Environments can change numbers and text such as memory, timeout and capacity. They cannot add or remove resources, permissions or lists.'
+            : 'If it is a setting, also give it a value on the shape, for the environments that do not change it. Environments cannot add or remove resources, permissions or lists.',
       });
       continue;
     }
