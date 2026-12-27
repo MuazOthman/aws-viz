@@ -3,8 +3,10 @@ import * as path from 'path';
 import { formatDiagnostics } from '../../core/diagnostics.js';
 import { checkSwitch, SwitchReport } from '../../core/emit/cdk/index.js';
 import { parseTemplateText } from '../../core/import/index.js';
+import { HandEdit, touchesAccess } from '../../core/hand-edits.js';
 import { isPlainObject } from '../../core/util.js';
 import { AwsCliError, awsCli, CommandRunner, getStackTemplate } from '../../node/aws.js';
+import type { Plan } from '../../core/plan.js';
 import { CONFIG_FILE_NAME, loadConfig, planProject, ProjectError, resolveInside } from '../../node/project.js';
 import { Command, CommandContext, EXIT } from '../command.js';
 
@@ -185,6 +187,17 @@ export function switchCommands(deps: { run?: CommandRunner } = {}): Command[] {
       }
 
       // ---- 2. What CDK would deploy -------------------------------------------------------------
+      // Planning with the CDK target shows whether the diagram can be written as a CDK app at all, and which
+      // hand edits in the SAM template the app would not have.
+      let planned: Plan | undefined;
+      let planProblem = '';
+      try {
+        planned = planProject({ root: ctx.cwd, config: { ...loaded.config, target: 'cdk' } });
+      } catch (e) {
+        if (!(e instanceof ProjectError)) throw e;
+        planProblem = e.message;
+      }
+      const edits: HandEdit[] = planned?.leftBehind ?? [];
       let cdk: unknown;
       let cdkSource = '';
       if (cdkFile !== undefined) {
@@ -198,22 +211,14 @@ export function switchCommands(deps: { run?: CommandRunner } = {}): Command[] {
         } else if (found.length > 1) {
           missing.push(`The template CDK synthesised. cdk.out has ${found.length}: ${found.join(', ')}. Say which one with --cdk-template <file>.`);
         } else {
-          // Planning with the CDK target shows whether the diagram can be written as a CDK app at all.
-          let problems = '';
-          try {
-            const planned = planProject({ root: ctx.cwd, config: { ...loaded.config, target: 'cdk' } });
-            const errors = planned.changeSet.diagnostics.filter((d) => d.severity === 'error');
-            if (errors.length > 0) problems = `\n  The diagram has errors with the CDK target. Fix these first:\n${formatDiagnostics(errors)}`;
-          } catch (e) {
-            if (!(e instanceof ProjectError)) throw e;
-            problems = `\n  ${e.message}`;
-          }
+          const errors = planned?.changeSet.diagnostics.filter((d) => d.severity === 'error' && d.code !== 'AVZ425') ?? [];
+          const problems = planProblem !== '' ? `\n  ${planProblem}` : errors.length > 0 ? `\n  The diagram has errors with the CDK target. Fix these first:\n${formatDiagnostics(errors)}` : '';
           const name = stack ?? '<name>';
           missing.push(
             'The template CDK synthesises for this diagram. aws-viz does not install or run CDK for you. Produce it in a copy of the project, so this one stays as it is:\n' +
               '    cp -R . ../cdk-check && cd ../cdk-check\n' +
               `    (in ${CONFIG_FILE_NAME} of the copy, set "target": "cdk")\n` +
-              '    aws-viz generate --yes\n' +
+              `    aws-viz generate --yes${edits.length > 0 ? " --accept-diagram '*'" : ''}\n` +
               '    npm install\n' +
               `    npx cdk synth -c stackName=${name} --no-staging --quiet\n` +
               '  Then, back in this folder:\n' +
@@ -233,12 +238,20 @@ export function switchCommands(deps: { run?: CommandRunner } = {}): Command[] {
       }
       const json = ctx.flags['json'] === true;
       const result = (switched: boolean): void => {
-        if (json) ctx.out(JSON.stringify({ sam: samSource, cdk: cdkSource, ...report, switched }, null, 2) + '\n');
+        if (json) ctx.out(JSON.stringify({ sam: samSource, cdk: cdkSource, ...report, handEdits: edits, switched }, null, 2) + '\n');
       };
       if (!json) {
         ctx.out(`Compared ${samSource} with ${cdkSource}.\n\n`);
         ctx.out(formatSwitchReport(report));
         ctx.out(`\n${report.message}\n`);
+        if (planProblem !== '') ctx.out(`\nHand edits in ${loaded.config.template} could not be looked for: ${planProblem}\n`);
+        if (edits.length > 0) {
+          ctx.out(
+            `\nThe SAM template has ${edits.length === 1 ? 'an edit' : `${edits.length} edits`} made by hand that the CDK app will not have:\n${edits.map((e) => `  ! ${e.path}  (${e.change} in ${e.file})`).join('\n')}\n` +
+              (edits.some(touchesAccess) ? 'Some of them decide who has access. Without them, what you deploy may be open to everyone.\n' : '') +
+              "Make the same changes in lib/app-stack.ts before you deploy. The next 'aws-viz generate' stops until you confirm them with --accept-diagram.\n",
+          );
+        }
       }
       if (report.blocked) {
         result(false);
