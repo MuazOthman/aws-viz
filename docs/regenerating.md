@@ -34,7 +34,7 @@ merges stay readable. Two people generating from the same diagram get the same f
 After a bad merge, rebuild it:
 
 ```bash
-npx aws-viz lock --repair
+npx @muazothman/aws-viz lock --repair
 ```
 
 ### How a shape is matched to a resource
@@ -59,10 +59,11 @@ changes:
 For a full rename, which does replace the resource:
 
 ```bash
-npx aws-viz rename Orders CustomerOrders
+npx @muazothman/aws-viz rename Orders CustomerOrders
 ```
 
-It shows what would be replaced, and moves your handler folder with the function.
+It shows what would be replaced, and moves your handler folder with the function. If a handler folder with the
+new name already exists, it stops, because the function would use the code in there.
 
 ## Removing
 
