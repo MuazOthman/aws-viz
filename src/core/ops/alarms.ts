@@ -2,6 +2,7 @@
 import type { Config } from '../config.js';
 import type { Catalog } from '../kinds/registry.js';
 import { deadLetterQueues, DEFAULT_TIMEOUT, FUNCTION, QUEUE } from '../kinds/aws/helpers.js';
+import { managedModel } from '../managed.js';
 import type { AppModel, Resource } from '../model.js';
 import { flattenSettings, parseDuration, validateSettings } from '../settings.js';
 import { compareStrings, isPlainObject } from '../util.js';
@@ -89,7 +90,8 @@ const external = (r: Resource) => Boolean(r.settings['external']);
  * Names in the output are logical IDs only. Labels never get into it, so nothing from a diagram can
  * change the meaning of the `Fn::Sub` that carries the dashboard.
  */
-export function alarmResources(model: AppModel, catalog: Catalog, options: AlarmOptions = {}): AlarmResource[] {
+export function alarmResources(whole: AppModel, catalog: Catalog, options: AlarmOptions = {}): AlarmResource[] {
+  const model = managedModel(whole);
   const out: AlarmResource[] = [];
   const taken = new Set(model.resources.map((r) => r.logicalId));
   const unique = (wanted: string): string => {

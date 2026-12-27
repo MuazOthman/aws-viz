@@ -12,6 +12,7 @@ import type { Config } from '../../config.js';
 import { Diagnostics } from '../../diagnostics.js';
 import { createContext } from '../../context.js';
 import type { Catalog, ModelContext, TerraformEmitContext } from '../../kinds/registry.js';
+import { managedModel } from '../../managed.js';
 import { AppModel } from '../../model.js';
 import { toSnakeCase } from '../../names.js';
 import { shortHash } from '../../util.js';
@@ -776,7 +777,8 @@ done
 }
 
 /** Builds the Terraform files aws-viz wants for a model. Pure: returns file contents, writes nothing. */
-export function emitTerraform(model: AppModel, config: Config, catalog: Catalog, diagnostics: Diagnostics): TerraformOutput {
+export function emitTerraform(whole: AppModel, config: Config, catalog: Catalog, diagnostics: Diagnostics): TerraformOutput {
+  const model = managedModel(whole);
   const bp = buildBlueprint(model, config, catalog, diagnostics, 'Terraform', 'terraform');
   const files = build(bp, diagnostics, createContext(model, config, catalog, diagnostics));
   const generated: Record<string, string> = {

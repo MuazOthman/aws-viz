@@ -3,6 +3,7 @@ import { createContext, createEmitContext } from '../context.js';
 import { Diagnostics } from '../diagnostics.js';
 import type { Catalog } from '../kinds/registry.js';
 import { DEFAULT_MEMORY, DEFAULT_TIMEOUT, defaultRuntimeOf, FUNCTION } from '../kinds/aws/helpers.js';
+import { managedModel } from '../managed.js';
 import { AppModel } from '../model.js';
 import { configuredAlarms } from '../ops/alarms.js';
 import { flattenSettings, validateSettings } from '../settings.js';
@@ -18,7 +19,8 @@ export interface SamOutput {
 }
 
 /** Builds the SAM template aws-viz wants for a model. Pure: returns data, writes nothing. */
-export function emitSam(model: AppModel, config: Config, catalog: Catalog, diagnostics: Diagnostics): SamOutput {
+export function emitSam(whole: AppModel, config: Config, catalog: Catalog, diagnostics: Diagnostics): SamOutput {
+  const model = managedModel(whole);
   const t = new TemplateBuilder();
   const ctx = createEmitContext(createContext(model, config, catalog, diagnostics), t);
   const hasFunctions = model.resources.some((r) => r.kind === FUNCTION);

@@ -76,8 +76,8 @@ describe.each(['cdk', 'terraform'])('from SAM with nested stacks to %s without a
     const asked = p.plan({ allowRemove: ['*'] });
     expect(errors(asked)).toEqual(['AVZ425', 'AVZ425']);
     const text = found(asked, 'AVZ425').join('\n');
-    expect(text).toContain('/Resources/Mine (added)');
-    expect(text).toContain('/Resources/Own (added)');
+    expect(text).toContain('/Resources/Mine (only in the template)');
+    expect(text).toContain('/Resources/Own (only in the template)');
     expect(text).not.toContain('OrdersStack');
     expect(errors(p.plan())).toEqual(expect.arrayContaining(['AVZ404', 'AVZ425']));
   });

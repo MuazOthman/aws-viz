@@ -249,7 +249,8 @@ export function switchCommands(deps: { run?: CommandRunner } = {}): Command[] {
         if (planProblem !== '') ctx.out(`\nHand edits in ${loaded.config.template} could not be looked for: ${planProblem}\n`);
         if (edits.length > 0) {
           ctx.out(
-            `\nThe SAM template has ${edits.length === 1 ? 'an edit' : `${edits.length} edits`} made by hand that the CDK app will not have:\n${edits.map((e) => `  ! ${e.path}  (${e.change} in ${e.file})`).join('\n')}\n` +
+            // Without a lock file the template is somebody's own, and nothing in it is an edit.
+            `\nThe SAM template ${planned?.adopted ? `says ${edits.length === 1 ? 'something' : `${edits.length} things`} that the diagram does not, and` : `has ${edits.length === 1 ? 'an edit' : `${edits.length} edits`} made by hand`} that the CDK app will not have:\n${edits.map((e) => `  ! ${e.path}  (${planned?.adopted && e.change === 'changed' ? 'different' : e.change} in ${e.file})`).join('\n')}\n` +
               (edits.some(touchesAccess) ? 'Some of them decide who has access. Without them, what you deploy may be open to everyone.\n' : '') +
               "Make the same changes in lib/app-stack.ts before you deploy. The next 'aws-viz generate' stops until you confirm them with --accept-diagram.\n",
           );

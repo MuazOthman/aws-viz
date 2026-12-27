@@ -161,7 +161,8 @@ something the new template does not have, the plan stops ([AVZ426](diagnostics/A
 CDK and Terraform projects have no template to merge, so hand edits in `template.yaml` are not carried over. The
 first plan for the new target, and `aws-viz switch cdk`, list each one, and `generate` stops until you confirm
 them with `--accept-diagram` ([AVZ425](diagnostics/AVZ425.md)). Make the same changes in the files of the new project
-that are yours first, above all an authoriser on an API.
+that are yours first, above all an authoriser on an API. If aws-viz never wrote the template, the same list names what
+it says and the diagram does not.
 
 Going back to `sam`, `template.yaml` is as old as the last run with that target. `generate` stops and lists every place
 in which it differs from the diagram, because nothing tells an old value from an edit of yours
@@ -175,12 +176,20 @@ What the diagram has no words for is not replaced:
 
 - An arrow whose trigger or permission says more than its label can is only shown: a filter, an authoriser, a
   schedule that is turned off, a permission for one action. The same goes for triggers that are resources of their
-  own. aws-viz writes nothing for it, so it is neither doubled nor widened ([AVZ605](diagnostics/AVZ605.md)). To hand it
-  over, remove the original from the template and delete the property `aws-viz.existing` from the arrow.
+  own. aws-viz writes nothing for it, so it is neither doubled nor widened ([AVZ605](diagnostics/AVZ605.md)). `review`,
+  `simulate`, `cost` and `render` see it like any other arrow. To hand it over, remove the original from the template
+  and delete the property `aws-viz.existing` from the arrow.
+- A resource that aws-viz can't write as it is, such as a database that is not drawn inside a VPC, is only shown in the
+  same way, with its arrows.
 - The name of an event bus, the CORS rules of a bucket, lifecycle rules, tags that are not plain text, and indexes
-  such as those with several key attributes are kept ([AVZ607](diagnostics/AVZ607.md)).
-- A function whose code is in another folder is named first ([AVZ609](diagnostics/AVZ609.md)): `CodeUri` will point at
-  the new handler, so move your code there before you deploy.
+  such as those with several key attributes are kept ([AVZ607](diagnostics/AVZ607.md)). So is a value that a parameter
+  or a condition decides, also in `Globals`, and a resource whose type aws-viz writes in another way, such as
+  `AWS::Serverless::SimpleTable`.
+- Secrets, state machines, user pools and other services that aws-viz 0.0.x did not write keep what they say, and get
+  nothing that aws-viz would only have added by default. A secret never gets a new value this way. Set the value on the
+  shape, or name the place with `--accept-diagram <path>`, to take what aws-viz writes.
+- A function that would run other code is named first ([AVZ609](diagnostics/AVZ609.md)), also if it takes `CodeUri` or
+  `Handler` from `Globals`: both will point at the new handler, so move your code there before you deploy.
 - Functions of the type `AWS::Lambda::Function` stop the plan ([AVZ608](diagnostics/AVZ608.md)) until you have made SAM
   functions of them.
 

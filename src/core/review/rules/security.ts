@@ -1,7 +1,7 @@
 import { BUCKET, CLIENT, ENDPOINT, FUNCTION } from '../../kinds/aws/helpers.js';
 import { routeOf } from '../../labels.js';
 import { USERPOOL } from '../../kinds/aws/common.js';
-import type { AppModel, Grant, Resource } from '../../model.js';
+import type { AppModel, Connection, Grant, Resource } from '../../model.js';
 import { referencesOf } from '../../moves.js';
 import { getAt, isPlainObject, stableStringify } from '../../util.js';
 import { accept, asList, BuiltInRule, find, isExternal, quoteSome, resourcesOf, ReviewContext, setPropertyFix, TemplateResource } from '../context.js';
@@ -231,9 +231,28 @@ export function accessByHand(model: AppModel, template: unknown, currentTemplate
 /** The logical ID of the one HTTP API that all routes share. */
 const HTTP_API = 'HttpApiResource';
 
-/** Whether the route of `endpoint` to `fn` asks who is calling. The API's own authorisers only do that if one is the default. */
-function hasAuthoriser(ctx: ReviewContext, endpoint: Resource, fn: Resource): boolean {
-  if (!ctx.hasTemplate) return ctx.incoming(endpoint).some((c) => find(ctx, c.from)?.kind === USERPOOL);
+/**
+ * Whether the route of an endpoint to `fn` asks who is calling. The authorisers of an API only do that if one is the
+ * default. Undefined for a route that stands for something that can't be seen.
+ */
+function hasAuthoriser(ctx: ReviewContext, endpoint: Resource, c: Connection): boolean | undefined {
+  const fn = find(ctx, c.to)!;
+  const isSet = (v: unknown) => v !== undefined && v !== null && v !== 'NONE';
+  if (c.existing !== undefined) {
+    const node = ctx.existingNode(c);
+    if (!node) return undefined;
+    if (node['Type'] === 'AWS::ApiGatewayV2::Route') return isSet(getAt(node, ['Properties', 'AuthorizationType']));
+    const auth = getAt(node, ['Properties', 'Auth']);
+    const own = getAt(auth, ['Authorizer']);
+    if (own !== undefined && own !== null) return own !== 'NONE';
+    const rest = node['Type'] === 'Api';
+    if (rest && getAt(auth, ['ApiKeyRequired']) === true) return true;
+    // Without an API of its own, SAM puts the event on one that it creates from Globals.
+    const [api] = referencesOf(getAt(node, ['Properties', rest ? 'RestApiId' : 'ApiId']));
+    const byDefault = (api !== undefined ? ctx.templateValue(api, ['Properties', 'Auth', 'DefaultAuthorizer']) : undefined) ?? ctx.templateRoot(['Globals', rest ? 'Api' : 'HttpApi', 'Auth', 'DefaultAuthorizer']);
+    return isSet(byDefault) || (rest && api !== undefined && ctx.templateValue(api, ['Properties', 'Auth', 'ApiKeyRequired']) === true);
+  }
+  if (!ctx.hasTemplate) return ctx.incoming(endpoint).some((x) => find(ctx, x.from)?.kind === USERPOOL);
   const route = routeOf(endpoint);
   const eventIn = (template: Record<string, TemplateResource>): Record<string, unknown> | undefined => {
     const events = getAt(template[fn.logicalId], ['Properties', 'Events']);
@@ -243,11 +262,12 @@ function hasAuthoriser(ctx: ReviewContext, endpoint: Resource, fn: Resource): bo
   const own = getAt(eventIn(ctx.onDisk) ?? eventIn(ctx.wanted), ['Auth', 'Authorizer']);
   if (own !== undefined && own !== null) return own !== 'NONE';
   const byDefault = ctx.templateValue(HTTP_API, ['Properties', 'Auth', 'DefaultAuthorizer']) ?? ctx.templateRoot(['Globals', 'HttpApi', 'Auth', 'DefaultAuthorizer']);
-  return byDefault !== undefined && byDefault !== null && byDefault !== 'NONE';
+  return isSet(byDefault);
 }
 
+/** The routes of the HTTP API that aws-viz writes. */
 function httpEndpoints(ctx: ReviewContext): Resource[] {
-  return ctx.model.resources.filter((r) => r.kind === ENDPOINT && r.settings['apiType'] === 'http' && !isExternal(r) && ctx.outgoing(r).some((c) => find(ctx, c.to)?.kind === FUNCTION));
+  return ctx.model.resources.filter((r) => r.kind === ENDPOINT && r.settings['apiType'] === 'http' && !isExternal(r) && ctx.outgoing(r).some((c) => c.existing === undefined && find(ctx, c.to)?.kind === FUNCTION));
 }
 
 function refersTo(value: unknown, logicalId: string): boolean {
@@ -312,7 +332,18 @@ export const securityRules: BuiltInRule[] = [
         const routes = ctx.outgoing(r).filter((c) => find(ctx, c.to)?.kind === FUNCTION);
         if (routes.length === 0) continue;
         if (r.settings['apiType'] === 'http') {
-          if (routes.every((c) => hasAuthoriser(ctx, r, find(ctx, c.to)!))) continue;
+          const open = routes.filter((c) => hasAuthoriser(ctx, r, c) !== true);
+          if (open.length === 0) continue;
+          const unseen = open.filter((c) => hasAuthoriser(ctx, r, c) === undefined);
+          if (unseen.length === open.length) {
+            ctx.diag('AVZ503', `Whether HTTP route '${r.label}' has an authoriser can't be seen: it stands for ${unseen[0].existing}, which is not in the template.`, [r], `Check it where the route is defined. If it is protected, or meant to be public, ${accept('AVZ503')}.`);
+            continue;
+          }
+          const shown = open.find((c) => c.existing !== undefined && ctx.existingNode(c));
+          if (shown && open.every((c) => c.existing !== undefined)) {
+            ctx.diag('AVZ503', `HTTP route '${r.label}' has no authoriser, so anyone can call it.`, [r], `The route is ${shown.existing} in the template, which aws-viz leaves as it is: add an authoriser there, or a DefaultAuthorizer to its API. If the route is meant to be public, ${accept('AVZ503')}.`);
+            continue;
+          }
           ctx.diag('AVZ503', `HTTP route '${r.label}' has no authoriser, so anyone can call it.`, [r], `Draw an arrow from a Cognito user pool to the route, or set a DefaultAuthorizer on HttpApiResource in the template (aws-viz keeps your edit). If the route is meant to be public, ${accept('AVZ503')}.`);
         } else if (r.settings['apiType'] === 'websocket') {
           // Only $connect can be authorised on a WebSocket API.
@@ -322,6 +353,10 @@ export const securityRules: BuiltInRule[] = [
             return res['Type'] === 'AWS::ApiGatewayV2::Route' && isPlainObject(props) && props['RouteKey'] === '$connect' && refersTo(props['ApiId'], r.logicalId) && typeof props['AuthorizationType'] === 'string' && props['AuthorizationType'] !== 'NONE';
           });
           if (protectedConnect) continue;
+          if (r.existing !== undefined && !ctx.existingNode(r)) {
+            ctx.diag('AVZ503', `Whether WebSocket API '${r.label}' has an authoriser on $connect can't be seen: it stands for ${r.existing}, which is not in the template.`, [r], `Check it where the API is defined. If it is protected, or meant to be public, ${accept('AVZ503')}.`);
+            continue;
+          }
           ctx.diag('AVZ503', `WebSocket API '${r.label}' has no authoriser on $connect, so anyone can connect.`, [r], `Add an authoriser to the $connect route in the template (aws-viz keeps your edit). If the API is meant to be public, ${accept('AVZ503')}.`);
         }
       }

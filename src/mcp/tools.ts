@@ -196,7 +196,7 @@ export function createTools(catalog: Catalog = defaultCatalog()): Tool[] {
               valid: counts.error === 0,
               counts,
               diagrams: p.changeSet.summary.diagrams,
-              resources: p.model.resources.map((r) => ({ name: r.label, logicalId: r.logicalId, kind: r.kind })),
+              resources: p.model.resources.map((r) => ({ name: r.label, logicalId: r.logicalId, kind: r.kind, ...(r.existing !== undefined ? { existing: r.existing } : {}) })),
               connections: p.model.connections.length,
               diagnostics: items.map(diagnosticJson),
               notUsed: p.model.unused.map((u) => ({ what: u.what, ...(u.detail ? { detail: u.detail } : {}), page: u.shape.pageName ?? u.shape.pageId, cellId: u.shape.cellId })),

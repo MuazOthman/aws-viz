@@ -7,6 +7,7 @@ import { normaliseConfig } from '../config.js';
 import { generatedDir } from '../emit/handlers.js';
 import type { Catalog } from '../kinds/registry.js';
 import { BUS, ENDPOINT, FUNCTION, languageOf, QUEUE, TOPIC } from '../kinds/aws/helpers.js';
+import { managedModel } from '../managed.js';
 import type { AppModel, Connection, Diagnostic, Resource, ShapeRef } from '../model.js';
 import type { FunctionContract } from '../languages/types.js';
 import { compareStrings } from '../util.js';
@@ -96,7 +97,8 @@ interface Named {
  *   two shapes that are not functions (topic → queue), the functions the target reaches receive it.
  * - On an HTTP endpoint or its arrow: `schema` is the request body and `response` the answer of the route's function.
  */
-function collect(model: AppModel): { uses: Use[]; named: Map<string, Named[]>; bad: Named[] } {
+function collect(whole: AppModel): { uses: Use[]; named: Map<string, Named[]>; bad: Named[] } {
+  const model = managedModel(whole);
   const byId = new Map(model.resources.map((r) => [r.id, r]));
   const out = new Map<string, Connection[]>();
   for (const c of model.connections) (out.get(c.from) ?? out.set(c.from, []).get(c.from)!).push(c);

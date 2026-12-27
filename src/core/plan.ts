@@ -1,4 +1,4 @@
-import { existingPointers, keptHash, keptOnAdoption, plainFunctions } from './adopt.js';
+import { existingPointers, Kept, keptHash, keptOnAdoption, plainFunctions } from './adopt.js';
 import { buildModel, EXISTING_PROPERTY } from './build.js';
 import type { Config } from './config.js';
 import { emitContracts, emitOpenApi, mayWriteOpenApi, OPENAPI_FILE } from './contracts/index.js';
@@ -17,8 +17,9 @@ import { withBuiltInOutputs } from './kinds/index.js';
 import type { Catalog } from './kinds/registry.js';
 import { FUNCTION, fromTemplate, languageOf } from './kinds/aws/helpers.js';
 import { reportLiteralPrefixes } from './literal-prefix.js';
-import { allGenerated, emptyLock, identities, LOCK_FILE_NAME, LockContainer, LockFile, parseLock, salvageLock, serialiseLock } from './lock.js';
-import { flattenTemplate, isSetList, keyedBy, mergeTemplate, policiesIn } from './merge.js';
+import { allGenerated, emptyLock, identities, LOCK_FILE_NAME, LockContainer, LockFile, parseLock, salvageLock, serialiseLock, shareRecorded } from './lock.js';
+import { flattenTemplate, isSetList, keyedBy, mergeTemplate, policiesIn, sameValue } from './merge.js';
+import { managedModel } from './managed.js';
 import { AppModel, ChangeSet, Container, FileChange, Grant, ResourceChange, ShapeRef, SharedChange, ValueChange } from './model.js';
 import { covers, hasComments, MovedResource, moveResource, namesIn, referencesOf } from './moves.js';
 import { parseDrawio, ParsedDiagram } from './parser/drawio.js';
@@ -220,6 +221,26 @@ function unflatten(values: Record<string, unknown>): Record<string, unknown> {
   return out;
 }
 
+/** Settings of a function that also have a place in Globals, by the name they have there. */
+const GLOBAL_SETTINGS: Record<string, string> = { Runtime: 'runtime', MemorySize: 'memory', Timeout: 'timeout', Architectures: 'architecture' };
+
+/** The model as if nobody had set anything on a shape or a box: what it gives another value then was asked for. */
+function withDefaults(model: AppModel, catalog: Catalog): AppModel {
+  const resources = model.resources.map((r) => {
+    const settings = Object.fromEntries(Object.entries(r.settings).filter(([k]) => k === 'external' || ['default', 'inferred'].includes(r.settingSources[k])));
+    for (const [k, spec] of Object.entries(catalog.kind(r.kind)?.settings ?? {})) if (!(k in settings) && spec.type !== 'map' && spec.default !== undefined) settings[k] = spec.default;
+    return { ...r, settings };
+  });
+  const out = { ...model, resources };
+  shareRecorded(model, out);
+  return out;
+}
+
+function lazy<T>(make: () => T): () => T {
+  let value: { made: T } | undefined;
+  return () => (value ??= { made: make() }).made;
+}
+
 function memo<T>(make: (key: string) => T): (key: string) => T {
   const known = new Map<string, T>();
   return (key) => {
@@ -394,7 +415,9 @@ export function plan(input: PlanInput): Plan {
     ...(identified ? { lock: identified } : { existing: typesIn(Object.values(onDisk)) }),
     ...(config.legacy.ignoreBusNamePattern && merges ? { declared: declaredNames(currentValue, identified) } : {}),
   };
-  const model = buildModel({ diagrams: parsed, config, catalog, diagnostics, ...known });
+  /** Everything that is drawn. What only shows something the template has takes no part in what is written: that is `model`. */
+  const drawing = buildModel({ diagrams: parsed, config, catalog, diagnostics, ...known });
+  const model = managedModel(drawing);
   const sam = emitSam(model, config, catalog, diagnostics);
   const environments = Object.keys(config.environments);
   if (environments.length > 0) {
@@ -479,9 +502,60 @@ export function plan(input: PlanInput): Plan {
   for (const e of shownOnly) for (const p of Object.keys(base)) if (e.path[e.path.length - 1] !== 'Policies' && (p === e.pointer || p.startsWith(`${e.pointer}/`))) delete base[p];
   if (merges) for (const d of plainFunctions(currentValue, sam.template, base, config.template)) diagnostics.add(d);
   /** On taking over a template: values the diagram has no words for, which are left out of the starting point. */
-  const kept = adopted && merges ? keptOnAdoption(currentValue, sam.template) : { pointers: new Set<string>(), diagnostics: [] };
-  const keptValues = adopted ? Object.fromEntries([...kept.pointers].map((p) => [p, keptHash(getAt(currentValue, pathOf(p)))])) : (lock?.kept ?? {});
+  const salvagedValues = salvaged.map(allGenerated);
+  const typeIn = (values: Record<string, unknown>, id: string) => pointerOf(['Resources', id, 'Type']) in values;
+  const drawnAndThere = Object.keys((getAt(sam.template, ['Resources']) ?? {}) as Record<string, unknown>).filter((id) => getAt(currentValue, ['Resources', id]) !== undefined);
+  /** Never written by aws-viz. After the first run, that is what was added to the diagram since. */
+  const takenOver = drawnAndThere.filter((id) => ![base, ...Object.values(lock?.stacks ?? {})].some((values) => typeIn(values, id)));
+  const askedFor = lazy(() => {
+    try {
+      return flattenTemplate(emitSam(withDefaults(model, catalog), config, catalog, new Diagnostics()).template);
+    } catch {
+      // A kind that can't be written without its settings. Then all of it counts as asked for.
+      return {};
+    }
+  });
+  const keptBefore = new Map<string, Set<string>>();
+  for (const [section, id, part, property] of Object.keys(lock?.kept ?? {}).map(pathOf)) {
+    if (section !== 'Resources' || part === undefined) continue;
+    (keptBefore.get(id) ?? keptBefore.set(id, new Set()).get(id)!).add(part === 'Properties' && property !== undefined ? property : part);
+  }
+  const kept: Kept =
+    merges && isPlainObject(currentValue) && otherTarget === undefined
+      ? keptOnAdoption(currentValue, sam.template, {
+          ids: new Set(takenOver),
+          ours: new Set(takenOver.filter((id) => salvagedValues.some((values) => typeIn(values, id)))),
+          whole: adopted,
+          before: keptBefore,
+          recorded: (pointer) => base[pointer],
+          asked(pointer) {
+            const [section, , name] = pathOf(pointer);
+            if (section === 'Globals') return config.defaults[FUNCTION]?.[GLOBAL_SETTINGS[name] ?? ''] !== undefined || getAt(config.legacy.globals, pathOf(pointer).slice(1)) !== undefined;
+            return !deepEqual(askedFor()[pointer], desired[pointer]);
+          },
+          accepted: (pointer) => covers(input.acceptDiagram, pointer),
+        })
+      : { pointers: new Set(), absent: new Set(), diagnostics: [] };
+  // A rebuilt lock file still knows what was kept, as long as that is what the template says.
+  for (const [p, hash] of adopted ? salvaged.flatMap((l) => Object.entries(l.kept ?? {})) : []) {
+    const there = getAt(currentValue, pathOf(p));
+    if (p in desired && hash === keptHash(there) && !covers(input.acceptDiagram, p)) (there === undefined ? kept.absent : kept.pointers).add(p);
+  }
+  if (!adopted && merges) {
+    // The merge keeps every value of these that is in the template already.
+    for (const [p, wanted] of Object.entries(desired)) {
+      const [path, there] = [pathOf(p), getAt(currentValue, pathOf(p))];
+      if (path[0] === 'Resources' && takenOver.includes(path[1]) && there !== undefined && !isSetList(path) && !keyedBy(path) && !sameValue(path, there, wanted) && !covers(input.acceptDiagram, p)) kept.pointers.add(p);
+    }
+  }
+  const keptValues = {
+    ...(adopted ? {} : lock?.kept),
+    ...Object.fromEntries([...kept.pointers, ...kept.absent].map((p) => [p, keptHash(getAt(currentValue, pathOf(p)))])),
+  };
   for (const d of kept.diagnostics) diagnostics.add({ ...d, file: config.template });
+  // The template has a definition of its own for these, so none is generated.
+  const defined = model.resources.filter((r) => merges && Object.keys(keptValues).some((p) => p.startsWith(`/Resources/${r.logicalId}/Properties/Definition`)));
+  diagnostics.drop((d) => d.code === 'AVZ354' && defined.some((r) => r.shapes.some((s) => d.shapes.some((x) => x.file === s.file && x.pageId === s.pageId && x.cellId === s.cellId))));
   const resourceNames = new Set(model.resources.map((r) => r.logicalId));
   /** Without a lock file, what is in a template now is the starting point, so the plan shows each correction. */
   const startFrom = (value: unknown, wanted: Record<string, unknown>, old: Array<Record<string, unknown>>): Record<string, unknown> => {
@@ -525,7 +599,11 @@ export function plan(input: PlanInput): Plan {
     return isPlainObject(existing) ? Object.keys(existing).filter((n) => getAt(wanted, ['Resources', n]) === undefined).sort() : [];
   };
   // Targets without a template on disk have only the old lock file to start from.
-  if (adopted || (input.adoptOnly && !merges && salvaged.length > 0)) base = startFrom(!merges && salvaged.length > 0 ? unflatten(allGenerated(salvaged[0])) : currentWhole, desired, salvaged.map(allGenerated));
+  if (adopted || (input.adoptOnly && !merges && salvaged.length > 0)) base = startFrom(!merges && salvaged.length > 0 ? unflatten(allGenerated(salvaged[0])) : currentWhole, desired, salvagedValues);
+  // As if they had been written and then removed by hand: a removed value stays away.
+  if (merges) for (const p of kept.absent) base[p] = desired[p];
+  // Kept in an earlier run, and still: what the diagram wants there now is no reason to ask.
+  if (!adopted) for (const p of kept.pointers) if (p in base) base[p] = desired[p];
   if (lockBroken) {
     diagnostics.add({ code: 'AVZ405', severity: 'error', file: LOCK_FILE_NAME, message: `${LOCK_FILE_NAME} can't be used, so nothing can be planned safely.` });
   }
@@ -947,6 +1025,8 @@ export function plan(input: PlanInput): Plan {
   const templates = [currentValue, ...Object.values(stackFiles).map((f) => (f.text === undefined ? undefined : readYaml(f.text).value))];
   for (const e of shownOnly) {
     if (merges && templates.some((t) => getAt(t, e.path) !== undefined)) continue;
+    // Then it is not left as it is there either, as the model says that can't look at the files.
+    diagnostics.drop((d) => d.code === 'AVZ605' && d.shapes.some((s) => s.file === e.shape.file && s.pageId === e.shape.pageId && s.cellId === e.shape.cellId));
     diagnostics.add({
       code: 'AVZ606',
       message: merges
@@ -989,6 +1069,8 @@ export function plan(input: PlanInput): Plan {
       return merges && dataOnDisk[id] === undefined && file !== undefined && (file === config.template ? templateText : stackTemplate(file).text) !== undefined;
     };
     const now = Object.fromEntries(Object.entries(recorded).filter(([id]) => !deletedByHand(id)).map(([id, r]) => [id, dataOnDisk[id] ?? r]));
+    // One that was in the template before it was drawn is not recorded yet, and holds data all the same.
+    for (const id of takenOver) if (dataOnDisk[id] !== undefined) now[id] ??= dataOnDisk[id];
     /** The shape a resource came from. For one that is gone from a nested stack, the lock file has only the names. */
     const ownerName = (name: string) =>
       Object.values(lockResources).find((r) => `/Resources/${name}/Type` in r.generated)?.logicalId ??
@@ -1208,9 +1290,12 @@ export function plan(input: PlanInput): Plan {
         code: 'AVZ425',
         file,
         message:
-          `${file} was edited by hand, and target '${target.name}' does not read it, so ${edits.length === 1 ? 'this edit' : `these ${edits.length} edits`} would not be in the new project: ${edits.map((e) => `${e.path} (${e.change})`).join(', ')}.` +
+          (lock
+            ? `${file} was edited by hand, and target '${target.name}' does not read it, so ${edits.length === 1 ? 'this edit' : `these ${edits.length} edits`} would not be in the new project: ${edits.map((e) => `${e.path} (${e.change})`).join(', ')}.`
+            : // Never written by aws-viz, so nothing in it is an edit.
+              `Target '${target.name}' does not read ${file}, and ${file} says ${edits.length === 1 ? 'something' : `${edits.length} things`} that the diagram does not, which would not be in the new project: ${edits.map((e) => `${e.path} (${e.change === 'added' ? 'only in the template' : 'different'})`).join(', ')}.`) +
           (access.length > 0 ? ` ${access.length === 1 ? 'One of them decides' : 'Some of them decide'} who has access (${access.map((e) => e.path).join(', ')}): without ${access.length === 1 ? 'it' : 'them'}, what you deploy may be open to everyone.` : ''),
-        hint: `Make the same changes in the files of the ${target.title ?? target.name} project that are yours. Then confirm each edit with --accept-diagram <path>, or all with --accept-diagram '*'. This is asked once.`,
+        hint: `${lock ? 'Make the same changes' : 'Add what you need of it'} in the files of the ${target.title ?? target.name} project that are yours. Then confirm each ${lock ? 'edit' : 'one'} with --accept-diagram <path>, or all with --accept-diagram '*'. This is asked once.`,
       });
     }
   }
@@ -1386,7 +1471,7 @@ export function plan(input: PlanInput): Plan {
   const items = input.strict ? warningsAsErrors(diagnostics.items) : diagnostics.items;
   const blocked = items.some((d) => d.severity === 'error') || merge.conflicts.length > 0;
   if (!blocked || lockText === undefined) put(LOCK_FILE_NAME, lockOut, 'aws-viz', lockText);
-  model.diagnostics = items;
+  drawing.diagnostics = items;
 
   const changeSet: ChangeSet = {
     resources: resources.sort((a, b) => (a.logicalId < b.logicalId ? -1 : a.logicalId > b.logicalId ? 1 : a.op < b.op ? -1 : 1)),
@@ -1397,7 +1482,7 @@ export function plan(input: PlanInput): Plan {
     diagnostics: items,
     // An approval must not hold for another plan, so the hash covers the settings and what would be written too.
     inputHash: sha256(stableStringify({ inputs, config: input.config, writes, deletes })),
-    summary: { resources: model.resources.length, connections: model.connections.length, diagrams: newLock.diagrams },
+    summary: { resources: drawing.resources.length, connections: drawing.connections.length, diagrams: newLock.diagrams },
   };
   const deployed: Deployed = {
     ...(target.stacks ? { stacks: split.stack } : {}),
@@ -1405,7 +1490,7 @@ export function plan(input: PlanInput): Plan {
     template: whole,
     owners: sam.owners,
   };
-  return { catalog, model, changeSet, writes, deletes, lock: newLock, blocked, inputs, adopted, template: sam.template, stackTemplates: split.children, deployed, leftBehind };
+  return { catalog, model: drawing, changeSet, writes, deletes, lock: newLock, blocked, inputs, adopted, template: sam.template, stackTemplates: split.children, deployed, leftBehind };
 }
 
 /** True when a plan would change nothing but the bookkeeping of a first run. */

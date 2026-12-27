@@ -98,8 +98,12 @@ function tableSettings(s: ImportState, r: RawResource): Record<string, string> {
     return keys;
   };
   const keys = keysOf(p['KeySchema']);
-  if (keys.hash !== undefined && keys.hash !== 'PK') out.set('partitionKey', keys.hash, 'KeySchema');
-  if ((keys.range ?? 'none') !== 'SK') out.set('sortKey', keys.range ?? 'none', 'KeySchema');
+  if (asList(p['KeySchema']).some((k) => isPlainObject(k) && typeof k['AttributeName'] !== 'string')) {
+    s.notImported(`The key of '${r.id}' is not plain text, so it was not copied to the shape. ${s.leftAlone('It stays')}`);
+  } else {
+    if (keys.hash !== undefined && keys.hash !== 'PK') out.set('partitionKey', keys.hash, 'KeySchema');
+    if ((keys.range ?? 'none') !== 'SK') out.set('sortKey', keys.range ?? 'none', 'KeySchema');
+  }
   for (const gsi of asList(p['GlobalSecondaryIndexes'])) {
     if (!isPlainObject(gsi) || typeof gsi['IndexName'] !== 'string') continue;
     const k = keysOf(gsi['KeySchema']);

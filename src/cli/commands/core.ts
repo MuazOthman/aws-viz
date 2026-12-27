@@ -235,7 +235,7 @@ function writeLockOnly(ctx: CommandContext, what: string, repair = false): numbe
   // Shapes that create no resource of their own, such as a route, are not in the template by name.
   const recorded = [...Object.values(p.lock.resources).map((r) => r.generated), ...Object.values(p.lock.stacks ?? {})];
   const isRoute = (r: Resource) => r.kind === ENDPOINT && r.settings['apiType'] === 'http';
-  const drawn = p.model.resources.filter((r) => !p.catalog.kind(r.kind)?.virtual && r.settings['external'] === undefined && !(isRoute(r) && hasRoute(p, r, recorded) === undefined));
+  const drawn = p.model.resources.filter((r) => !p.catalog.kind(r.kind)?.virtual && r.settings['external'] === undefined && r.existing === undefined && !(isRoute(r) && hasRoute(p, r, recorded) === undefined));
   const pending = drawn.filter((r) => (isRoute(r) ? !hasRoute(p, r, recorded) : !recorded.some((values) => `/Resources/${r.logicalId}/Type` in values)));
   ctx.out(`${what} ${LOCK_FILE_NAME}: ${drawn.length - pending.length} of the ${drawn.length} resources in the diagram ${drawn.length - pending.length === 1 ? 'is' : 'are'} in the template. Nothing else was changed.\n`);
   if (pending.length > 0) ctx.out(`Not in the template yet: ${pending.map((r) => r.logicalId).join(', ')}.\n`);
@@ -321,6 +321,10 @@ const rename: Command = {
     const target = before.model.resources.find((r) => r.logicalId === oldName || r.label.toLowerCase() === oldName.toLowerCase());
     if (!target) {
       ctx.err(`No resource called '${oldName}' is in the diagram.\n`);
+      return EXIT.problems;
+    }
+    if (target.existing !== undefined) {
+      ctx.err(`'${target.label}' only shows ${target.existing}, which aws-viz leaves as it is. Rename it in the template, and set the property logicalId on the shape.\n`);
       return EXIT.problems;
     }
     if (before.model.resources.some((r) => r.logicalId === newId)) {

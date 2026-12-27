@@ -5,13 +5,15 @@ import { FUNCTION, languageOf } from '../kinds/aws/helpers.js';
 import type { Catalog } from '../kinds/registry.js';
 import { describeFunction, generatedDir } from '../languages/describe.js';
 import type { FunctionDescription, HandlerOutput } from '../languages/types.js';
+import { managedModel } from '../managed.js';
 import { AppModel } from '../model.js';
 
 export { generatedDir, SAMPLE_EVENTS } from '../languages/describe.js';
 export type { HandlerOutput } from '../languages/types.js';
 
 /** Works out every handler file for the model, except for the functions in `skip` (logical IDs). Pure: returns contents, writes nothing. */
-export function emitHandlers(model: AppModel, config: Config, catalog: Catalog, skip: string[] = []): HandlerOutput {
+export function emitHandlers(whole: AppModel, config: Config, catalog: Catalog, skip: string[] = []): HandlerOutput {
+  const model = managedModel(whole);
   const ctx = createContext(model, config, catalog, new Diagnostics());
   const out: HandlerOutput = { generated: {}, scaffolds: {}, optional: [], dependencies: {}, devDependencies: {}, scripts: {} };
   const byLanguage = new Map<string, FunctionDescription[]>();

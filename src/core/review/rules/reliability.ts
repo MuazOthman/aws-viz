@@ -1,6 +1,7 @@
 import { BUCKET, BUS, ENDPOINT, FUNCTION, QUEUE, TABLE, TOPIC, runtimeOf, timeoutOf } from '../../kinds/aws/helpers.js';
 import { runtimeState } from '../../kinds/aws/serverless.js';
 import type { Connection, Resource } from '../../model.js';
+import { isPlainObject } from '../../util.js';
 import { accept, BuiltInRule, components, find, isExternal, quoteSome, ReviewContext, setPropertyFix, shortestCycle } from '../context.js';
 
 /** Functions in a row before AVZ515 reports a chain. */
@@ -58,6 +59,12 @@ function hasOwnFailureDestination(ctx: ReviewContext, fn: Resource): boolean {
   );
 }
 
+/** True when what an arrow only shows has one of these properties in the template, which its label need not say. */
+function says(ctx: ReviewContext, c: Connection, ...names: string[]): boolean {
+  const inside = (v: unknown): boolean => (Array.isArray(v) ? v.some(inside) : isPlainObject(v) && Object.entries(v).some(([k, x]) => names.includes(k) || inside(x)));
+  return inside(ctx.existingNode(c)?.['Properties']);
+}
+
 const label = (ctx: ReviewContext, id: string) => find(ctx, id)?.label ?? id;
 
 export const reliabilityRules: BuiltInRule[] = [
@@ -111,7 +118,7 @@ export const reliabilityRules: BuiltInRule[] = [
         const from = find(ctx, c.from);
         const fn = find(ctx, c.to);
         if (!from || !fn || fn.kind !== FUNCTION || isExternal(fn)) continue;
-        if (hasOwnFailureDestination(ctx, fn)) continue;
+        if (hasOwnFailureDestination(ctx, fn) || says(ctx, c, 'DeadLetterConfig', 'RedrivePolicy')) continue;
         if (from.kind === BUS && typeof c.options['dlq'] !== 'string') {
           ctx.diag('AVZ512', `Events from '${from.label}' that '${fn.label}' fails to handle are lost: the arrow has no dead-letter queue.`, [c], `Add a queue to the diagram and name it on the arrow with dlq=<queue name>, or ${accept('AVZ512', 'the function')}.`);
         } else if (from.kind === TOPIC) {
@@ -279,7 +286,7 @@ export const reliabilityRules: BuiltInRule[] = [
       for (const c of ctx.model.connections) {
         const t = find(ctx, c.from);
         const fn = find(ctx, c.to);
-        if (!t || !fn || t.kind !== TABLE || fn.kind !== FUNCTION || typeof c.options['dlq'] === 'string') continue;
+        if (!t || !fn || t.kind !== TABLE || fn.kind !== FUNCTION || typeof c.options['dlq'] === 'string' || says(ctx, c, 'DestinationConfig')) continue;
         ctx.diag('AVZ517', `Changes to '${t.label}' that '${fn.label}' keeps failing on have nowhere to go: the stream arrow has no dlq.`, [c], `Add a queue to the diagram and name it on the arrow with dlq=<queue name> (and retries=<number>), or ${accept('AVZ517', 'the function')}.`);
       }
     },
@@ -295,7 +302,7 @@ export const reliabilityRules: BuiltInRule[] = [
       for (const c of ctx.model.connections) {
         const from = find(ctx, c.from);
         const fn = find(ctx, c.to);
-        if (!from || !fn || fn.kind !== FUNCTION || (from.kind !== QUEUE && from.kind !== TABLE) || c.options['partial'] === true) continue;
+        if (!from || !fn || fn.kind !== FUNCTION || (from.kind !== QUEUE && from.kind !== TABLE) || c.options['partial'] === true || says(ctx, c, 'FunctionResponseTypes')) continue;
         if (c.options['batch'] === 1) continue; // A batch of one has no partial failure.
         ctx.diag(
           'AVZ518',

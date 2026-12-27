@@ -181,8 +181,11 @@ describe('importTemplate', () => {
     // The guessed arrow to the table grants nothing until it is confirmed.
     // The queue has its own mapping already, and 'read' would allow more than GetItem and Query on the table:
     // those two arrows show what is there, and only the write to the bucket is generated.
-    expect(plan.model.connections.map((c) => c.intent).sort()).toEqual(['write']);
-    expect(plan.changeSet.diagnostics.filter((d) => d.code === 'AVZ605')).toHaveLength(2);
+    expect(plan.model.connections.filter((c) => c.existing === undefined).map((c) => c.intent)).toEqual(['write']);
+    expect(plan.model.connections.filter((c) => c.existing !== undefined).map((c) => c.intent).sort()).toEqual(['consume', 'read']);
+    // This project has no template, so nothing is "left as it is" there.
+    expect(plan.changeSet.diagnostics.filter((d) => d.code === 'AVZ605')).toEqual([]);
+    expect(plan.changeSet.diagnostics.filter((d) => d.code === 'AVZ606')).toHaveLength(2);
     expect(plan.changeSet.diagnostics.filter((d) => d.code === 'AVZ602')).toHaveLength(1);
     // Guessed arrows are dashed and say why.
     const parsed = parseDrawio(text, 'app.drawio', new Diagnostics());

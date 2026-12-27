@@ -71,7 +71,7 @@ export const CODES: Record<string, { severity: Severity; meaning: string }> = {
   AVZ422: { severity: 'error', meaning: 'A file is not UTF-8 text, so it cannot be edited without damaging it' },
   AVZ423: { severity: 'error', meaning: 'A file of the project exists but could not be read' },
   AVZ424: { severity: 'error', meaning: 'A folder or something else is in the place of a file to write' },
-  AVZ425: { severity: 'error', meaning: 'Hand edits in the template would be left behind by a change of target' },
+  AVZ425: { severity: 'error', meaning: 'Something in the template that the diagram does not have would be left behind by a change of target' },
   AVZ426: { severity: 'error', meaning: 'A hand edit refers to something that is not in the template its resource moves to' },
   AVZ427: { severity: 'error', meaning: 'A shape may be a resource that is in the template under another name' },
   AVZ428: { severity: 'warning', meaning: 'package.json could not be read, so nothing was added to it' },
@@ -118,7 +118,7 @@ export const CODES: Record<string, { severity: Severity; meaning: string }> = {
   AVZ606: { severity: 'warning', meaning: 'Arrow or shape stands for something that is not in the template' },
   AVZ607: { severity: 'info', meaning: 'Value of an adopted template is kept, because the diagram has no setting for it' },
   AVZ608: { severity: 'error', meaning: 'Function is not a SAM function, so aws-viz cannot take it over' },
-  AVZ609: { severity: 'warning', meaning: 'Function of an adopted template would run the code of another folder' },
+  AVZ609: { severity: 'warning', meaning: 'Function of an adopted template would run other code than it does now' },
   AVZ610: { severity: 'error', meaning: 'Two arrows stand for the same event of the template' },
   AVZ621: { severity: 'error', meaning: 'Schema file does not exist' },
   AVZ622: { severity: 'error', meaning: 'Schema file cannot be used' },
@@ -168,6 +168,11 @@ export class Diagnostics {
       ...(d.line !== undefined ? { line: d.line } : {}),
       ...(d.file ? { file: d.file } : {}),
     });
+  }
+
+  /** Takes back what later knowledge shows to be wrong. */
+  drop(wrong: (d: Diagnostic) => boolean): void {
+    for (let i = this._items.length - 1; i >= 0; i--) if (wrong(this._items[i])) this._items.splice(i, 1);
   }
 
   addAll(items: Diagnostic[]): void {

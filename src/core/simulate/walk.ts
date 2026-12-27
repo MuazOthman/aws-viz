@@ -207,6 +207,16 @@ export function deliveryOf(c: Connection, g: Graph): Delivery {
 }
 
 function decide(c: Connection, from: Resource, to: Resource, payload: Payload, g: Graph): Decision {
+  if (c.existing === undefined) return decideDrawn(c, from, to, payload, g);
+  const more = `The arrow stands for ${c.existing} in the template, which can say more than the arrow does, such as a filter or that it is turned off. That is not simulated.`;
+  if (from.kind === BUS && Object.keys(c.filters).length === 0) {
+    return { outcome: 'delivered', assumed: true, reason: `The diagram does not say which events ${q(from.label)} passes on, so this one is assumed to match. ${more}`, next: { known: payload.known, data: payload.data, ...(payload.shape ? { shape: payload.shape } : {}) } };
+  }
+  const d = decideDrawn(c, from, to, payload, g);
+  return d.outcome === 'delivered' ? { ...d, assumed: true, reason: `${d.reason} ${more}` } : d;
+}
+
+function decideDrawn(c: Connection, from: Resource, to: Resource, payload: Payload, g: Graph): Decision {
   const same: Payload = { known: payload.known, data: payload.data, ...(payload.shape ? { shape: payload.shape } : {}) };
   /** The payload in the form in which AWS hands it on. */
   const wrapped = (wrap: (data: Record<string, unknown>) => Record<string, unknown>): Payload =>
