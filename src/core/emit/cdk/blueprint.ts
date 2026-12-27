@@ -18,10 +18,10 @@ import {
   BUCKET, BUS, CLIENT, DEFAULT_MEMORY, ENDPOINT, FUNCTION, QUEUE, SCHEDULE, TABLE, TOPIC,
   eventKey, eventPattern, languageOf, runtimeOf, timeoutOf, words,
 } from '../../kinds/aws/helpers.js';
-import { combineFilters, isWebSocket } from '../../kinds/aws/serverless.js';
+import { s3DetailTypes } from '../../kinds/aws/common.js';
+import { combineFilters, isWebSocket, routeNames, usesScheduler } from '../../kinds/aws/serverless.js';
 import { parseHttpRoute } from '../../labels.js';
 import { AppModel, Connection, Resource } from '../../model.js';
-import { cleanString } from '../../names.js';
 import { isPlainObject, shortHash, stableStringify } from '../../util.js';
 
 /** A string in `Fn::Sub` form: `${Orders.Arn}/index/*`. */
@@ -182,14 +182,14 @@ export interface RuleSpec {
   dlqArn?: Sub;
 }
 
-/** An EventBridge Scheduler schedule, used when a schedule has a time zone. */
+/** An EventBridge Scheduler schedule, used when a schedule has a time zone or runs once. */
 export interface SchedulerSpec {
   id: string;
   roleId: string;
   policyName: string;
   functionId: string;
   expression: string;
-  timezone: string;
+  timezone?: string;
 }
 
 export interface HttpRouteSpec {
@@ -288,11 +288,6 @@ function tagMap(r: Resource): Record<string, string> {
   const tags = r.settings['tags'];
   if (!isPlainObject(tags)) return {};
   return Object.fromEntries(Object.keys(tags).sort().map((k) => [k, String(tags[k])]));
-}
-
-function routeName(routeKey: string): string {
-  const clean = cleanString(routeKey);
-  return clean.charAt(0).toUpperCase() + clean.slice(1);
 }
 
 const isExternal = (r: Resource) => typeof r.settings['external'] === 'string' && r.settings['external'] !== '';
@@ -520,11 +515,12 @@ export function buildBlueprint(model: AppModel, config: Config, catalog: Catalog
     const routeKey = (c: Connection) => words(c)[0] ?? '$default';
     const hash = shortHash(targets.map((c) => `${routeKey(c)}>${ctx.resource(c.to).logicalId}`).sort().join('|'), 8).toUpperCase();
     const api = r.logicalId;
+    const names = routeNames(r, ctx);
     bp.literals[`${api}Stage`] = 'Production';
     bp.webSockets.push({
       resource: r, id: api, name: `\${EnvironmentName}-${api}`, stageId: `${api}Stage`, stageName: 'Production', deploymentId: `${api}Deployment${hash}`,
       routes: targets.map((c) => {
-        const name = routeName(routeKey(c));
+        const name = names.get(routeKey(c))!;
         return { key: routeKey(c), routeId: `${api}${name}Route`, integrationId: `${api}${name}Integration`, permissionId: `${api}${name}Permission`, functionId: ctx.resource(c.to).logicalId, operationName: `${name}Route` };
       }),
     });
@@ -585,7 +581,7 @@ export function buildBlueprint(model: AppModel, config: Config, catalog: Catalog
       const suffix = typeof c.options['suffix'] === 'string' && c.options['suffix'] !== '' ? c.options['suffix'] : undefined;
       const id = `${fn}${eventKey(ctx, c, `${from.logicalId}Bucket`)}`;
       if (c.options['via'] === 'eventbridge') {
-        const types = [...new Set(events.map((e) => (e.includes('ObjectRemoved') ? 'Object Deleted' : e.includes('ObjectRestore') ? 'Object Restore Completed' : 'Object Created')))];
+        const types = [...new Set(events.flatMap(s3DetailTypes))];
         const detail: Record<string, unknown> = { bucket: { name: [new SubRef(ctx.refSub(from))] } };
         if (prefix && suffix) detail['object'] = { key: [{ wildcard: `${prefix}*${suffix}` }] };
         else if (prefix) detail['object'] = { key: [{ prefix }] };
@@ -642,8 +638,9 @@ export function buildBlueprint(model: AppModel, config: Config, catalog: Catalog
       if (typeof expression !== 'string') {
         parameter(`${from.logicalId}Expression`, 'rate(1 day)');
         bp.rules.push({ id, functionId: fn, permissionId: `${id}Permission`, targetId: `${id}LambdaTarget`, scheduleExpression: `\${${from.logicalId}Expression}` });
-      } else if (typeof from.settings['timezone'] === 'string') {
-        bp.schedulers.push({ id, roleId: `${id}Role`, policyName: `${id}LambdaPolicy`, functionId: fn, expression, timezone: from.settings['timezone'] });
+      } else if (usesScheduler(from)) {
+        const timezone = from.settings['timezone'];
+        bp.schedulers.push({ id, roleId: `${id}Role`, policyName: `${id}LambdaPolicy`, functionId: fn, expression, ...(typeof timezone === 'string' ? { timezone } : {}) });
       } else {
         bp.rules.push({ id, functionId: fn, permissionId: `${id}Permission`, targetId: `${id}LambdaTarget`, scheduleExpression: expression });
       }

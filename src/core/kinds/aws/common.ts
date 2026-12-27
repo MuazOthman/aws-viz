@@ -1,5 +1,9 @@
+import { stackOf } from '../../emit/stacks.js';
+import { recordedValue } from '../../lock.js';
 import { Connection, Grant, Resource, Severity } from '../../model.js';
+import { shortHash } from '../../util.js';
 import type { EmitContext, ModelContext } from '../registry.js';
+import { BUCKET, BUS, FUNCTION, SCHEDULE } from './helpers.js';
 
 /** Kinds added in 0.2. The nine original kinds are named in helpers.ts. */
 export const WORKFLOW = 'aws.stepfunctions.workflow';
@@ -23,6 +27,7 @@ export const SERVICE_CODES: Record<string, { severity: Severity; meaning: string
   AVZ352: { severity: 'error', meaning: 'A resource that already exists cannot be configured from the diagram' },
   AVZ353: { severity: 'warning', meaning: 'A policy on a resource that already exists must be added by hand' },
   AVZ354: { severity: 'warning', meaning: 'Workflow has no tasks, so a placeholder definition is generated' },
+  AVZ363: { severity: 'warning', meaning: 'Something in a VPC cannot reach a service it uses without a NAT gateway' },
 };
 
 function isResource(x: Resource | Connection): x is Resource {
@@ -82,20 +87,126 @@ export function pushPolicyStatement(ctx: EmitContext, target: Resource, type: 'A
   return id;
 }
 
-/** Arrows between the same two shapes, in a stable order. */
-export function siblingIndex(ctx: ModelContext, c: Connection): number {
-  return ctx.model.connections.filter((x) => x.from === c.from && x.to === c.to).map((x) => x.id).sort().indexOf(c.id);
+/**
+ * Gives every item a name of its own. One that was recorded under a name keeps it. Otherwise the first to ask gets
+ * the plain name, and one that finds it taken gets a name with a hash, so nothing else is ever renamed.
+ */
+export function distinctNames<T>(items: T[], plain: (item: T) => string, hashed: (item: T) => string, recordedAs: (item: T, name: string) => boolean): Map<T, string> {
+  const names = new Map<T, string>();
+  const taken = new Set<string>();
+  const take = (item: T, name: string) => {
+    if (names.has(item) || taken.has(name)) return;
+    names.set(item, name);
+    taken.add(name);
+  };
+  for (const x of items) if (recordedAs(x, hashed(x))) take(x, hashed(x));
+  for (const x of items) if (recordedAs(x, plain(x))) take(x, plain(x));
+  for (const x of items) take(x, plain(x));
+  for (const x of items) if (!names.has(x)) names.set(x, hashed(x));
+  return names;
 }
 
-/** `OrdersToJobs`, with a number after the first arrow between the same two shapes. */
+/** What the names from `pairId` are used for. Only arrows with the same use can take each other's name. */
+function pairFamily(ctx: ModelContext, c: Connection): string {
+  const [from, to] = [ctx.resource(c.from).kind, ctx.resource(c.to).kind];
+  if (to !== FUNCTION && (from === BUS || (from === BUCKET && to === BUS))) return 'Rule';
+  if (to !== FUNCTION && from === SCHEDULE) return 'Schedule';
+  return `${from}>${to}`;
+}
+
+/**
+ * `OrdersToJobs`, with a number after the first arrow between the same two shapes. The second arrow to `Jobs` and the
+ * first one to `Jobs2` would both be `OrdersToJobs2`: then one of them gets a name with a hash.
+ */
 export function pairId(ctx: ModelContext, c: Connection): string {
-  const index = siblingIndex(ctx, c);
-  return `${ctx.resource(c.from).logicalId}To${ctx.resource(c.to).logicalId}${index <= 0 ? '' : index + 1}`;
+  const family = pairFamily(ctx, c);
+  const base = (x: Connection) => `${ctx.resource(x.from).logicalId}To${ctx.resource(x.to).logicalId}`;
+  const members = ctx.model.connections.filter((x) => pairFamily(ctx, x) === family);
+  const siblings = new Map<string, Connection[]>();
+  for (const x of members) (siblings.get(`${x.from}>${x.to}`) ?? siblings.set(`${x.from}>${x.to}`, []).get(`${x.from}>${x.to}`)!).push(x);
+  const index = new Map<Connection, number>();
+  for (const list of siblings.values()) [...list].sort((a, b) => (a.id < b.id ? -1 : 1)).forEach((x, i) => index.set(x, i));
+  const plain = (x: Connection) => `${base(x)}${index.get(x) === 0 ? '' : index.get(x)! + 1}`;
+  return distinctNames(
+    // An arrow that is alone between its shapes comes before the numbered ones.
+    [...members].sort((a, b) => index.get(a)! - index.get(b)!),
+    plain,
+    (x) => `${base(x)}Arrow${shortHash(`${ctx.resource(x.from).logicalId}>${ctx.resource(x.to).logicalId}>${index.get(x)}`, 6).toUpperCase()}`,
+    (x, name) => {
+      const at = `/Resources/${name}${family}/Properties`;
+      const target = JSON.stringify([recordedValue(ctx.model, `${at}/Targets`), recordedValue(ctx.model, `${at}/Target/Arn`)]);
+      return new RegExp(`["'.]${ctx.resource(x.to).logicalId}(Arn)?"`).test(target);
+    },
+  ).get(c)!;
 }
 
 /** Logical ID of the `AWS::Events::Rule` created for an arrow that leaves an event bus (or a bucket, for S3 events). */
 export function busRuleId(ctx: ModelContext, c: Connection): string {
   return `${pairId(ctx, c)}Rule`;
+}
+
+/**
+ * The ARN of the rule that delivers from an event bus to a queue or topic, for the policy of that target.
+ * When the two are in different stacks, the rule's stack already needs the target's, so the policy can't name the
+ * rule: it admits every rule on that bus instead.
+ */
+export function busRuleArn(ctx: ModelContext, c: Connection): string {
+  const bus = ctx.resource(c.from);
+  const target = ctx.catalog.target(ctx.config.target);
+  const [from, to] = [stackOf(bus, ctx.model), stackOf(ctx.resource(c.to), ctx.model)];
+  if (from?.id === to?.id || (target !== undefined && target.stacks !== true)) return `\${${busRuleId(ctx, c)}.Arn}`;
+  // Between two nested stacks even the name of the bus would be a loop, but it is known: the bus kind sets it.
+  const name = bus.settings['external'] === 'default' ? '' : from && to && externalOf(bus) === undefined ? `\${EnvironmentName}-${bus.logicalId}/` : `${ctx.refSub(bus)}/`;
+  return `arn:\${AWS::Partition}:events:\${AWS::Region}:\${AWS::AccountId}:rule/${name}*`;
+}
+
+const S3_DETAIL_TYPES: Record<string, string[]> = {
+  ObjectCreated: ['Object Created'],
+  ObjectRemoved: ['Object Deleted'],
+  LifecycleExpiration: ['Object Deleted'],
+  'ObjectRestore:Post': ['Object Restore Initiated'],
+  'ObjectRestore:Completed': ['Object Restore Completed'],
+  'ObjectRestore:Delete': ['Object Restore Expired'],
+  'ObjectTagging:Put': ['Object Tags Added'],
+  'ObjectTagging:Delete': ['Object Tags Deleted'],
+  'ObjectAcl:Put': ['Object ACL Updated'],
+  LifecycleTransition: ['Object Storage Class Changed'],
+  IntelligentTiering: ['Object Access Tier Changed'],
+  'ObjectAnnotation:Put': ['Object Annotation Created'],
+  'ObjectAnnotation:Delete': ['Object Annotation Removed'],
+  'ObjectRetention:Put': ['Object Retention Updated'],
+  'MultipartUpload:PartUploaded': ['Object Multipart Upload Part Created'],
+  'MultipartUpload:PartCopied': ['Object Multipart Upload Part Created'],
+  'MultipartUpload:Aborted': ['Object Multipart Upload Aborted'],
+};
+
+/** What EventBridge calls an S3 event such as `s3:ObjectTagging:Put`. Empty for one S3 does not send there. */
+export function s3DetailTypes(event: string): string[] {
+  const [group, action = '*'] = event.replace(/^s3:/, '').split(':');
+  const exact = S3_DETAIL_TYPES[`${group}:${action}`] ?? S3_DETAIL_TYPES[group];
+  if (exact) return exact;
+  return action === '*' ? [...new Set(Object.keys(S3_DETAIL_TYPES).filter((k) => k.startsWith(`${group}:`)).flatMap((k) => S3_DETAIL_TYPES[k]))] : [];
+}
+
+/** Reports the events of an arrow from a bucket that S3 does not send to EventBridge. */
+export function checkS3DetailTypes(ctx: ModelContext, c: Connection, events: string[]): void {
+  for (const e of events.filter((x) => s3DetailTypes(x).length === 0)) {
+    ctx.diag('AVZ302', `The event ${e} on the arrow '${ctx.resource(c.from).label}' → '${ctx.resource(c.to).label}' does not reach EventBridge, which carries the events of this arrow.`, [c], 'Use an event that S3 sends to EventBridge, such as s3:ObjectCreated:*, or a separate function for this event.');
+  }
+}
+
+/** True for a FIFO queue or topic. One that already exists shows it by its name. */
+export function isFifo(r: Resource): boolean {
+  return r.settings['fifo'] === true || (externalOf(r) ?? '').endsWith('.fifo');
+}
+
+/** Text from the diagram inside an `Fn::Sub` string: `${` is written as `${!`, or CloudFormation looks for a variable. */
+export function subText(text: string): string {
+  return text.replace(/\$\{(?!!)/g, '${!');
+}
+/** The same text where no `Fn::Sub` reads it. `${!x}` was the way to write `${x}` before aws-viz did it itself. */
+export function plainText(text: string): string {
+  return text.replace(/\$\{!/g, '${');
 }
 
 /**

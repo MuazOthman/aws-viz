@@ -3,7 +3,7 @@ import { deepEqual } from '../../util.js';
 import { ConnectionRule, defineConnection, defineKind, EmitContext, ModelContext, Plugin } from '../registry.js';
 import { BUCKET, BUS, FUNCTION, QUEUE, SCHEDULE, TOPIC, eventPattern, grant, namedQueue, tagsOf, words } from './helpers.js';
 import { KINESIS_READ } from './kinesis.js';
-import { PIPE, STREAM, WORKFLOW, Statement, busRuleId, emitServiceRole, externalOf, grantsOf, pairId, problem, pushPolicyStatement, s3DeliveryStatement, servicePrincipalStatement, statementOf } from './common.js';
+import { PIPE, STREAM, WORKFLOW, Statement, busRuleArn, busRuleId, checkS3DetailTypes, emitServiceRole, externalOf, grantsOf, isFifo, pairId, problem, pushPolicyStatement, s3DeliveryStatement, s3DetailTypes, servicePrincipalStatement, statementOf } from './common.js';
 
 // ============================================================================================
 // EventBridge rules to more targets, S3 notifications to queues and topics, Scheduler and Pipes (E-17)
@@ -77,7 +77,7 @@ function busRule(to: string): ConnectionRule {
         if (needsRole) {
           emitServiceRole(ctx, b.id, `${rule}Role`, 'events.amazonaws.com', c.grants.map((g) => statementOf(g, ctx)));
           t['RoleArn'] = { 'Fn::GetAtt': [`${rule}Role`, 'Arn'] };
-        } else allowDelivery(ctx, target, 'events.amazonaws.com', { 'Fn::GetAtt': [rule, 'Arn'] });
+        } else allowDelivery(ctx, target, 'events.amazonaws.com', ctx.sub(busRuleArn(ctx, c)));
         if (target.kind === QUEUE && target.settings['fifo'] === true) t['SqsParameters'] = { MessageGroupId: groupOf(c, b.logicalId) };
         if (typeof c.options['retries'] === 'number') t['RetryPolicy'] = { MaximumRetryAttempts: c.options['retries'] };
         const dlq = typeof c.options['dlq'] === 'string' ? ctx.byName(c.options['dlq']) : undefined;
@@ -117,6 +117,10 @@ function bucketRule(to: typeof QUEUE | typeof TOPIC): ConnectionRule {
       const b = ctx.resource(c.from);
       const target = ctx.resource(c.to);
       if (refuseExternalBucket(ctx, c, b)) return;
+      if (isFifo(target)) {
+        ctx.diag('AVZ301', `S3 can't send notifications to a FIFO ${d.what}, and '${target.label}' is one ('${b.label}' → '${target.label}').`, [c], to === QUEUE ? 'Draw the bucket to an event bus and the bus to the queue, or remove fifo from the queue.' : 'Remove fifo from the topic.');
+        return;
+      }
       grant(c, b, target, [d.action], [ctx.arnSub(target)]);
       warnExternalPolicy(ctx, c, target, 's3.amazonaws.com');
     },
@@ -169,6 +173,7 @@ const bucketToBus = defineConnection({
     const b = ctx.resource(c.from);
     const bus = ctx.resource(c.to);
     if (refuseExternalBucket(ctx, c, b)) return;
+    checkS3DetailTypes(ctx, c, s3Events(c));
     // S3 sends events to the default bus. Reaching another bus takes a rule, and a role that may put events there.
     if (!isDefaultBus(bus)) grant(c, b, bus, ['events:PutEvents'], [ctx.arnSub(bus)]);
   },
@@ -180,7 +185,7 @@ const bucketToBus = defineConnection({
       ctx.t.merge(['Resources', b.logicalId, 'Properties', 'NotificationConfiguration', 'EventBridgeConfiguration'], { EventBridgeEnabled: true });
       if (isDefaultBus(bus) || c.grants.length === 0) return;
       const rule = busRuleId(ctx, c);
-      const types = [...new Set(s3Events(c).map((e) => (e.includes('ObjectRemoved') ? 'Object Deleted' : e.includes('ObjectRestore') ? 'Object Restore Completed' : 'Object Created')))];
+      const types = [...new Set(s3Events(c).flatMap(s3DetailTypes))];
       const detail: Record<string, unknown> = { bucket: { name: [ctx.ref(b)] } };
       const prefix = c.options['prefix'] as string | undefined;
       const suffix = c.options['suffix'] as string | undefined;

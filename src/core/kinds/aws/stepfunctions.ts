@@ -249,7 +249,12 @@ const rules: ConnectionRule[] = [
       }
       grant(c, fn, w, startActions(c, w, ctx), [ctx.arnSub(w)]);
     },
-    emit: { sam: (c, ctx) => setEnv(ctx, ctx.resource(c.from), `${ctx.resource(c.to).logicalId}StateMachineArn`, ctx.arn(ctx.resource(c.to))) },
+    emit: {
+      sam(c, ctx) {
+        if (c.grants.length === 0) return; // Reported above.
+        setEnv(ctx, ctx.resource(c.from), `${ctx.resource(c.to).logicalId}StateMachineArn`, ctx.arn(ctx.resource(c.to)));
+      },
+    },
   }),
   defineConnection({
     from: ENDPOINT, to: WORKFLOW, intent: 'start', options: { ...SYNC }, since: '0.2',

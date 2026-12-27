@@ -4,6 +4,7 @@ import { createContext } from '../context.js';
 import { Diagnostics } from '../diagnostics.js';
 import type { Catalog, ModelContext } from '../kinds/registry.js';
 import { BUCKET, BUS, CLIENT, ENDPOINT, FUNCTION, QUEUE, SCHEDULE, TABLE, TOPIC } from '../kinds/aws/helpers.js';
+import { s3DetailTypes } from '../kinds/aws/common.js';
 import { parseHttpRoute } from '../labels.js';
 import { AppModel, Connection, Resource } from '../model.js';
 import { kindWord } from '../format.js';
@@ -268,7 +269,7 @@ function decide(c: Connection, from: Resource, to: Resource, payload: Payload, g
       // On a bus the object arrives as an EventBridge event from aws.s3, which the rules of the bus then match.
       const onward: Payload =
         to.kind === BUS && payload.known
-          ? { known: true, data: { source: 'aws.s3', 'detail-type': /Removed/.test(eventName) ? 'Object Deleted' : /Restore/.test(eventName) ? 'Object Restore Completed' : 'Object Created', detail: { bucket: { name: from.logicalId }, object: { key: key ?? '' } } } }
+          ? { known: true, data: { source: 'aws.s3', 'detail-type': s3DetailTypes(eventName)[0] ?? 'Object Created', detail: { bucket: { name: from.logicalId }, object: { key: key ?? '' } } } }
           : same;
       if (key !== undefined) {
         const m = matchS3Key(key, prefix, suffix);
