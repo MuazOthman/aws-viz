@@ -1,5 +1,5 @@
 import { Connection, Resource } from '../../model.js';
-import { parseHttpRoute } from '../../labels.js';
+import { routeOf } from '../../labels.js';
 import { nearest } from '../../util.js';
 import { ConnectionRule, defineConnection, defineKind, ModelContext, Plugin } from '../registry.js';
 import { ENDPOINT, FUNCTION, grant, tagsOf, words } from './helpers.js';
@@ -120,7 +120,7 @@ const rules: ConnectionRule[] = [
     resolve(c, ctx) {
       const api = ctx.resource(c.to);
       const pool = ctx.resource(c.from);
-      if (api.settings['apiType'] === 'websocket' || !parseHttpRoute(api.label)) {
+      if (api.settings['apiType'] === 'websocket' || !routeOf(api)) {
         ctx.diag('AVZ301', `'${api.label}' is not an HTTP route, and a user pool can only authorise HTTP routes.`, [c], "Name the endpoint with a method and path, such as 'GET /orders'.");
         return;
       }
@@ -135,7 +135,7 @@ const rules: ConnectionRule[] = [
       sam(c, ctx) {
         const pool = ctx.resource(c.from);
         const api = ctx.resource(c.to);
-        const route = parseHttpRoute(api.label);
+        const route = routeOf(api);
         const targets = ctx.outgoing(api);
         // With no target there is no route, and so nothing to protect.
         if (!route || api.settings['apiType'] === 'websocket' || targets.length === 0 || authorisers(api, ctx)[0]?.id !== c.id) return;

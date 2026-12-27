@@ -2,7 +2,7 @@
 import { stringify } from 'yaml';
 import type { Catalog } from '../kinds/registry.js';
 import { ENDPOINT } from '../kinds/aws/helpers.js';
-import { parseHttpRoute } from '../labels.js';
+import { routeOf } from '../labels.js';
 import type { AppModel, Connection, Resource } from '../model.js';
 import { compareStrings } from '../util.js';
 import { normaliseSchemaPath, schemaOfConnection, schemaOfResource } from './events.js';
@@ -43,7 +43,7 @@ export function httpRoutes(model: AppModel): HttpRoute[] {
   const routes: HttpRoute[] = [];
   for (const endpoint of model.resources) {
     if (endpoint.kind !== ENDPOINT || endpoint.settings['apiType'] === 'websocket' || endpoint.settings['external']) continue;
-    const route = parseHttpRoute(endpoint.label);
+    const route = routeOf(endpoint);
     if (!route) continue;
     // A route has one target. If the diagram gives it several (which is reported elsewhere), the first by name is described.
     const connection = model.connections

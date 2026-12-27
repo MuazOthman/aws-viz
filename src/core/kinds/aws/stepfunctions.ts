@@ -1,5 +1,5 @@
 import { Connection, Resource } from '../../model.js';
-import { parseHttpRoute } from '../../labels.js';
+import { routeOf } from '../../labels.js';
 import { ConnectionRule, defineConnection, defineKind, EmitContext, ModelContext, Plugin } from '../registry.js';
 import { BUS, ENDPOINT, FUNCTION, QUEUE, TABLE, TOPIC, grant, setEnv, tagsOf } from './helpers.js';
 import { MODEL, WORKFLOW, emitServiceRole, externalOf, grantsOf, problem, statementOf } from './common.js';
@@ -263,7 +263,7 @@ const rules: ConnectionRule[] = [
     resolve(c, ctx) {
       const api = ctx.resource(c.from);
       const w = ctx.resource(c.to);
-      if (api.settings['apiType'] === 'websocket' || !parseHttpRoute(api.label)) {
+      if (api.settings['apiType'] === 'websocket' || !routeOf(api)) {
         ctx.diag('AVZ301', `'${api.label}' is not an HTTP route, and only HTTP routes can start a workflow.`, [c], "Name the endpoint with a method and path, such as 'POST /orders'.");
         return;
       }
@@ -278,7 +278,7 @@ const rules: ConnectionRule[] = [
         if (c.grants.length === 0) return;
         const api = ctx.resource(c.from);
         const w = ctx.resource(c.to);
-        const route = parseHttpRoute(api.label);
+        const route = routeOf(api);
         if (!route) return;
         const role = `${api.logicalId}To${w.logicalId}Role`;
         emitServiceRole(ctx, api.id, role, 'apigateway.amazonaws.com', c.grants.map((g) => statementOf(g, ctx)));

@@ -68,6 +68,8 @@ export interface Resource {
   ignored: Record<string, string>;
   /** Settings that `environments` in the config changes for this resource, so its own entry in the template must hold them. */
   variesBy?: string[];
+  /** For an HTTP endpoint that is not named with its route: the route on its arrow. */
+  route?: { method: string; path: string };
 }
 
 export type Intent =

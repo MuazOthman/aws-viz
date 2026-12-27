@@ -1,5 +1,5 @@
 import { Connection, Resource } from '../../model.js';
-import { parseHttpRoute } from '../../labels.js';
+import { routeOf } from '../../labels.js';
 import { shortHash } from '../../util.js';
 import { ConnectionRule, defineConnection, defineKind, ModelContext, Plugin } from '../registry.js';
 import { BUCKET, CLIENT, ENDPOINT, grant, tagsOf } from './helpers.js';
@@ -39,7 +39,7 @@ export function behavioursOf(d: Resource, ctx: ModelContext): { all: Behaviour[]
     const path = typeof c.options['path'] === 'string' ? c.options['path'] : undefined;
     if (target.kind === BUCKET) all.push({ c, target, origin: target.logicalId, ...(path !== undefined ? { path } : {}) });
     else if (target.kind === ENDPOINT) {
-      const route = parseHttpRoute(target.label);
+      const route = routeOf(target);
       // An endpoint with no target creates no API.
       if (!route || target.settings['apiType'] === 'websocket' || ctx.outgoing(target).length === 0) continue;
       all.push({ c, target, origin: API_ORIGIN, path: path ?? pathPatternOf(route.path) });
@@ -249,7 +249,7 @@ const rules: ConnectionRule[] = [
     defaultDoc: "Origin for the route's path", creates: 'HTTP API origin and a behaviour without caching',
     resolve(c, ctx) {
       const api = ctx.resource(c.to);
-      if (api.settings['apiType'] === 'websocket' || !parseHttpRoute(api.label)) {
+      if (api.settings['apiType'] === 'websocket' || !routeOf(api)) {
         ctx.diag('AVZ301', `'${api.label}' is not an HTTP route, and a distribution can only use HTTP routes as an origin.`, [c], "Name the endpoint with a method and path, such as 'GET /items'.");
       } else if (ctx.outgoing(api).length === 0) {
         problem(ctx, 'AVZ350', `'${api.label}' has no target, so there is no API for '${ctx.resource(c.from).label}' to forward to.`, [c], 'Draw an arrow from the endpoint to the function that handles it.');

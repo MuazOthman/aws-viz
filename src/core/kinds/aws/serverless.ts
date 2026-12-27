@@ -1,6 +1,6 @@
 import { Connection, Resource } from '../../model.js';
 import { cleanString } from '../../names.js';
-import { parseHttpRoute } from '../../labels.js';
+import { parseHttpRoute, routeOf } from '../../labels.js';
 import { clone, isPlainObject, shortHash } from '../../util.js';
 import { NODE_RUNTIME } from '../../emit/versions.js';
 import { FIREHOSE, USERPOOL, WORKFLOW, busRuleArn, checkS3DetailTypes, distinctNames, externalOf, isFifo, plainText, problem, s3DeliveryStatement, s3DetailTypes, subText } from './common.js';
@@ -668,6 +668,17 @@ export function isWebSocket(r: Resource): boolean {
   return r.settings['apiType'] === 'websocket';
 }
 
+/** The HTTP routes on the arrows from an endpoint to functions, each once. */
+function arrowRoutes(api: Resource, ctx: ModelContext): Array<{ method: string; path: string }> {
+  const found = ctx.outgoing(api).filter((c) => ctx.resource(c.to).kind === FUNCTION).flatMap(words).map(parseHttpRoute).filter((x) => x !== undefined);
+  return found.filter((x, i) => found.findIndex((y) => y.method === x.method && y.path === x.path) === i);
+}
+
+function sameRoute(a: Resource, b: Resource): boolean {
+  const [x, y] = [routeOf(a), routeOf(b)];
+  return x !== undefined && y !== undefined && x.method === y.method && x.path === y.path;
+}
+
 const endpoint = defineKind({
   kind: ENDPOINT,
   title: 'API endpoint',
@@ -682,11 +693,16 @@ const endpoint = defineKind({
   nameOf: (label) => cleanString(label),
   refSub: (r) => (isWebSocket(r) ? `\${${r.logicalId}}` : '${HttpApiResource}'),
   infer(r, ctx) {
-    if ('apiType' in r.settings) return;
     const out = ctx.outgoing(r);
+    if (!parseHttpRoute(r.label) && r.settings['apiType'] !== 'websocket') {
+      // `Orders API` with an arrow `GET /items` says the same as an endpoint named `GET /items`.
+      const route = arrowRoutes(r, ctx)[0];
+      if (route) r.route = route;
+    }
+    if ('apiType' in r.settings) return;
     const sendsTo = ctx.incoming(r).some((c) => ctx.resource(c.from).kind === FUNCTION);
     let type: string | undefined;
-    if (parseHttpRoute(r.label)) type = 'http';
+    if (routeOf(r)) type = 'http';
     // Without either sign it could be a mistyped route, so nothing is guessed: `validate` reports it.
     else if (sendsTo || out.some((c) => words(c).length > 0)) type = 'websocket';
     if (type) {
@@ -696,12 +712,22 @@ const endpoint = defineKind({
   },
   validate(r, ctx) {
     if (!('apiType' in r.settings)) {
-      ctx.diag('AVZ208', `API endpoint '${r.label}' is neither an HTTP route nor a WebSocket API.`, [r], "Name an HTTP endpoint with its route, such as 'GET /items', or 'ANY /{proxy+}' to send every request to one function. For a WebSocket API, label its arrows with route keys such as $connect or $default.");
+      ctx.diag('AVZ208', `API endpoint '${r.label}' is neither an HTTP route nor a WebSocket API.`, [r], "Name an HTTP endpoint with its route, such as 'GET /items', or 'ANY /{proxy+}' to send every request to one function; the route can also be the label of its arrow. For a WebSocket API, label its arrows with route keys such as $connect or $default.");
       return;
     }
     const targets = ctx.outgoing(r).filter((c) => ctx.resource(c.to).kind === FUNCTION);
     if (!isWebSocket(r)) {
-      if (!parseHttpRoute(r.label)) {
+      const several = r.route ? arrowRoutes(r, ctx).map((x) => `${x.method} ${x.path}`) : [];
+      if (several.length > 1) {
+        ctx.diag('AVZ208', `The arrows of '${r.label}' have ${several.length} routes (${several.join(', ')}), but an endpoint is one route.`, [r, ...targets], 'Draw an endpoint for each route, named with its method and path.');
+        return;
+      }
+      const same = ctx.model.resources.find((x) => x.kind === ENDPOINT && x.id !== r.id && !isWebSocket(x) && ctx.outgoing(x).length > 0 && targets.length > 0 && sameRoute(x, r));
+      // Reported once, on the later of the two.
+      if (same && (same.logicalId < r.logicalId || (same.logicalId === r.logicalId && same.id < r.id))) {
+        ctx.diag('AVZ208', `'${same.label}' and '${r.label}' are both the route ${routeOf(r)!.method} ${routeOf(r)!.path}, but a route has one target.`, [same, r], 'Remove one of them, or give it another method or path.');
+      }
+      if (!routeOf(r)) {
         ctx.diag('AVZ208', `HTTP endpoint '${r.label}' is not a route.`, [r], "Name it with a method and path, such as 'GET /items' or 'ANY /{proxy+}'.");
       }
       if (targets.length > 1) {
@@ -823,7 +849,7 @@ const rules: ConnectionRule[] = [
       sam(c, ctx) {
         const api = ctx.resource(c.from);
         if (isWebSocket(api)) return; // Routes are created with the API.
-        const route = parseHttpRoute(api.label);
+        const route = routeOf(api);
         if (!route) return;
         setEvent(ctx, ctx.resource(c.to), c.eventName ?? `${api.logicalId}Api`, { Type: 'HttpApi', Properties: { Path: route.path, Method: route.method, ApiId: { Ref: 'HttpApiResource' } } });
       },

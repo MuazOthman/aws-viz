@@ -5,7 +5,7 @@ import { Diagnostics } from '../diagnostics.js';
 import type { Catalog, ModelContext } from '../kinds/registry.js';
 import { BUCKET, BUS, CLIENT, ENDPOINT, FUNCTION, QUEUE, SCHEDULE, TABLE, TOPIC } from '../kinds/aws/helpers.js';
 import { s3DetailTypes } from '../kinds/aws/common.js';
-import { parseHttpRoute } from '../labels.js';
+import { routeOf } from '../labels.js';
 import { AppModel, Connection, Resource } from '../model.js';
 import { kindWord } from '../format.js';
 import { clone, isPlainObject } from '../util.js';
@@ -264,7 +264,7 @@ function decide(c: Connection, from: Resource, to: Resource, payload: Payload, g
         if (key === selected) return { outcome: 'delivered', reason: selected === wanted ? `The route key ${wanted} selects this route.` : `No route is named ${wanted}, so $default handles it.`, next: same };
         return { outcome: 'not-triggered', reason: `This arrow is the route ${key}; the message selects ${selected}.` };
       }
-      const route = parseHttpRoute(from.label);
+      const route = routeOf(from);
       if (!route) return { outcome: 'not-triggered', reason: `${q(from.label)} is not a route such as 'GET /items', so API Gateway has nothing to call.` };
       const m = matchHttpRoute(route, payload.known ? str(payload.data['method']) : undefined, payload.known ? str(payload.data['path']) : undefined);
       if (!m.matches) return { outcome: 'not-triggered', reason: `${m.reason} API Gateway answers 404 for a request that matches no route.` };

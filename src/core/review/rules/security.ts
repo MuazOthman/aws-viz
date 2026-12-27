@@ -1,5 +1,5 @@
 import { BUCKET, CLIENT, ENDPOINT, FUNCTION } from '../../kinds/aws/helpers.js';
-import { parseHttpRoute } from '../../labels.js';
+import { routeOf } from '../../labels.js';
 import { USERPOOL } from '../../kinds/aws/common.js';
 import type { AppModel, Grant, Resource } from '../../model.js';
 import { referencesOf } from '../../moves.js';
@@ -234,7 +234,7 @@ const HTTP_API = 'HttpApiResource';
 /** Whether the route of `endpoint` to `fn` asks who is calling. The API's own authorisers only do that if one is the default. */
 function hasAuthoriser(ctx: ReviewContext, endpoint: Resource, fn: Resource): boolean {
   if (!ctx.hasTemplate) return ctx.incoming(endpoint).some((c) => find(ctx, c.from)?.kind === USERPOOL);
-  const route = parseHttpRoute(endpoint.label);
+  const route = routeOf(endpoint);
   const eventIn = (template: Record<string, TemplateResource>): Record<string, unknown> | undefined => {
     const events = getAt(template[fn.logicalId], ['Properties', 'Events']);
     const http = (isPlainObject(events) ? Object.values(events) : []).filter(isPlainObject).filter((e) => e['Type'] === 'HttpApi' && isPlainObject(e['Properties'])).map((e) => e['Properties'] as Record<string, unknown>);

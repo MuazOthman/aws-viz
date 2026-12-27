@@ -125,6 +125,11 @@ export function parseHttpRoute(text: string): { method: string; path: string } |
   return { method, path: m[2] };
 }
 
+/** The HTTP route of an endpoint: its name, or else the label of its arrow. */
+export function routeOf(endpoint: { label: string; route?: { method: string; path: string } }): { method: string; path: string } | undefined {
+  return endpoint.route ?? parseHttpRoute(endpoint.label);
+}
+
 /** `$connect`, `$disconnect`, `$default`, or a custom route key made of one word. */
 export function isWebSocketRouteKey(text: string): boolean {
   return /^\$(connect|disconnect|default)$/.test(text) || /^[A-Za-z0-9_.\-/]+$/.test(text);

@@ -51,7 +51,7 @@ function triggerOf(c: Connection, from: Resource): TriggerSpec | undefined {
     case ENDPOINT:
       return from.settings['apiType'] === 'websocket'
         ? { type: 'APIGatewayProxyWebsocketEventV2', result: 'APIGatewayProxyStructuredResultV2', imports: ['APIGatewayProxyWebsocketEventV2', 'APIGatewayProxyStructuredResultV2'], sample: 'websocket', what: `WebSocket route ${(c.options['words'] as string[] | undefined)?.[0] ?? '$default'} of '${from.label}'`, ret: "{ statusCode: 200, body: 'OK' }", pyReturn: "{'statusCode': 200, 'body': 'OK'}" }
-        : { type: 'APIGatewayProxyEventV2', result: 'APIGatewayProxyResultV2', imports: ['APIGatewayProxyEventV2', 'APIGatewayProxyResultV2'], sample: 'http', what: `HTTP ${from.label}`, ret: "{ statusCode: 501, body: JSON.stringify({ message: 'Not implemented' }) }", pyReturn: "{'statusCode': 501, 'body': json.dumps({'message': 'Not implemented'})}" };
+        : { type: 'APIGatewayProxyEventV2', result: 'APIGatewayProxyResultV2', imports: ['APIGatewayProxyEventV2', 'APIGatewayProxyResultV2'], sample: 'http', what: `HTTP ${from.route ? `${from.route.method} ${from.route.path}` : from.label}`, ret: "{ statusCode: 501, body: JSON.stringify({ message: 'Not implemented' }) }", pyReturn: "{'statusCode': 501, 'body': json.dumps({'message': 'Not implemented'})}" };
     case BUCKET:
       return c.options['via'] === 'eventbridge'
         ? { type: 'EventBridgeEvent<string, S3ObjectDetail>', imports: ['EventBridgeEvent'], sample: 's3-eventbridge', what: `objects in '${from.label}' (delivered by EventBridge)` }
