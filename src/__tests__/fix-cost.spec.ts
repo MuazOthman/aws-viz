@@ -157,6 +157,17 @@ describe('usage values', () => {
     expect((parseUsage('rate', text) as { value: number }).value).toBeCloseTo(value, 6);
   });
 
+  test.each([
+    ['1M req/month', 1e6], ['1M reqs', 1e6], ['100 req/s', 100 * HOUR * 3600], ['2k msgs per hour', 2000 * HOUR], ['50 ops/sec', 50 * HOUR * 3600], ['3M queries/month', 3e6], ['10 transactions/min', 10 * HOUR * 60],
+    ['200 emails a day', (200 * HOUR) / 24], ['1 million page/month', 1e6],
+  ])('%s, with an ordinary word for what is counted', (text, value) => {
+    expect((parseUsage('rate', text) as { value: number }).value).toBeCloseTo(value, 6);
+  });
+
+  test.each(['5 dozen reqs', '2 lakh', '3 trillion req/month', '100 req/fortnight', '100 reqs fortnightly', '4 quarterly', '10 nightly', '100 rpd', '20 percent', '100 req/ms'])('%s, where a word changes the amount, is refused', (text) => {
+    expect(parseUsage('rate', text)).toHaveProperty('error');
+  });
+
   test.each(['100 rph', '100 per', '5 zillion', '5 dozens/month', '100 secondly', '20 bananas'])('%s is refused', (text) => {
     expect(parseUsage('rate', text)).toHaveProperty('error');
   });

@@ -95,6 +95,8 @@ const PERIOD_WORDS: Record<string, string> = {
 const COUNTED = [
   'request', 'message', 'event', 'invocation', 'execution', 'run', 'call', 'read', 'write', 'operation', 'item', 'record', 'object', 'file',
   'upload', 'download', 'put', 'get', 'publish', 'delivery', 'connection', 'user', 'order', 'time',
+  'req', 'msg', 'op', 'exec', 'conn', 'txn', 'transaction', 'query', 'search', 'lookup', 'insert', 'update', 'delete', 'hit', 'view', 'page', 'visit',
+  'click', 'session', 'job', 'task', 'notification', 'email', 'document', 'image', 'photo', 'video', 'row', 'customer', 'device', 'client', 'trigger',
 ];
 const MILLISECONDS: Record<string, number> = { ms: 1, millisecond: 1, milliseconds: 1, s: 1000, sec: 1000, secs: 1000, second: 1000, seconds: 1000, m: 60000, min: 60000, mins: 60000, minute: 60000, minutes: 60000 };
 const BYTES: Record<string, number> = { b: 1, byte: 1, bytes: 1, kb: 1024, kib: 1024, mb: 1024 ** 2, mib: 1024 ** 2, gb: 1024 ** 3, gib: 1024 ** 3, tb: 1024 ** 4, tib: 1024 ** 4, pb: 1024 ** 5, pib: 1024 ** 5 };
