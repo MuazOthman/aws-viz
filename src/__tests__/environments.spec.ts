@@ -40,6 +40,14 @@ describe('environments (E-10)', () => {
     expect(project.plan().changeSet.files).toEqual([]);
   });
 
+  test.each(['cdk', 'terraform'])('target %s refuses values that differ, instead of writing the common ones', (target) => {
+    const { plan } = run({ dev: {}, prod: { resources: { GetItems: { memory: 1024 } } } }, { target });
+    expect(plan.blocked).toBe(true);
+    expect(plan.changeSet.diagnostics.find((d) => d.code === 'AVZ214')?.message).toContain('GetItemsMemorySize');
+    // Environments that only have names, or repeat the common value, are fine.
+    expect(run({ dev: {}, prod: { resources: { GetItems: { memory: 256 } } } }, { target }).plan.blocked).toBe(false);
+  });
+
   test('a bad value in one environment is reported with the environment', () => {
     const { plan } = run({ prod: { resources: { GetItems: { memroy: 1 } } } });
     expect(plan.changeSet.diagnostics.find((d) => d.code === 'AVZ203')?.message).toContain('environment prod');

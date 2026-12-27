@@ -116,7 +116,7 @@ const COMMON = ['logicalId', 'description', 'external', 'tags', 'cost'];
     AVZ211: 'Give each shape its own `logicalId`, or remove the property from one of them.',
     AVZ212: 'Use a kind from the supported services, or load the plugin that defines it with `--plugins`.',
     AVZ213: 'Put the resources that must be together in the same stack box, as the message says.',
-    AVZ214: 'Environments can change single values such as memory and timeout. Move anything else into the diagram.',
+    AVZ214: 'Environments can change single values such as memory and timeout. Move anything else into the diagram. Only the target `sam` can write values that differ; for CDK and Terraform, give them one value for every environment.',
     AVZ215: 'Draw a VPC group around the database and the functions that connect to it.',
     AVZ301: 'Check the direction of the arrow: it points at what is acted on. The message lists what is allowed.',
     AVZ302: 'Correct the label. The verbs and options of each arrow are in the connection reference.',

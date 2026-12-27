@@ -140,6 +140,7 @@ What `ctx` offers, besides the model:
 | `ctx.blueprint({ cloudFormation: true })` | A framework that also accepts raw CloudFormation. Every other service is then in `cloudFormation` |
 | `ctx.template` | The finished SAM template as data |
 | `ctx.artifactOf(fn)` | Where a function's code is and how it is packaged, in any language |
+| `environments: true` on the target | Saying that you write the lookups and `Mappings` of `ctx.template`. Without it, values that differ by environment are an error |
 | `ctx.unsupported(message, on)` | Reporting what the target leaves out |
 
 References in a blueprint are `Fn::Sub` strings such as `${Orders.Arn}`. `parseSub` splits them into parts.

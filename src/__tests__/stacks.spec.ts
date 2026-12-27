@@ -143,6 +143,25 @@ describe('dependencies between resources, with nested stacks', () => {
   });
 });
 
+describe('stacks whose names would give one file', () => {
+  test.each([
+    [['Data', 'Data']],
+    [['Data', 'Data', 'Data2']],
+    [['Data', 'data']],
+    [['Data', 'Data Stack', 'Data Stack 2']],
+  ])('%j each get their own', (labels) => {
+    const shapes = labels.flatMap((label, i) => [stack(`s${i}`, label, i * 400), { id: `t${i}`, type: 'table', label: `Table ${i}`, parent: `s${i}` }]);
+    const project = memoryProject({ 'app.drawio': drawio({ shapes }) });
+    expect(project.generate().blocked).toBe(false);
+    const files = Object.keys(project.files).filter((f) => /^template\..+\.yaml$/.test(f));
+    expect(new Set(files.map((f) => f.toLowerCase())).size).toBe(labels.length);
+    expect(files.flatMap((f) => Object.keys(yaml(project.files[f]).Resources)).sort()).toEqual(labels.map((_, i) => `Table${i}`));
+    const locations = Object.values(yaml(project.files['template.yaml']).Resources).map((r: any) => r.Properties.Location.slice(2));
+    expect(locations.sort()).toEqual(files.sort());
+    expect(project.plan().changeSet.files).toEqual([]);
+  });
+});
+
 describe('a run that never removes (watch --write)', () => {
   const full: TestPage = {
     shapes: [stack('s1', 'Orders', 0), { id: 't', type: 'table', label: 'Orders Table', parent: 's1' }, { id: 'f', type: 'function', label: 'Place', parent: 's1' }, { id: 'g', type: 'function', label: 'Old', parent: 's1' }, { id: 'top', type: 'topic', label: 'Alerts', x: 900, y: 0 }],

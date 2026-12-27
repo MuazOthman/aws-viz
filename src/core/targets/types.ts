@@ -57,6 +57,11 @@ export interface TargetDefinition {
   npm?: boolean;
   /** Stack boxes in the diagram become separate stacks. Without this they are reported as unused. */
   stacks?: boolean;
+  /**
+   * Values that differ by environment work: the target writes the `Mappings` of `ctx.template` and the lookups in
+   * it. A blueprint has only the common values, so without this such values are an error (AVZ214).
+   */
+  environments?: boolean;
   /** Only for SAM: the template on disk is merged with the wanted one, keeping hand edits. */
   mergesTemplate?: boolean;
   /** The command that deploys the project, shown by `aws-viz deploy`, which itself runs SAM only. */

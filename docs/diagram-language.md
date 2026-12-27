@@ -105,6 +105,9 @@ aws-viz writes one template. Each value that differs becomes a lookup keyed by t
 parameter, so the same template deploys to every environment. Environments can change single values
 such as memory, timeout and capacity; they cannot add or remove resources.
 
+This works with the target `sam`. CDK and Terraform output has one value for every environment, so with those
+targets a value that differs is an error ([AVZ214](diagnostics/AVZ214.md)).
+
 ## Turning a rule off
 
 On one shape: the property `aws-viz.ignore` with a rule code and a reason, such as

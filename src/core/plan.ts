@@ -511,6 +511,17 @@ export function plan(input: PlanInput): Plan {
   if (!target.stacks && model.containers.some((c) => c.kind === 'stack')) {
     diagnostics.add({ code: 'AVZ413', severity: 'warning', message: `Stack boxes are not used by target '${target.name}'; everything goes into one stack.`, shapes: model.containers.filter((c) => c.kind === 'stack').flatMap((c) => c.shapes) });
   }
+  const perEnvironment = getAt(sam.template, ['Mappings', 'Environments']);
+  if (!target.environments && isPlainObject(perEnvironment)) {
+    // Writing the common values instead would deploy the wrong ones without anyone noticing.
+    const names = uniq(Object.values(perEnvironment).flatMap((values) => Object.keys(values as Record<string, unknown>)));
+    diagnostics.add({
+      code: 'AVZ214',
+      file: 'aws-viz.config.json',
+      message: `Target '${target.name}' can't write values that differ by environment, and these do: ${names.join(', ')}.`,
+      hint: "Give them one value for every environment, or use target 'sam'.",
+    });
+  }
   const contracts = emitContracts(model, catalog, read, { config });
   diagnostics.addAll(contracts.diagnostics);
   Object.assign(handlers.generated, contracts.generated);

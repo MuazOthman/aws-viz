@@ -8,6 +8,7 @@ export const sam = defineTarget({
   name: 'sam',
   title: 'AWS SAM',
   stacks: true,
+  environments: true,
   mergesTemplate: true,
   deploy: 'aws-viz deploy',
   // The template is merged by the planner, which every target relies on to work out changes.
