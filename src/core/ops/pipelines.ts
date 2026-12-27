@@ -17,6 +17,8 @@ export interface PipelineOptions {
   template?: string;
   /** The project has npm packages to install and npm scripts to test with. Default true. */
   npm?: boolean;
+  /** TypeScript is bundled with webpack, as in projects from aws-viz 0.0.x. `sam build` then packages what webpack wrote to build/. */
+  webpack?: boolean;
   /** Python versions of the functions, such as ['3.15']. `sam build` needs each of them. Default: none. */
   python?: string[];
   /** Folder of the handlers, for the packages of Python functions. Default 'src/handlers'. */
@@ -170,6 +172,8 @@ export function pipelineTemplate(kind: 'github', options: PipelineOptions): Reco
     `      - uses: ${A.setupSam}`,
     '        with:',
     '          use-installer: true',
+    // Without it, SAM finds no code, says so in passing, and still succeeds with empty functions.
+    ...(options.webpack ? ['      - name: Bundle with webpack', '        run: npx --no-install webpack'] : []),
     '      - name: Build',
     // SAM looks for esbuild on the PATH, and it is one of the project's packages.
     `        run: ${npm ? 'PATH="$PATH:$PWD/node_modules/.bin" ' : ''}sam ${samBuildArguments(template).join(' ')}`,

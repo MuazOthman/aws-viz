@@ -58,7 +58,7 @@ fail at start-up until you do one of these:**
 | `afterAppCompiled` callback | Still called, with the old model shape, for the diagram you pass. `getComponentByName` takes the label or the name in the template |
 | Several diagrams in one workspace | Calls add up, as before: `updateWorkspace` also reads the other diagrams in the lock file. What is only in a diagram you deleted is removed; anything that holds data stops the run |
 | A diagram outside the workspace | Still works from code. The command line reads only diagrams in the project folder |
-| Webpack-based projects | Keep their webpack build, `CodeUri` and `Handler`, also for functions that a colour gives a Python runtime ([AVZ232](diagnostics/AVZ232.md)) |
+| Webpack-based projects | Keep their webpack build, `CodeUri` and `Handler`, also for functions that a colour gives a Python runtime ([AVZ232](diagnostics/AVZ232.md)). `aws-viz deploy` and the workflow of `aws-viz pipeline` run webpack before `sam build` |
 | Handler files | Never modified |
 
 ## What breaks

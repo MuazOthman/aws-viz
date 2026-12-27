@@ -8,7 +8,7 @@ import { ChangeSetReport, nestedChangeSetRequest, readChangeSet, statefulTypes }
 import { Command, EXIT } from '../command.js';
 import { defaultDeployOptions, hasOption, optionValue, samDeploySettings } from '../sam-options.js';
 import { runTool } from '../tools.js';
-import { exitCodeFor, pluginsHint } from './shared.js';
+import { exitCodeFor, pluginsHint, usesWebpack } from './shared.js';
 
 /** How often, and how many times, to ask whether the change set of the nested stacks is ready. */
 const POLL_MS = 3000;
@@ -60,6 +60,11 @@ export const deploy: Command = {
       ctx.out(`$ ${cmd} ${args.join(' ')}\n`);
       return runTool(cmd, args, { cwd: ctx.cwd, env, capture });
     };
+    // SAM packages what webpack wrote to build/. Without it, the functions would be empty or as they were before.
+    if (usesWebpack(p, config) && run('npx', ['--no-install', 'webpack']).status !== 0) {
+      ctx.err("The TypeScript functions could not be bundled with webpack, so nothing was deployed. Run 'npm install' if webpack is not installed.\n");
+      return EXIT.problems;
+    }
     const build = run('sam', ['build', '--template', config.template]);
     if (build.missing) {
       ctx.err('The SAM CLI was not found. Install it from https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-sam-cli.html\n');

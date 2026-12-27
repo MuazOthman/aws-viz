@@ -6,6 +6,7 @@ import { FUNCTION, languageOf, runtimeOf } from '../../core/kinds/aws/helpers.js
 import { formatDiagnostics } from '../../core/diagnostics.js';
 import { loadConfig, planProject, resolveInside } from '../../node/project.js';
 import { Command, EXIT, list } from '../command.js';
+import { usesWebpack } from './shared.js';
 
 const pipeline: Command = {
   name: 'pipeline',
@@ -48,6 +49,7 @@ const pipeline: Command = {
       environments,
       template: config.template,
       npm,
+      webpack: usesWebpack(p, config),
       python,
       handlersDirectory: config.handlers.directory,
       nestedStacks: Object.keys(p.lock.stacks ?? {}).length > 0,
