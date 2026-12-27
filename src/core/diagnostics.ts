@@ -93,6 +93,7 @@ export const CODES: Record<string, { severity: Severity; meaning: string }> = {
   AVZ607: { severity: 'info', meaning: 'Value of an adopted template is kept, because the diagram has no setting for it' },
   AVZ608: { severity: 'error', meaning: 'Function is not a SAM function, so aws-viz cannot take it over' },
   AVZ609: { severity: 'warning', meaning: 'Function of an adopted template would run the code of another folder' },
+  AVZ610: { severity: 'error', meaning: 'Two arrows stand for the same event of the template' },
   AVZ621: { severity: 'error', meaning: 'Schema file does not exist' },
   AVZ622: { severity: 'error', meaning: 'Schema file cannot be used' },
   AVZ623: { severity: 'info', meaning: 'Parts of a schema are not checked by the generated validator' },

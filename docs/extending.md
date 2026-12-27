@@ -122,6 +122,8 @@ Usage flows both ways between built-in services and yours: a function's invocati
 and records in your stream can become invocations. The same holds for events and load in `simulate`.
 
 - Arrows from a function are found from its permissions, without `import.arrows`.
+- An arrow found by `import.arrows` stays connected to `generate` when its rule writes a resource of the same logical ID and
+  type. Otherwise the arrow only shows what the template has, so that nothing is created twice.
 - For `import`, a kind needs `cfnTypes`: Terraform state is first rewritten as CloudFormation.
 - Values Terraform marks as sensitive never reach the plugin, and what looks like a secret in its answer is
   left out.

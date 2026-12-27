@@ -37,6 +37,13 @@ here. Did you mean 'memory'?`
 `external` marks a resource that already exists somewhere else. aws-viz grants access to it but does
 not create it.
 
+`aws-viz import` sets two properties itself. You can see them with Edit Data:
+
+| Property | Meaning |
+|---|---|
+| `aws-viz.event=Nightly`, on an arrow | The arrow is the event `Nightly` of the template. Without it, a second event would be added |
+| `aws-viz.existing=/Resources/...`, on an arrow or an API | It shows something the template already has, which aws-viz leaves as it is ([AVZ605](diagnostics/AVZ605.md)) |
+
 A value that looks like a secret stops generation ([AVZ207](diagnostics/AVZ207.md)). Keep secrets
 out of diagrams.
 

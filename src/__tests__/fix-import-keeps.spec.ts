@@ -1,10 +1,11 @@
+import { detectDrift } from '../core/drift/index.js';
 import { importTemplate, importToDrawio, importToPages, writeDrawio } from '../core/import/index.js';
 import { importTerraformState } from '../core/import/terraform-state.js';
 import { defaultCatalog } from '../core/kinds/index.js';
 import type { Plan } from '../core/plan.js';
 import { getAt } from '../core/util.js';
 import { readYaml } from '../core/yaml/cfn.js';
-import { MemoryProject, memoryProject } from '../testing.js';
+import { drawio, MemoryProject, memoryProject } from '../testing.js';
 
 /** What aws-viz can't express must survive `import` and `generate` unchanged, or be announced. It never gets wider. */
 const catalog = defaultCatalog();
@@ -129,6 +130,17 @@ Resources:
     expect(codes(taken.plan).filter((c) => c === 'AVZ606')).toEqual([]);
   });
 
+  test('drift calls neither what was kept nor what the diagram shows a hand edit, until it is changed', () => {
+    const { project } = takeOver(`${TRIGGERS}  Orders: { Type: AWS::Events::EventBus, Properties: { Name: orders-prod } }
+  Mapping: { Type: AWS::Lambda::EventSourceMapping, Properties: { EventSourceArn: !GetAtt Orphans.Arn, FunctionName: !Ref Worker } }
+  Orphans: { Type: AWS::SQS::Queue }
+`);
+    const drift = () => detectDrift({ plan: project.plan(), catalog, templateText: project.files['template.yaml'] }).differences.map((d) => d.id);
+    expect(drift()).toEqual([]);
+    project.files['template.yaml'] = project.files['template.yaml'].replace('orders-prod', 'orders-new');
+    expect(drift()).toEqual(['/Resources/Orders/Properties/Name']);
+  });
+
   test('a later change of the label changes the event that is there', () => {
     const { project } = takeOver(TRIGGERS);
     project.files['app.drawio'] = project.files['app.drawio'].replace('level=high', 'level=low');
@@ -137,6 +149,17 @@ Resources:
     const events = yaml(project.files['template.yaml']).Resources.Worker.Properties.Events;
     expect(events['Alerted'].Properties.FilterPolicy).toEqual({ level: ['low'] });
     expect(Object.keys(events)).toHaveLength(9);
+  });
+
+  test('a copied arrow with the name of an event is reported, instead of one event written over the other', () => {
+    const plan = memoryProject({
+      'app.drawio': drawio({
+        shapes: [{ id: 'a', type: 'queue', label: 'A' }, { id: 'b', type: 'queue', label: 'B' }, { id: 'f', type: 'function', label: 'F' }],
+        edges: [{ from: 'a', to: 'f', props: { 'aws-viz.event': 'Consume' } }, { from: 'b', to: 'f', props: { 'aws-viz.event': 'Consume' } }],
+      }),
+    }).plan();
+    expect(plan.blocked).toBe(true);
+    expect(plan.changeSet.diagnostics.find((d) => d.code === 'AVZ610')!.message).toBe("Two arrows to 'F' stand for its event 'Consume': from 'A' and from 'B'.");
   });
 
   const SEPARATE = `
@@ -340,6 +363,32 @@ Resources:
     expect(taken.after.Parameters['AllowedDomain']).toBeUndefined();
     expect(taken.notes).toContainEqual(expect.stringContaining("The event bus 'Orders' has the name 'orders-prod'"));
     expect(codes(taken.plan)).toContain('AVZ607');
+  });
+
+  test('adopting first and generating later keeps the same things', () => {
+    const template = `
+Resources:
+  Orders: { Type: AWS::Events::EventBus, Properties: { Name: orders-prod } }
+  Items:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{ AttributeName: id, AttributeType: S }, { AttributeName: at, AttributeType: N }]
+      KeySchema: [{ AttributeName: id, KeyType: HASH }]
+      GlobalSecondaryIndexes: [{ IndexName: small, KeySchema: [{ AttributeName: at, KeyType: HASH }], Projection: { ProjectionType: KEYS_ONLY } }]
+  Worker: { Type: AWS::Lambda::Function, Properties: { Runtime: nodejs24.x, Handler: a.b, Role: x, Code: { ZipFile: x } } }
+`;
+    const drawing = importToDrawio(template, { catalog }).drawio;
+    const project = memoryProject({ 'app.drawio': drawing, 'template.yaml': template });
+    const adopted = project.plan({ adoptOnly: true });
+    project.files['aws-viz.lock.json'] = JSON.stringify(adopted.lock);
+    // The function still stops it, now that there is a lock file.
+    expect(codes(project.plan())).toContain('AVZ608');
+    project.files['template.yaml'] = template.replace('AWS::Lambda::Function', 'AWS::Serverless::Function').replace('Code: { ZipFile: x }', 'InlineCode: x');
+    expect(project.generate().blocked).toBe(false);
+    const after = yaml(project.files['template.yaml']).Resources;
+    expect(after.Orders.Properties.Name).toBe('orders-prod');
+    expect(after.Items.Properties).toMatchObject(yaml(template).Resources.Items.Properties);
   });
 
   test('a plain CloudFormation function stops generate with an explanation', () => {
