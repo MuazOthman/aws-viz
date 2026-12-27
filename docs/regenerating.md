@@ -45,6 +45,12 @@ npx aws-viz lock --repair
    redrawn with new IDs. The plan notes "matched by name" so you can check it.
 4. Otherwise it is a new resource.
 
+When a shape becomes another kind and keeps its name, the new resource gets the kind added to its logical ID
+(`Orders`, then `OrdersBucket`), because CloudFormation can't change the type of a resource. The old one is
+removed, which needs `--allow-remove` if it holds data.
+
+VPC and stack boxes are matched in the same way.
+
 ## Renaming
 
 **Renaming a shape does not rename the deployed resource.** Changing a logical ID makes
