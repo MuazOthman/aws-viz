@@ -278,7 +278,8 @@ describe('secrets', () => {
     ]);
 
   test('nothing marked sensitive, and nothing that looks like a secret, reaches the result or the drawing', () => {
-    const result = importTerraformState(state(), { catalog, file: 'terraform.tfstate' });
+    // Values of variables are only copied when asked for.
+    const result = importTerraformState(state(), { catalog, file: 'terraform.tfstate', copyEnvironment: true });
     const text = draw(result);
     for (const planted of [SECRET, SECRET_KEY]) {
       expect(text).not.toContain(planted);
@@ -291,7 +292,7 @@ describe('secrets', () => {
   });
 
   test('says what was left out, by name and never by value', () => {
-    const messages = importTerraformState(state(), { catalog, file: 'terraform.tfstate' }).notes.map((n) => n.message);
+    const messages = importTerraformState(state(), { catalog, file: 'terraform.tfstate', copyEnvironment: true }).notes.map((n) => n.message);
     expect(messages).toContainEqual("The values of 3 environment variables of 'GetItems' are marked sensitive in the state, so they were not copied into the diagram: ITEMS_TABLE_NAME, JOBS_QUEUE_URL, STRIPE_KEY.");
     expect(messages).toContainEqual("The environment variable 'API_TOKEN' of 'Mailer' looks like a secret, so its value was not copied into the diagram.");
     expect(messages).toContainEqual("The environment variable 'AWS_KEY' of 'Mailer' looks like a secret, so its value was not copied into the diagram.");

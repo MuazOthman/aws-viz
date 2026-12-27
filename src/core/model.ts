@@ -119,6 +119,8 @@ export interface Connection {
   filters: Record<string, string[]>;
   grants: Grant[];
   shapes: ShapeRef[];
+  /** Name of the event in the template, when it is not the one aws-viz would choose. Set by import. */
+  eventName?: string;
 }
 
 export interface Container {

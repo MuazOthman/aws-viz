@@ -55,8 +55,9 @@ export function referencesIn(value: unknown, out: Reference[] = [], depth = 0): 
   return out;
 }
 
-/** The text of an `Fn::Sub`, or the equivalent for `Ref` and `Fn::GetAtt`. Undefined for anything else. */
-export function subText(value: unknown): string | undefined {
+/** The text of an `Fn::Sub`, or the equivalent for `Ref`, `Fn::GetAtt` and `Fn::Join`. Undefined for anything else. */
+export function subText(value: unknown, depth = 0): string | undefined {
+  if (depth > 20) return undefined;
   if (typeof value === 'string') return value;
   if (!isPlainObject(value)) return undefined;
   const keys = Object.keys(value);
@@ -69,7 +70,18 @@ export function subText(value: unknown): string | undefined {
   }
   if (keys[0] === 'Fn::Sub') {
     if (typeof inner === 'string') return inner;
-    if (Array.isArray(inner) && typeof inner[0] === 'string') return inner[0];
+    if (Array.isArray(inner) && typeof inner[0] === 'string') {
+      const local = isPlainObject(inner[1]) ? inner[1] : {};
+      // A name that is given a value here is written as that value.
+      return inner[0].replace(/\$\{([^!${}][^${}]*)\}/g, (whole, name: string) => {
+        const key = name.trim();
+        return (Object.prototype.hasOwnProperty.call(local, key) ? subText(local[key], depth + 1) : undefined) ?? whole;
+      });
+    }
+  }
+  if (keys[0] === 'Fn::Join' && Array.isArray(inner) && typeof inner[0] === 'string' && Array.isArray(inner[1])) {
+    const parts = inner[1].map((x) => subText(x, depth + 1));
+    if (parts.every((x) => x !== undefined)) return parts.join(inner[0]);
   }
   return undefined;
 }
@@ -95,10 +107,22 @@ export function labelText(parts: LabelParts): string {
   return [...parts.words, ...parts.pairs.map(([k, v]) => `${k}=${v}`)].join('\n');
 }
 
+/** One statement of a function's permissions. */
+export interface Allowed {
+  actions: string[];
+  /** ARNs as `Fn::Sub` text, or the logical ID of the resource that a SAM policy template is about. */
+  resources: string[] | { all: string };
+  condition?: unknown;
+}
+
 /** What the importer has worked out so far. Shared by the resource pass and the connection passes. */
 export class ImportState {
   readonly raw = new Map<string, RawResource>();
   readonly shapes = new Map<string, ImportedResource>();
+  /** Pointer of a trigger → what it says that the diagram has no words for. See keep.ts. */
+  readonly limits = new Map<string, string[]>();
+  /** Function → what its policies allow, as far as they are part of the template. */
+  readonly allowed = new Map<string, Allowed[]>();
   /** Helper resource → the shape or arrow that stands for it. */
   readonly foldedInto = new Map<string, string>();
   /** Logical ID in the template → the shape that represents it. */
@@ -106,7 +130,12 @@ export class ImportState {
   readonly connections: ImportedConnection[] = [];
   readonly notes: Diagnostic[] = [];
 
-  constructor(readonly catalog: Catalog, readonly template: Record<string, unknown>, readonly file: string | undefined) {}
+  constructor(readonly catalog: Catalog, readonly template: Record<string, unknown>, readonly file: string | undefined, readonly fromState = false) {}
+
+  /** What happens to something a note says is not in the diagram: "They stay" → "They stay in the template as they are." */
+  leftAlone(what: string): string {
+    return this.fromState ? 'What aws-viz generates will not have this.' : `${what} in the template as ${what.startsWith('It ') ? 'it is' : 'they are'}.`;
+  }
 
   note(code: string, severity: Severity, message: string, hint?: string): void {
     const d: Diagnostic = { code, severity, message, shapes: [] };
@@ -117,6 +146,12 @@ export class ImportState {
 
   notImported(message: string, hint?: string): void {
     this.note(IMPORT_CODES.notImported, 'warning', message, hint);
+  }
+
+  limit(at: string, ...reasons: string[]): void {
+    if (reasons.length === 0) return;
+    const list = this.limits.get(at) ?? this.limits.set(at, []).get(at)!;
+    for (const x of reasons) if (!list.includes(x)) list.push(x);
   }
 
   addShape(shape: ImportedResource, represents?: string): ImportedResource {

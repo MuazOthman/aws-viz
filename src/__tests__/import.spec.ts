@@ -179,7 +179,10 @@ describe('importTemplate', () => {
     // Generic boxes are shown and not managed: the engine sees them as decoration.
     expect(plan.model.unused.filter((u) => u.what === 'decoration').map((u) => u.detail)).toEqual(['Alarm\nAWS::CloudWatch::Alarm', 'Pipeline\nAWS::StepFunctions::StateMachine']);
     // The guessed arrow to the table grants nothing until it is confirmed.
-    expect(plan.model.connections.map((c) => c.intent).sort()).toEqual(['consume', 'read', 'write']);
+    // The queue has its own mapping already, and 'read' would allow more than GetItem and Query on the table:
+    // those two arrows show what is there, and only the write to the bucket is generated.
+    expect(plan.model.connections.map((c) => c.intent).sort()).toEqual(['write']);
+    expect(plan.changeSet.diagnostics.filter((d) => d.code === 'AVZ605')).toHaveLength(2);
     expect(plan.changeSet.diagnostics.filter((d) => d.code === 'AVZ602')).toHaveLength(1);
     // Guessed arrows are dashed and say why.
     const parsed = parseDrawio(text, 'app.drawio', new Diagnostics());

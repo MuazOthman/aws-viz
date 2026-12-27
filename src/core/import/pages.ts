@@ -27,8 +27,9 @@ export function drawioShape(r: ImportedResource, catalog: Catalog, at: { x: numb
 
 export function drawioEdge(c: ImportedConnection, fromCell: string, toCell: string): DrawioEdge {
   const edge: DrawioEdge = { id: edgeCellId(c), from: fromCell, to: toCell, label: c.label, style: c.confidence === 'likely' ? LIKELY_EDGE_STYLE : EDGE_STYLE };
+  if (c.properties) edge.properties = { ...c.properties };
   // Properties that start with `x-` are kept in the diagram and ignored by the engine.
-  if (c.confidence === 'likely') edge.properties = { 'x-aws-viz.confidence': 'likely', 'x-aws-viz.evidence': c.evidence.map((e) => e.detail).join('; ') };
+  if (c.confidence === 'likely') edge.properties = { ...edge.properties, 'x-aws-viz.confidence': 'likely', 'x-aws-viz.evidence': c.evidence.map((e) => e.detail).join('; ') };
   return edge;
 }
 

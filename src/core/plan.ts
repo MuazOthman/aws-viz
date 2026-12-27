@@ -1,4 +1,5 @@
-import { buildModel } from './build.js';
+import { existingPointers, keptOnAdoption, plainFunctions } from './adopt.js';
+import { buildModel, EXISTING_PROPERTY } from './build.js';
 import type { Config } from './config.js';
 import { emitContracts, emitOpenApi, mayWriteOpenApi, OPENAPI_FILE } from './contracts/index.js';
 import { findDataLoss, resourcesWithData } from './data-loss.js';
@@ -239,20 +240,29 @@ export function plan(input: PlanInput): Plan {
   const adopted = lock === undefined && isPlainObject(currentValue) && Object.keys(currentValue).length > 0;
   let base = allGenerated(lock);
   const resourceNames = new Set(model.resources.map((r) => r.logicalId));
+  // What the diagram shows but aws-viz leaves alone. Values recorded for it before are the user's now.
+  const shownOnly = existingPointers(parsed);
+  for (const e of shownOnly) for (const p of Object.keys(base)) if (e.path[e.path.length - 1] !== 'Policies' && (p === e.pointer || p.startsWith(`${e.pointer}/`))) delete base[p];
+  if (target.mergesTemplate === true) for (const d of plainFunctions(currentValue, sam.template, base, config.template)) diagnostics.add(d);
   if (adopted) {
+    const kept = target.mergesTemplate === true ? keptOnAdoption(currentValue, sam.template) : { pointers: new Set<string>(), diagnostics: [] };
+    for (const d of kept.diagnostics) diagnostics.add({ ...d, file: config.template });
     // No lock file: treat what is in the template now as the starting point, so the plan shows each correction.
     base = {};
     for (const pointer of Object.keys(desired)) {
       const path = pathOf(pointer);
       const c = getAt(currentValue, path);
-      if (c === undefined) continue;
+      if (c === undefined || kept.pointers.has(pointer)) continue;
+      const wanted = desired[pointer];
       if (isSetList(path)) base[pointer] = Array.isArray(c) ? legacyPolicies(c, resourceNames) : [];
+      // Tags the diagram does not have stay. Import leaves out the ones that are not plain values.
+      else if (path[path.length - 1] === 'Tags' && Array.isArray(c) && Array.isArray(wanted)) base[pointer] = c.filter((x) => isPlainObject(x) && wanted.some((y) => isPlainObject(y) && y['Key'] === x['Key']));
       else base[pointer] = c;
     }
     const known = new Set(Object.keys(isPlainObject(sam.template['Resources']) ? sam.template['Resources'] : {}));
     const existing = isPlainObject(currentValue['Resources']) ? Object.keys(currentValue['Resources']) : [];
     for (const name of existing.filter((n) => !known.has(n)).sort()) {
-      if (input.prune?.includes(name)) continue;
+      if (input.prune?.includes(name) || shownOnly.some((e) => e.pointer === pointerOf(['Resources', name]))) continue;
       diagnostics.add({
         code: 'AVZ406',
         file: config.template,
@@ -418,6 +428,19 @@ export function plan(input: PlanInput): Plan {
     stackBases[file] = childMerge.newBase;
     merge.changes.push(...childMerge.changes);
     merge.conflicts.push(...childMerge.conflicts);
+  }
+  // An arrow or shape that stands for something in a template creates nothing itself, so that must be there.
+  const templates = [currentValue, ...Object.values(stackFiles).map((f) => (f.text === undefined ? undefined : readYaml(f.text).value))];
+  for (const e of shownOnly) {
+    if (merges && templates.some((t) => getAt(t, e.path) !== undefined)) continue;
+    diagnostics.add({
+      code: 'AVZ606',
+      message: merges
+        ? `${e.what} stands for ${e.pointer}, which is not in ${config.template}, so nothing creates it.`
+        : `${e.what} stands for ${e.pointer}, which aws-viz does not write. Target '${target.name}' has files of its own, so they do not have it.`,
+      hint: `If aws-viz should write it, delete the property ${EXISTING_PROPERTY} (Edit Data) and check the plan: it can be wider than the original was. If not, write it yourself.`,
+      shapes: [e.shape],
+    });
   }
   // Moving a stateful resource between stacks makes CloudFormation delete it and create an empty one.
   const previousLocation: Record<string, string> = {};

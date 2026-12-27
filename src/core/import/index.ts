@@ -12,7 +12,8 @@ export type { LayoutEdge, LayoutNode, LayoutOptions, LayoutPage, LayoutResult, P
 export { writeDrawio, styleForKind, escapeAttribute, GENERIC_STYLE, EDGE_STYLE, LIKELY_EDGE_STYLE } from './drawio-writer.js';
 export type { DrawioEdge, DrawioPage, DrawioShape } from './drawio-writer.js';
 export { importToPages, drawioShape, drawioEdge, shapeCellId, edgeCellId, SHAPE_SIZE, GENERIC_SIZE } from './pages.js';
-export { updateDiagram, UNMATCHED_PROPERTY, UNMATCHED_STYLE } from './update.js';
+export { updateDiagram, UNMATCHED_STYLE } from './update.js';
+export { EVENT_PROPERTY, EXISTING_PROPERTY, UNMATCHED_PROPERTY } from '../build.js';
 export type { UpdateOptions, UpdateResult } from './update.js';
 
 /** Reads the text of a template: JSON (as the AWS CLI returns it) or YAML with CloudFormation tags. */

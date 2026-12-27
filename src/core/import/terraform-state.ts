@@ -6,17 +6,21 @@
  * resources hold of each other turned back into references. `importTemplate` then does what it does for
  * any template, so both imports draw the same shapes and arrows for the same application.
  *
- * State files hold secrets. Nothing marked sensitive is copied, environment variables and tags whose name
- * or value looks like a secret are left out, and plain boxes carry a name and a type only.
+ * State files hold secrets. Nothing marked sensitive is copied. Of environment variables only the names are
+ * reported, because a list of patterns can't recognise every secret: values are copied when the caller asks for
+ * them, except those that look like one. Tags are checked the same way, and plain boxes carry a name and a type only.
  */
 import { hookError } from '../kinds/hooks.js';
 import type { TerraformImport } from '../kinds/hooks.js';
 import type { Catalog } from '../kinds/registry.js';
 import { toLogicalId } from '../names.js';
 import { compareStrings, isPlainObject } from '../util.js';
+import { looksSecret } from './secrets.js';
 import { importTemplate } from './template.js';
 import { GENERIC_KIND, IMPORT_CODES, ImportOptions, ImportResult } from './types.js';
 import type { Diagnostic } from '../model.js';
+
+export { looksSecret };
 
 type Json = Record<string, unknown>;
 
@@ -165,22 +169,6 @@ function readShow(root: Json, out: StateResource[] = [], depth = 0): StateResour
   }
   for (const child of blocks(root['child_modules'])) readShow(child, out, depth + 1);
   return out;
-}
-
-// ---------------------------------------------------------------------------------------------
-// Secrets
-
-const SECRET_NAME = /(pass(word|wd)?|secret|token|api[-_]?key|private[-_]?key|credential|auth)/i;
-const NOT_A_SECRET_NAME = /(Name|Arn|Id|Path|Ref|Url|Uri|NAME|ARN|ID|PATH|REF|URL|URI)$/;
-const SECRET_VALUE = /(?:AKIA|ASIA)[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY|^(?:sk|rk|pk)[-_](?:live|test)[-_]|^gh[pousr]_[A-Za-z0-9]{20,}|^xox[abeprs]-|^eyJ[A-Za-z0-9_-]{8,}\.|:\/\/[^/\s:@]+:[^/\s@]+@/;
-
-/** True when a value should not be copied into a diagram: its name or its form says it is a secret. */
-export function looksSecret(name: string, value: unknown): boolean {
-  if (SECRET_NAME.test(name) && !NOT_A_SECRET_NAME.test(name)) return true;
-  if (typeof value !== 'string') return false;
-  if (SECRET_VALUE.test(value)) return true;
-  // A long run of letters and digits with nothing that reads as a name, a path or an address.
-  return /^[A-Za-z0-9+/=_-]{32,}$/.test(value) && /[0-9]/.test(value) && /[a-z]/.test(value) && /[A-Z]/.test(value);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -336,7 +324,7 @@ interface Translation {
   skipped: string[];
 }
 
-function translate(all: StateResource[], file: string, catalog: Catalog): Translation {
+function translate(all: StateResource[], file: string, catalog: Catalog, copyEnv: boolean): Translation {
   const known = knownTypes(catalog);
   const shapeTypes = { ...Object.fromEntries([...known].filter(([, k]) => !k.definition.helper).map(([type, k]) => [type, k.suffix])), ...SHAPE_TYPES };
   const out: Translation = { resources: {}, merged: [], notes: [], skipped: [] };
@@ -384,13 +372,16 @@ function translate(all: StateResource[], file: string, catalog: Catalog): Transl
     const a = r.attrs;
     const variables: Json = {};
     const env = envOf(a);
+    const named: string[] = [];
     for (const name of Object.keys(env).sort()) {
       const value = env[name];
       const ref = refs.to(value, ...envTypes);
       if (ref !== value) variables[name] = ref;
+      else if (!copyEnv) named.push(name);
       else if (looksSecret(name, value)) out.notes.push(`The environment variable '${name}' of '${r.id}' looks like a secret, so its value was not copied into the diagram.`);
       else variables[name] = value;
     }
+    if (named.length > 0) out.notes.push(`The values of ${named.length} environment variable${named.length === 1 ? '' : 's'} of '${r.id}' were not copied into the diagram, because any of them could be a secret: ${named.join(', ')}. Set the ones that are not on the shape as env.NAME, or import again with --env-values.`);
     const hidden = Object.keys(r.hiddenEnv).sort();
     for (const name of hidden) {
       // The value is used to see what it names, and then dropped: only the reference is kept.
@@ -406,7 +397,7 @@ function translate(all: StateResource[], file: string, catalog: Catalog): Transl
       Timeout: num(a['timeout']),
       ReservedConcurrentExecutions: concurrency !== undefined && concurrency >= 0 ? concurrency : undefined,
       Architectures: arr(a['architectures']).length > 0 ? arr(a['architectures']) : undefined,
-      Description: str(a['description']),
+      Description: looksSecret('', a['description']) ? undefined : str(a['description']),
       Tags: tags(r),
       Environment: Object.keys(variables).length > 0 ? { Variables: variables } : undefined,
       Role: refs.to(a['role'], 'aws_iam_role'),
@@ -452,8 +443,15 @@ function translate(all: StateResource[], file: string, catalog: Catalog): Transl
     }
     for (const l of mine('aws_s3_bucket_lifecycle_configuration')) {
       merge(l, r.id);
-      const rules = blocks(l.attrs['rule']).map((rule) => ({ Status: rule['status'], ExpirationInDays: num(block(rule['expiration'])?.['days']) }));
-      properties['LifecycleConfiguration'] = { Rules: rules.filter((x) => x.ExpirationInDays !== undefined && x.ExpirationInDays > 0) };
+      const rules = blocks(l.attrs['rule']).map((rule) => {
+        const days = num(block(rule['expiration'])?.['days']);
+        const filter = block(rule['filter']);
+        const given = (v: unknown): boolean => (Array.isArray(v) ? v.some(given) : isPlainObject(v) ? Object.values(v).some(given) : v !== undefined && v !== null && v !== '' && v !== 0 && v !== false);
+        // Only whether there is more than an expiry for every object matters; what it is stays in the state.
+        const more = ['transition', 'noncurrent_version_expiration', 'noncurrent_version_transition', 'abort_incomplete_multipart_upload'].some((k) => given(rule[k])) || given(block(rule['expiration'])?.['date']) || given(block(rule['expiration'])?.['expired_object_delete_marker']);
+        return defined({ Status: rule['status'], ExpirationInDays: days !== undefined && days > 0 ? days : undefined, Filter: given(rule['prefix']) || given(filter) ? true : undefined, More: more ? true : undefined });
+      });
+      properties['LifecycleConfiguration'] = { Rules: rules };
     }
     for (const b of mine('aws_s3_bucket_public_access_block')) {
       merge(b, r.id);
@@ -461,7 +459,7 @@ function translate(all: StateResource[], file: string, catalog: Catalog): Transl
     }
     for (const c of mine('aws_s3_bucket_cors_configuration')) {
       merge(c, r.id);
-      properties['CorsConfiguration'] = { CorsRules: blocks(c.attrs['cors_rule']).map((rule) => ({ AllowedMethods: arr(rule['allowed_methods']) })) };
+      properties['CorsConfiguration'] = { CorsRules: blocks(c.attrs['cors_rule']).map((rule) => ({ AllowedMethods: arr(rule['allowed_methods']), AllowedOrigins: arr(rule['allowed_origins']) })) };
     }
     for (const n of mine('aws_s3_bucket_notification')) {
       merge(n, r.id);
@@ -514,7 +512,7 @@ function translate(all: StateResource[], file: string, catalog: Catalog): Transl
   };
   for (const r of ofType('aws_apigatewayv2_api')) {
     handled.add(r);
-    put(r, 'AWS::ApiGatewayV2::Api', { ProtocolType: str(r.attrs['protocol_type']) });
+    put(r, 'AWS::ApiGatewayV2::Api', { ProtocolType: str(r.attrs['protocol_type']), RouteSelectionExpression: r.attrs['protocol_type'] === 'WEBSOCKET' ? str(r.attrs['route_selection_expression']) : undefined });
   }
   for (const r of ofType('aws_apigatewayv2_stage')) {
     handled.add(r);
@@ -534,7 +532,7 @@ function translate(all: StateResource[], file: string, catalog: Catalog): Transl
     handled.add(r);
     const target = str(r.attrs['target']);
     const integration = integrations.find((i) => i.attrs['api_id'] === r.attrs['api_id'] && target === `integrations/${String(i.attrs['id'])}`);
-    put(r, 'AWS::ApiGatewayV2::Route', { ApiId: apiRef(r.attrs['api_id']), RouteKey: str(r.attrs['route_key']), Target: integration ? { 'Fn::Sub': `integrations/\${${integration.id}}` } : undefined });
+    put(r, 'AWS::ApiGatewayV2::Route', { ApiId: apiRef(r.attrs['api_id']), RouteKey: str(r.attrs['route_key']), AuthorizationType: str(r.attrs['authorization_type']), Target: integration ? { 'Fn::Sub': `integrations/\${${integration.id}}` } : undefined });
   }
 
   // ---- triggers ---------------------------------------------------------------------------------
@@ -555,6 +553,8 @@ function translate(all: StateResource[], file: string, catalog: Catalog): Transl
       StartingPosition: str(a['starting_position']),
       MaximumRetryAttempts: retries !== undefined && retries >= 0 ? retries : undefined,
       ScalingConfig: scaling !== undefined ? { MaximumConcurrency: scaling } : undefined,
+      Enabled: a['enabled'] === false ? false : undefined,
+      FilterCriteria: blocks(block(a['filter_criteria'])?.['filter']).length > 0 ? {} : undefined,
       DestinationConfig: str(onFailure) ? { OnFailure: { Destination: refs.sub(onFailure) } } : undefined,
     });
   }
@@ -567,6 +567,7 @@ function translate(all: StateResource[], file: string, catalog: Catalog): Transl
       Protocol: str(a['protocol']),
       Endpoint: refs.sub(a['endpoint']),
       FilterPolicy: isPlainObject(filter) ? filter : undefined,
+      FilterPolicyScope: isPlainObject(filter) ? str(a['filter_policy_scope']) : undefined,
       RawMessageDelivery: a['raw_message_delivery'] === true ? true : undefined,
     });
   }
@@ -583,10 +584,13 @@ function translate(all: StateResource[], file: string, catalog: Catalog): Transl
       ScheduleExpression: str(a['schedule_expression']),
       EventBusName: busId !== undefined ? { Ref: busId } : bus === 'default' ? undefined : refs.sub(bus),
       EventPattern: isPlainObject(pattern) ? pattern : undefined,
+      State: str(a['state']) !== undefined && a['state'] !== 'ENABLED' ? 'DISABLED' : a['state'] === undefined && a['is_enabled'] === false ? 'DISABLED' : undefined,
       Targets: mine.map((t) => {
         const retries = num(block(t.attrs['retry_policy'])?.['maximum_retry_attempts']);
         const dlq = str(block(t.attrs['dead_letter_config'])?.['arn']);
-        return defined({ Arn: refs.sub(t.attrs['arn']), RetryPolicy: retries !== undefined ? { MaximumRetryAttempts: retries } : undefined, DeadLetterConfig: dlq !== undefined ? { Arn: refs.sub(dlq) } : undefined });
+        // What a target is sent can hold anything, so only that it is changed is kept.
+        const input = str(t.attrs['input']) ?? str(t.attrs['input_path']) ?? block(t.attrs['input_transformer']);
+        return defined({ Arn: refs.sub(t.attrs['arn']), Input: input !== undefined ? true : undefined, RetryPolicy: retries !== undefined ? { MaximumRetryAttempts: retries } : undefined, DeadLetterConfig: dlq !== undefined ? { Arn: refs.sub(dlq) } : undefined });
       }),
     });
   }
@@ -597,7 +601,7 @@ function translate(all: StateResource[], file: string, catalog: Catalog): Transl
     if (fn === undefined) continue; // Shown as a plain box, below.
     handled.add(r);
     const zone = str(r.attrs['schedule_expression_timezone']);
-    eventsOf(fn)[r.id] = { Type: 'ScheduleV2', Properties: defined({ ScheduleExpression: str(r.attrs['schedule_expression']), ScheduleExpressionTimezone: zone !== undefined && zone !== 'UTC' ? zone : undefined }) };
+    eventsOf(fn)[r.id] = { Type: 'ScheduleV2', Properties: defined({ ScheduleExpression: str(r.attrs['schedule_expression']), ScheduleExpressionTimezone: zone !== undefined && zone !== 'UTC' ? zone : undefined, State: r.attrs['state'] === 'DISABLED' ? 'DISABLED' : undefined, Input: str(target?.['input']) !== undefined ? true : undefined }) };
     const role = resources.find((x) => x.type === 'aws_iam_role' && x.attrs['arn'] === target?.['role_arn']);
     if (role) schedulerRoles.set(role.id, r.id);
   }
@@ -718,11 +722,16 @@ function fail(file: string, message: string, hint?: string): ImportResult {
   return { resources: [], connections: [], notes: [{ code: IMPORT_CODES.unreadable, severity: 'error', message, shapes: [], file, ...(hint ? { hint } : {}) }] };
 }
 
+export interface TerraformStateOptions extends ImportOptions {
+  /** Copy the values of environment variables, except those that look like a secret. Off: only their names are reported. */
+  copyEnvironment?: boolean;
+}
+
 /**
  * Turns Terraform state (as data) into shapes and arrows, in the same form as `importTemplate`.
  * Accepts `terraform.tfstate` (version 4) and the output of `terraform show -json`.
  */
-export function importTerraformState(state: unknown, options: ImportOptions): ImportResult {
+export function importTerraformState(state: unknown, options: TerraformStateOptions): ImportResult {
   const file = options.file ?? 'The Terraform state';
   if (!isPlainObject(state)) return fail(file, `${file} is not Terraform state: it is not a JSON object.`);
   let resources: StateResource[];
@@ -738,8 +747,8 @@ export function importTerraformState(state: unknown, options: ImportOptions): Im
   }
   if (resources.length === 0) return fail(file, `${file} has no managed resources, so there is nothing to import.`);
 
-  const translated = translate(resources, file, options.catalog);
-  const result = importTemplate({ Resources: translated.resources }, options);
+  const translated = translate(resources, file, options.catalog, options.copyEnvironment === true);
+  const result = importTemplate({ Resources: translated.resources }, { ...options, fromState: true });
 
   // Helper resources that nothing uses are not drawn.
   const dropped = result.resources.filter((r) => r.kind === GENERIC_KIND && r.cfnType !== undefined && HELPER_TYPES.has(r.cfnType)).map((r) => r.logicalId);
