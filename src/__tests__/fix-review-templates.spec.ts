@@ -168,6 +168,23 @@ describe('the review of nested stacks and hand edits', () => {
       expect((await ci(granted)).comment).toMatch(/\| Removed \| high \| Worker .*AdministratorAccess/);
     });
 
+    it('a pull request that gives access through a role, a separate policy or a function that is not drawn says so', async () => {
+      const base = start(false);
+      const Statement = [{ Effect: 'Allow', Action: ['s3:*'], Resource: '*' }];
+      edit((r) => {
+        r.Extra = { Type: 'AWS::IAM::Policy', Properties: { PolicyName: 'extra', Roles: [{ Ref: 'WorkerRole' }], PolicyDocument: { Statement } } };
+        r.Hidden = { Type: 'AWS::Serverless::Function', Properties: { Handler: 'x.y', Role: 'arn:aws:iam::123456789012:role/admin' } };
+      });
+      save();
+      const r = await ci(base);
+      expect(r.out).toContain('2 permission changes');
+      expect(r.comment).toMatch(/\| Added \| high \| Worker .*from Extra.*s3/);
+      expect(r.comment).toMatch(/\| Added \| high \| Hidden .*by hand in the template.*role\/admin/);
+      for (const text of ['AVZ510', 'AVZ525']) expect(r.out).toContain(text);
+      const { out } = await run(reviewCommands[0], [], {});
+      for (const text of ['AVZ510', 'AVZ525', 's3:* (from Extra)', "'Hidden' has access"]) expect(out).toContain(text);
+    });
+
     it('a pull request counts protection that was added by hand', async () => {
       start(false);
       edit((r) => {

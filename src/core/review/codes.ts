@@ -6,7 +6,7 @@ import { reliabilityRules } from './rules/reliability.js';
 import { securityRules } from './rules/security.js';
 
 /** Every built-in review rule, in code order. */
-export const BUILT_IN_RULES: BuiltInRule[] = [...securityRules, ...reliabilityRules, ...costRules, ...clarityRules];
+export const BUILT_IN_RULES: BuiltInRule[] = [...securityRules, ...reliabilityRules, ...costRules, ...clarityRules].sort((a, b) => (a.code < b.code ? -1 : 1));
 
 export interface ReviewRuleInfo {
   code: string;

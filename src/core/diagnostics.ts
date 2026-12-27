@@ -97,6 +97,7 @@ export const CODES: Record<string, { severity: Severity; meaning: string }> = {
   AVZ519: { severity: 'warning', meaning: 'Table has no point-in-time recovery' },
   AVZ520: { severity: 'info', meaning: 'Stateful resource has no deletion protection' },
   AVZ521: { severity: 'warning', meaning: 'FIFO topic or queue is connected to a standard one' },
+  AVZ525: { severity: 'warning', meaning: 'The template gives access that no shape shows' },
   AVZ531: { severity: 'info', meaning: 'Logs are kept forever' },
   AVZ532: { severity: 'info', meaning: 'Function could use arm64' },
   AVZ533: { severity: 'info', meaning: 'NAT gateway is used where endpoints would do' },

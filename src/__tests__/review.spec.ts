@@ -27,10 +27,10 @@ const table = (props?: Record<string, string>): TestPage => ({
 });
 
 describe('the table of rules', () => {
-  test('lists the 30 rules, in order, each with what documentation needs', () => {
-    expect(REVIEW_RULES).toHaveLength(30);
+  test('lists the 31 rules, in order, each with what documentation needs', () => {
+    expect(REVIEW_RULES).toHaveLength(31);
     expect(REVIEW_RULES.map((r) => r.code)).toEqual([...REVIEW_RULES.map((r) => r.code)].sort());
-    expect(new Set(REVIEW_RULES.map((r) => r.code)).size).toBe(30);
+    expect(new Set(REVIEW_RULES.map((r) => r.code)).size).toBe(31);
     for (const r of REVIEW_RULES) {
       expect(r.code).toMatch(/^AVZ5\d\d$/);
       expect(['error', 'warning', 'info']).toContain(r.severity);
@@ -39,7 +39,7 @@ describe('the table of rules', () => {
       expect(r.explain.length).toBeGreaterThan(20);
     }
     expect(REVIEW_RULES.filter((r) => r.status === 'not-applicable-yet').map((r) => r.code)).toEqual(['AVZ507', 'AVZ509', 'AVZ533']);
-    expect(Object.keys(REVIEW_CODES)).toHaveLength(30);
+    expect(Object.keys(REVIEW_CODES)).toHaveLength(31);
   });
 
   test('no review code is already used for something else', () => {

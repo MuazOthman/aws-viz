@@ -2,8 +2,9 @@ import { BUCKET, CLIENT, ENDPOINT, FUNCTION } from '../../kinds/aws/helpers.js';
 import { parseHttpRoute } from '../../labels.js';
 import { USERPOOL } from '../../kinds/aws/common.js';
 import type { AppModel, Grant, Resource } from '../../model.js';
+import { referencesOf } from '../../moves.js';
 import { getAt, isPlainObject, stableStringify } from '../../util.js';
-import { accept, asList, BuiltInRule, find, isExternal, quoteSome, ReviewContext, setPropertyFix, TemplateResource } from '../context.js';
+import { accept, asList, BuiltInRule, find, isExternal, quoteSome, resourcesOf, ReviewContext, setPropertyFix, TemplateResource } from '../context.js';
 
 // ---------------------------------------------------------------------------------------------
 // Wildcards
@@ -91,6 +92,8 @@ interface Extra {
   actions: string[];
   resources: string[];
   conditions?: Record<string, unknown>;
+  /** The resource of the template that gives it, if that is not the one it is given to. */
+  from?: string;
 }
 
 const resourceText = (v: unknown): string => {
@@ -103,11 +106,7 @@ const resourceText = (v: unknown): string => {
   return JSON.stringify(v) ?? '*';
 };
 
-/** What the policies on disk allow that the wanted policies do not, as short descriptions. */
-export function extraAccess(current: unknown, wanted: unknown): string[] {
-  return extraStatements(current, wanted).map((e) => e.text);
-}
-
+/** What the policies on disk allow that the wanted policies do not. */
 function extraStatements(current: unknown, wanted: unknown): Extra[] {
   const wantedList = asList(wanted);
   const wantedNames = new Set(wantedList.filter((p) => !statementsOf(p)).map((p) => stableStringify(p)));
@@ -141,19 +140,90 @@ function extraStatements(current: unknown, wanted: unknown): Extra[] {
   return extra;
 }
 
-const policiesOf = (template: unknown, logicalId: string): unknown => getAt(template, ['Resources', logicalId, 'Properties', 'Policies']);
+/** What runs code with a role: it has `Policies` of its own, or a `Role` that someone else describes. */
+const COMPUTE_TYPES = new Set(['AWS::Serverless::Function', 'AWS::Lambda::Function', 'AWS::Serverless::StateMachine']);
+const PRINCIPAL_TYPES = new Set(['AWS::IAM::Role', 'AWS::IAM::User', 'AWS::IAM::Group']);
+const POLICY_TYPES = new Set(['AWS::IAM::Policy', 'AWS::IAM::ManagedPolicy', 'AWS::IAM::RolePolicy', 'AWS::IAM::UserPolicy', 'AWS::IAM::GroupPolicy']);
 
 /**
- * The access that hand edits of the template give to functions, beyond what their arrows give, as grants for
- * `permissionDiff`. The templates are the ones for `review`.
+ * The access that hand edits of the template give, beyond what aws-viz would write: logical ID of who gets it → what.
+ * It follows a role, and a policy that is a resource of its own, to the functions that use it. A role or policy that
+ * no function uses is listed under its own name.
+ */
+function handAccess(template: unknown, currentTemplate: unknown): Map<string, Extra[]> {
+  const out = new Map<string, Extra[]>();
+  const [disk, wanted] = [resourcesOf(currentTemplate), resourcesOf(template)];
+  const ids = Object.keys(disk).sort();
+  const typeOf = (id: string) => String(disk[id]['Type']);
+  const propertiesOf = (of: Record<string, TemplateResource>, id: string): Record<string, unknown> => {
+    const p = of[id]?.['Properties'];
+    return isPlainObject(p) ? p : {};
+  };
+  const add = (id: string, from: string, extra: Extra[]) => {
+    if (extra.length === 0) return;
+    const list = out.get(id) ?? out.set(id, []).get(id)!;
+    for (const e of extra) {
+      const entry = { ...e, ...(from === id ? {} : { from }) };
+      if (!list.some((x) => stableStringify(x) === stableStringify(entry))) list.push(entry);
+    }
+  };
+
+  // SAM makes a role for a function without one, and names it after the function.
+  const usersOfRole = new Map<string, string[]>();
+  const uses = (role: string, id: string) => (usersOfRole.get(role) ?? usersOfRole.set(role, []).get(role)!).push(id);
+  const named = (value: unknown): string[] => [...referencesOf(value)].filter((n) => n in disk || usersOfRole.has(n));
+  const compute = ids.filter((id) => COMPUTE_TYPES.has(typeOf(id)));
+  for (const id of compute) if (propertiesOf(disk, id)['Role'] === undefined && typeOf(id) !== 'AWS::Lambda::Function') uses(`${id}Role`, id);
+  for (const id of compute) for (const role of named(propertiesOf(disk, id)['Role'])) uses(role, id);
+  const holders = (principal: string): string[] => usersOfRole.get(principal) ?? [principal];
+  /** Policies that are listed by what they allow, so their name alone says nothing more. */
+  const byContent = (p: unknown): boolean => {
+    const names = named(p);
+    return !statementsOf(p) && names.length > 0 && names.every((n) => n in disk && POLICY_TYPES.has(typeOf(n)) && !(n in wanted));
+  };
+  const listed = (...lists: unknown[]) => lists.flatMap(asList).filter((p) => !byContent(p));
+
+  for (const id of ids) {
+    const [now, ours] = [propertiesOf(disk, id), propertiesOf(wanted, id)];
+    if (compute.includes(id)) {
+      add(id, id, extraStatements(listed(now['Policies']), ours['Policies']));
+      const role = now['Role'];
+      // A role of the template that aws-viz did not write is listed by what it allows.
+      if (role === undefined || stableStringify(role) === stableStringify(ours['Role'])) continue;
+      const names = named(role);
+      if (names.length === 0 || names.some((n) => n in wanted || !(n in disk))) {
+        const text = resourceText(role);
+        add(id, id, [{ text: `the role ${text}`, actions: [`policy of the role ${text}`], resources: ['what the role allows'] }]);
+      }
+    } else if (PRINCIPAL_TYPES.has(typeOf(id))) {
+      const extra = extraStatements(listed(now['Policies'], now['ManagedPolicyArns']), [...asList(ours['Policies']), ...asList(ours['ManagedPolicyArns'])]);
+      for (const holder of holders(id)) add(holder, id, extra);
+    } else if (POLICY_TYPES.has(typeOf(id))) {
+      const attachedTo = ['Roles', 'RoleName', 'Users', 'UserName', 'Groups', 'GroupName'].flatMap((k) => asList(now[k])).flatMap((x) => (named(x).length > 0 ? named(x) : [resourceText(x)]));
+      const attachedBy = ids.filter((x) => (COMPUTE_TYPES.has(typeOf(x)) || PRINCIPAL_TYPES.has(typeOf(x))) && ['Policies', 'ManagedPolicyArns'].some((k) => asList(propertiesOf(disk, x)[k]).some((p) => !statementsOf(p) && named(p).includes(id))));
+      const extra = extraStatements({ PolicyDocument: now['PolicyDocument'] }, id in wanted ? { PolicyDocument: ours['PolicyDocument'] } : undefined);
+      const who = [...new Set([...attachedTo, ...attachedBy].flatMap(holders))];
+      for (const holder of who.length > 0 ? who : [id]) add(holder, id, extra);
+    }
+  }
+  return out;
+}
+
+/** A function of the diagram whose policies aws-viz writes. */
+const isDrawnFunction = (ctx: ReviewContext, r: Resource): boolean => r.kind === FUNCTION && ctx.onDisk[r.logicalId] !== undefined && ctx.wanted[r.logicalId] !== undefined;
+
+const describeExtra = (e: Extra): string => `${e.text}${e.from !== undefined ? ` (from ${e.from})` : ''}`;
+
+/**
+ * The access that hand edits of the template give, beyond what the arrows give, as grants for `permissionDiff`.
+ * The templates are the ones for `review`.
  */
 export function accessByHand(model: AppModel, template: unknown, currentTemplate: unknown): Grant[] {
   if (!isPlainObject(template) || !isPlainObject(currentTemplate)) return [];
-  return model.resources
-    .filter((r) => r.kind === FUNCTION && getAt(currentTemplate, ['Resources', r.logicalId]) !== undefined && getAt(template, ['Resources', r.logicalId]) !== undefined)
-    .flatMap((r) =>
-      extraStatements(policiesOf(currentTemplate, r.logicalId), policiesOf(template, r.logicalId)).map(({ text: _, ...e }): Grant => ({ principal: r.id, ...e, scope: 'by hand in the template' })),
-    );
+  const drawn = new Map(model.resources.map((r) => [r.logicalId, r.id]));
+  return [...handAccess(template, currentTemplate)].flatMap(([id, extra]) =>
+    extra.map(({ text: _, from, ...e }): Grant => ({ principal: drawn.get(id) ?? id, ...e, scope: `by hand in the template${from !== undefined ? `, from ${from}` : ''}` })),
+  );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -386,20 +456,40 @@ export const securityRules: BuiltInRule[] = [
     area: 'security',
     status: 'implemented',
     title: 'A hand edit gives a function more access than its arrows allow',
-    explain: "The template on disk has a policy on a function that the diagram does not ask for. The diagram then no longer shows what the function can reach. A removed arrow that has not been generated yet looks the same, so run 'aws-viz generate' first.",
+    explain: "The template on disk gives a function access that the diagram does not ask for: a policy on the function, a role set by hand, or a policy or role that is a resource of its own. The diagram then no longer shows what the function can reach. A removed arrow that has not been generated yet looks the same, so run 'aws-viz generate' first.",
     check(ctx) {
       if (!ctx.template || !ctx.currentTemplate) return;
+      const access = handAccess(ctx.template, ctx.currentTemplate);
       for (const r of ctx.model.resources) {
-        if (r.kind !== FUNCTION || !ctx.onDisk[r.logicalId] || !ctx.wanted[r.logicalId]) continue;
-        const current = (ctx.onDisk[r.logicalId]['Properties'] as Record<string, unknown> | undefined)?.['Policies'];
-        const wanted = (ctx.wanted[r.logicalId]['Properties'] as Record<string, unknown> | undefined)?.['Policies'];
-        const extra = extraAccess(current, wanted);
-        if (extra.length === 0) continue;
+        const extra = access.get(r.logicalId);
+        if (!isDrawnFunction(ctx, r) || !extra) continue;
+        const places = [...new Set(extra.map((e) => e.from ?? r.logicalId))].join(' and ');
         ctx.diag(
           'AVZ510',
-          `'${r.label}' has more access in the template than its arrows give it: ${extra.join('; ')}.`,
+          `'${r.label}' has more access in the template than its arrows give it: ${extra.map(describeExtra).join('; ')}.`,
           [r],
-          `Draw an arrow for the access so the diagram shows it, or remove the policy from ${r.logicalId} in the template. If you have just removed an arrow, run 'aws-viz generate'. Otherwise ${accept('AVZ510')}.`,
+          `Draw an arrow for the access so the diagram shows it, or remove the policy from ${places} in the template. If you have just removed an arrow, run 'aws-viz generate'. Otherwise ${accept('AVZ510')}.`,
+        );
+      }
+    },
+  },
+  {
+    code: 'AVZ525',
+    severity: 'warning',
+    area: 'security',
+    status: 'implemented',
+    title: 'The template gives access that no shape shows',
+    explain: "The template on disk has a function, a role or a policy that aws-viz did not write and that belongs to no function in the diagram, so the diagram does not show what it can reach. A function that was taken out of the diagram and not generated yet looks the same, so run 'aws-viz generate' first.",
+    check(ctx) {
+      if (!ctx.template || !ctx.currentTemplate) return;
+      const drawn = new Set(ctx.model.resources.filter((r) => isDrawnFunction(ctx, r)).map((r) => r.logicalId));
+      for (const [id, extra] of handAccess(ctx.template, ctx.currentTemplate)) {
+        if (drawn.has(id)) continue;
+        ctx.diag(
+          'AVZ525',
+          `'${id}' has access in the template that the diagram does not show: ${extra.map(describeExtra).join('; ')}.`,
+          [],
+          `Check that it needs all of it. Draw it in the diagram, or remove it from the template if nothing uses it. To accept this for the whole project, set "rules": { "AVZ525": "off" } in aws-viz.config.json.`,
         );
       }
     },
