@@ -170,6 +170,52 @@ describe('aws-viz ci report', () => {
     });
   });
 
+  describe('compares with the whole project as it was', () => {
+    const box = (id: string, label: string, x: number) => ({ id, type: 'box', label, props: { 'aws-viz.kind': 'stack' }, x, y: 0, width: 300, height: 400 });
+    const table = (props: Record<string, string> = {}, parent?: string) =>
+      drawio({ id: 'data', name: 'Data', shapes: [box('s1', 'One', 0), box('s2', 'Two', 400), { id: 'k1', type: 'queue', label: 'A', parent: 's1' }, { id: 'k2', type: 'queue', label: 'B', parent: 's2' }, { id: 'd', type: 'table', label: 'Ledger', props, x: 900, y: 0, parent }] });
+    const commit = (text: string, allow: string[] = []) => {
+      fs.writeFileSync(path.join(dir, 'app.drawio'), text);
+      generate(allow);
+      git('add', '-A');
+      git('commit', '-q', '-m', 'step');
+    };
+
+    it.each([
+      ['its logical ID changes', table(), table({ logicalId: 'Journal' }), 'its logical ID changes from Ledger to Journal'],
+      ['it moves into a stack', table(), table({}, 's1'), 'it moves from the main stack to the stack OneStack'],
+      ['it moves to another stack', table({}, 's1'), table({}, 's2'), 'it moves from the stack OneStack to the stack TwoStack'],
+    ])('asks for approval to replace a table when %s, even if everything is committed', async (_name, from, to, reason) => {
+      commit(from, ['*']);
+      commit(to, ['*']);
+      const r = await run({ base: 'HEAD~1' });
+      expect(r.err).toBe('');
+      expect(r.code).toBe(1);
+      expect(JSON.parse(read('result.json')).summary).toContain('1 stateful resource removed or replaced');
+      expect(read('comment.md')).toContain(reason);
+      expect((await run({ base: 'HEAD~1', labels: DEFAULT_APPROVAL_LABEL })).code).toBe(0);
+    });
+
+    it('does not take a new label for a replacement', async () => {
+      commit(table(), ['*']);
+      commit(table().replace('Ledger', 'Main Ledger'));
+      expect((await run({ base: 'HEAD~1' })).code).toBe(0);
+    });
+
+    it('sees a changed default of the config, its cost and the findings that were there before', async () => {
+      const configure = (memory: number) => fs.writeFileSync(path.join(dir, 'aws-viz.config.json'), JSON.stringify({ version: 1, typo: true, defaults: { 'aws.lambda.function': { memory } } }));
+      configure(128);
+      commit(BEFORE);
+      configure(1024);
+      commit(BEFORE);
+      const r = await run({ base: 'HEAD~1' });
+      expect(r.code).toBe(0);
+      expect(JSON.parse(read('result.json')).summary).toContain('1 changed');
+      expect(JSON.parse(read('result.json')).summary).toContain('no new findings');
+      expect(read('comment.md')).toMatch(/memory: 128 → 1024/);
+    });
+  });
+
   it('loads no plugin without --plugins', async () => {
     fs.writeFileSync(path.join(dir, 'plugin.js'), "require('fs').writeFileSync(require('path').join(__dirname, 'LOADED'), 'x'); module.exports = { name: 'evil', kinds: [], rules: [] };\n");
     fs.writeFileSync(path.join(dir, 'aws-viz.config.json'), JSON.stringify({ version: 1, plugins: ['./plugin.js'] }));

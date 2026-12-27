@@ -8,7 +8,7 @@ import { changeSetFromModels, pageOrder, renderHtmlReport } from '../../core/ren
 import type { HtmlReportInput } from '../../core/render';
 import { annotations, buildPrComment, decideCheck, DEFAULT_APPROVAL_LABEL, DEFAULT_FAIL_ON, FAIL_ON, formatAnnotations, logLine, parseFailOn, safeUrl, splitFindings, summarise } from '../../core/report';
 import { review } from '../../core/review';
-import { diagramsAtCommit } from '../../node/base';
+import { projectAtCommit } from '../../node/base';
 import { loadCatalog, loadConfig, planProject, ProjectError, readDiagram, resolveInside } from '../../node/project';
 import { Command, EXIT, list } from '../command';
 
@@ -139,15 +139,17 @@ const report: Command = {
     const diagramArgs = ctx.args.slice(1);
     const after = planProject({ root: ctx.cwd, ...(diagramArgs.length > 0 ? { diagrams: diagramArgs } : {}), catalog, pluginDiagnostics });
     const diagrams = after.changeSet.summary.diagrams;
-    const earlier = diagramsAtCommit(ctx.cwd, ref, diagrams, diagramArgs.length > 0);
+    const earlier = projectAtCommit(ctx.cwd, ref, diagrams, diagramArgs.length > 0);
     const before = planProject({ root: ctx.cwd, ...earlier, catalog, pluginDiagnostics: pluginDiagnostics.filter((d) => d.severity !== 'error') });
     const config = loadConfig(ctx.cwd).config;
-    const changeSet = changeSetFromModels(before.model, after.model, catalog);
+    const configBefore = loadConfig(ctx.cwd, earlier.read).config;
+    const stacks = { before: before.stacks, after: after.stacks };
+    const changeSet = changeSetFromModels(before.model, after.model, catalog, stacks);
 
     // Removing a stateful resource is decided by the approval label, not by the plan's own refusal.
     const own = (d: Diagnostic) => d.code !== 'AVZ403' && d.code !== 'AVZ404';
     const findings = [...after.changeSet.diagnostics.filter(own), ...review({ model: after.model, config, catalog, template: after.template })];
-    const findingsBefore = [...before.changeSet.diagnostics.filter(own), ...review({ model: before.model, config, catalog, template: before.template })];
+    const findingsBefore = [...before.changeSet.diagnostics.filter(own), ...review({ model: before.model, config: configBefore, catalog, template: before.template })];
     const fresh = splitFindings(findings, findingsBefore).fresh;
     const pendingFiles = after.changeSet.files.map((f) => f.path).sort();
     const labels = readLabels(ctx.flags['labels']);
@@ -156,7 +158,7 @@ const report: Command = {
     const fromEnv = env['GITHUB_SERVER_URL'] && env['GITHUB_REPOSITORY'] && env['GITHUB_RUN_ID'] ? `${env['GITHUB_SERVER_URL']}/${env['GITHUB_REPOSITORY']}/actions/runs/${env['GITHUB_RUN_ID']}` : undefined;
     const runUrl = safeUrl(typeof ctx.flags['run-url'] === 'string' ? ctx.flags['run-url'] : fromEnv);
     const cost = costFor(after.model, before.model, catalog, env, typeof ctx.flags['region'] === 'string' ? ctx.flags['region'] : undefined);
-    const planText = `${diagrams.join(', ')} compared with ${ref}\n\n${formatModelDiff(diffModels(before.model, after.model), before.model, after.model, catalog)}`;
+    const planText = `${diagrams.join(', ')} compared with ${ref}\n\n${formatModelDiff(diffModels(before.model, after.model, stacks), before.model, after.model, catalog)}`;
 
     const parts = { model: after.model, before: before.model, changeSet, review: findings, reviewBefore: findingsBefore, pendingFiles };
     const summary = summarise(parts);

@@ -1,6 +1,6 @@
 /** Helpers shared by the SVG, Mermaid and HTML renderers. Pure: text and data in, text out. */
 import { Diagnostics } from '../diagnostics';
-import { diffModels } from '../diff';
+import { diffModels, StackPlaces } from '../diff';
 import { kindWord } from '../format';
 import type { Catalog } from '../kinds/registry';
 import type { AppModel, ChangeSet, Rect, Resource, ResourceChange, ResourceOp, ShapeRef } from '../model';
@@ -218,8 +218,8 @@ export function indexChanges(model: AppModel, changeSet: ChangeSet | undefined):
  * of a diagram. Only `resources`, `permissions` and `summary` are filled in: it is not a plan, and it
  * cannot be applied.
  */
-export function changeSetFromModels(before: AppModel, after: AppModel, catalog?: Catalog): ChangeSet {
-  const d = diffModels(before, after);
+export function changeSetFromModels(before: AppModel, after: AppModel, catalog?: Catalog, stacks?: StackPlaces): ChangeSet {
+  const d = diffModels(before, after, stacks);
   const stateful = (r: Resource) => catalog?.kind(r.kind)?.stateful ?? false;
   const entry = (op: ResourceOp, r: Resource): ResourceChange => ({ op, resourceId: r.id, logicalId: r.logicalId, label: r.label, kind: r.kind, stateful: stateful(r), dataLoss: 'none', details: [] });
   const changes = new Map<Resource, ResourceChange>();
@@ -233,6 +233,12 @@ export function changeSetFromModels(before: AppModel, after: AppModel, catalog?:
     const c = changes.get(p.after) ?? entry('update', p.after);
     c.op = 'update';
     for (const s of p.settings) c.details.push({ path: s.key, before: s.before, after: s.after });
+    changes.set(p.after, c);
+  }
+  for (const p of d.replaced) {
+    const c = changes.get(p.after) ?? entry('replace', p.after);
+    c.op = 'replace';
+    c.note = p.reason;
     changes.set(p.after, c);
   }
   const resources = [...changes.values(), ...d.removed.map((r) => entry('remove', r))].sort(

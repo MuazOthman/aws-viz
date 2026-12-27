@@ -81,8 +81,9 @@ export interface LoadedConfig {
   exists: boolean;
 }
 
-export function loadConfig(root: string): LoadedConfig {
-  const text = readProjectFile(root, CONFIG_FILE_NAME);
+/** `read` replaces the files on disk, for example with those of an earlier commit. */
+export function loadConfig(root: string, read: (path: string) => string | undefined = (p) => readProjectFile(root, p)): LoadedConfig {
+  const text = read(CONFIG_FILE_NAME);
   const diagnostics = new Diagnostics();
   if (text === undefined) return { config: normaliseConfig(undefined), raw: undefined, diagnostics: [], exists: false };
   let raw: unknown;
@@ -149,12 +150,14 @@ export interface ProjectOptions extends Omit<PlanInput, 'diagrams' | 'config' | 
   pluginDiagnostics?: Diagnostic[];
   /** Replaces the content of a diagram, for example with an earlier version from Git. */
   diagramText?: Record<string, string>;
+  /** Replaces every other file of the project, the config and the lock file included. */
+  read?: (path: string) => string | undefined;
 }
 
 /** Reads a project from disk and plans it. This is the only place planning touches the file system. */
 export function planProject(options: ProjectOptions): Plan {
-  const { root, diagrams: wanted, config: givenConfig, catalog: givenCatalog, plugins: usePlugins, pluginDiagnostics, diagramText, ...rest } = options;
-  const loaded = givenConfig ? { config: givenConfig, diagnostics: [] as Diagnostic[] } : loadConfig(root);
+  const { root, diagrams: wanted, config: givenConfig, catalog: givenCatalog, plugins: usePlugins, pluginDiagnostics, diagramText, read = (p: string) => readProjectFile(root, p), ...rest } = options;
+  const loaded = givenConfig ? { config: givenConfig, diagnostics: [] as Diagnostic[] } : loadConfig(root, read);
   const config = loaded.config;
   const files = wanted && wanted.length > 0 ? wanted : config.diagrams.length > 0 ? config.diagrams : findDiagrams(root);
   if (files.length === 0) {
@@ -169,7 +172,7 @@ export function planProject(options: ProjectOptions): Plan {
   });
   const loadedPlugins = givenCatalog ? { plugins: [], diagnostics: pluginDiagnostics ?? [] } : loadPlugins(root, config.plugins, usePlugins === true);
   const catalog = givenCatalog ?? defaultCatalog(loadedPlugins.plugins);
-  const result = plan({ ...rest, diagrams, config, catalog, read: (p) => readProjectFile(root, p) });
+  const result = plan({ ...rest, diagrams, config, catalog, read });
   const extra = [...loaded.diagnostics, ...loadedPlugins.diagnostics];
   if (extra.length > 0) {
     result.changeSet.diagnostics = [...extra, ...result.changeSet.diagnostics];
@@ -180,7 +183,7 @@ export function planProject(options: ProjectOptions): Plan {
   if (result.adopted) {
     const v2 = Object.values(result.lock.resources)
       .filter((r) => r.handlerDir)
-      .filter((r) => /from ['"]aws-sdk/.test(readProjectFile(root, `${r.handlerDir}/${r.logicalId}.ts`) ?? ''));
+      .filter((r) => /from ['"]aws-sdk/.test(read(`${r.handlerDir}/${r.logicalId}.ts`) ?? ''));
     if (v2.length > 0) {
       result.changeSet.diagnostics.push({
         code: 'AVZ410',

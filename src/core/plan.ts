@@ -57,6 +57,8 @@ export interface Plan {
   inputs: Record<string, string | null>;
   adopted: boolean;
   template: Record<string, unknown>;
+  /** Logical ID → the nested stack it is in, for those that are in one. Missing if the target has no nested stacks. */
+  stacks?: Record<string, string>;
 }
 
 const LEGACY_POLICIES = ['DynamoDBCrudPolicy', 'S3CrudPolicy', 'SQSSendMessagePolicy', 'SNSPublishMessagePolicy', 'EventBridgePutEventsPolicy'];
@@ -494,10 +496,27 @@ export function plan(input: PlanInput): Plan {
   if (writesTemplate && !templateBroken && newTemplate !== undefined) put(config.template, newTemplate, 'shared', templateText);
   for (const [file, f] of Object.entries(stackFiles)) if (writesTemplate && !templateBroken && f.next !== undefined) put(file, f.next, 'shared', f.text);
   // A nested stack that is no longer drawn loses its template file.
-  for (const file of Object.keys(lock?.stacks ?? {})) {
+  for (const [file, recorded] of Object.entries(lock?.stacks ?? {})) {
     if (file in split.children || input.noRemove) continue;
     const existing = read(file);
     if (existing === undefined) continue;
+    // Resources someone added by hand would go with it, and no shape says so.
+    const parsed = readYaml(existing);
+    if (parsed.errors.length > 0) {
+      diagnostics.add({ code: 'AVZ408', file, message: `${file} would be deleted, but it is not valid YAML (${parsed.errors[0]}), so what is in it can't be checked.`, hint: 'Correct the file, or delete it yourself.' });
+      continue;
+    }
+    const inFile = getAt(parsed.value, ['Resources']);
+    const written = new Set(Object.keys(recorded).map((p) => pathOf(p)).filter((p) => p[0] === 'Resources').map((p) => p[1]));
+    for (const name of isPlainObject(inFile) ? Object.keys(inFile) : []) {
+      if (written.has(name) || allowed(name, name)) continue;
+      diagnostics.add({
+        code: 'AVZ403',
+        file,
+        message: `${file} is no longer needed by the diagram and would be deleted, with '${name}' in it, which aws-viz did not write.`,
+        hint: `Move it to another template first, or confirm with --allow-remove ${name}.`,
+      });
+    }
     deletes.push(file);
     files.push({ path: file, op: 'delete', before: existing, owner: 'shared' });
   }
@@ -643,7 +662,7 @@ export function plan(input: PlanInput): Plan {
     inputHash: sha256(stableStringify(inputs)),
     summary: { resources: model.resources.length, connections: model.connections.length, diagrams: newLock.diagrams },
   };
-  return { catalog, model, changeSet, writes, deletes, lock: newLock, blocked, inputs, adopted, template: sam.template };
+  return { catalog, model, changeSet, writes, deletes, lock: newLock, blocked, inputs, adopted, template: sam.template, ...(target.stacks ? { stacks: split.stack } : {}) };
 }
 
 /** True when a plan would change nothing but the bookkeeping of a first run. */

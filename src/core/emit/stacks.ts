@@ -15,6 +15,8 @@ export interface SplitResult {
   children: Record<string, Template>;
   /** Logical ID → file it is in. */
   location: Record<string, string>;
+  /** Logical ID → logical ID of the nested stack it is in. Not listed: it is in the parent. */
+  stack: Record<string, string>;
 }
 
 export function stackFileName(rootFile: string, stackId: string): string {
@@ -87,7 +89,7 @@ const original = (ref: Reference): unknown => (ref.attribute ? { 'Fn::GetAtt': [
 
 export function splitStacks(template: Template, owners: Record<string, string>, model: AppModel, config: Config, diagnostics: Diagnostics): SplitResult {
   const stacks = model.containers.filter((c) => c.kind === 'stack');
-  const result: SplitResult = { root: template, children: {}, location: {} };
+  const result: SplitResult = { root: template, children: {}, location: {}, stack: {} };
   const resources = (isPlainObject(template['Resources']) ? template['Resources'] : {}) as Record<string, Record<string, unknown>>;
   for (const name of Object.keys(resources)) result.location[name] = config.template;
   if (stacks.length === 0) return result;
@@ -238,7 +240,10 @@ export function splitStacks(template: Template, owners: Record<string, string>, 
     child['Resources'] = body;
     if (childOutputs.get(s.id)) child['Outputs'] = childOutputs.get(s.id);
     result.children[file] = child;
-    for (const name of Object.keys(body)) result.location[name] = file;
+    for (const name of Object.keys(body)) {
+      result.location[name] = file;
+      result.stack[name] = id;
+    }
     const application: Record<string, unknown> = { Type: 'AWS::Serverless::Application', Properties: { Location: `./${file.split('/').pop()}`, ...(Object.keys(inputs).length > 0 ? { Parameters: inputs } : {}) } };
     newResources[id] = application;
     result.location[id] = config.template;

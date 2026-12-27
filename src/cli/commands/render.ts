@@ -5,7 +5,7 @@ import { diffModels, formatModelDiff } from '../../core/diff';
 import { formatChangeSet } from '../../core/format';
 import type { AppModel, ChangeSet } from '../../core/model';
 import { changeSetFromModels, listPages, pageOrder, renderHtmlReport, renderMermaid, renderSvg } from '../../core/render';
-import { diagramsAtCommit } from '../../node/base';
+import { projectAtCommit } from '../../node/base';
 import { planProject, readDiagram, resolveInside } from '../../node/project';
 import { Command, EXIT } from '../command';
 
@@ -64,9 +64,11 @@ const render: Command = {
         return EXIT.problems;
       }
       const diagrams = after.changeSet.summary.diagrams;
-      before = planProject({ root: ctx.cwd, ...diagramsAtCommit(ctx.cwd, ref, diagrams, ctx.args.length > 0), ...(trusted ? { plugins: true } : {}) }).model;
-      changeSet = changeSetFromModels(before, model, catalog);
-      planText = `${diagrams.join(', ')} compared with ${ref}\n\n${formatModelDiff(diffModels(before, model), before, model, catalog)}`;
+      const earlier = planProject({ root: ctx.cwd, ...projectAtCommit(ctx.cwd, ref, diagrams, ctx.args.length > 0), catalog });
+      before = earlier.model;
+      const stacks = { before: earlier.stacks, after: after.stacks };
+      changeSet = changeSetFromModels(before, model, catalog, stacks);
+      planText = `${diagrams.join(', ')} compared with ${ref}\n\n${formatModelDiff(diffModels(before, model, stacks), before, model, catalog)}`;
     }
 
     // The model does not keep the order of pages, so it is read from the files: "the first page" is the first drawn.

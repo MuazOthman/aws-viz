@@ -1,6 +1,6 @@
 import { spawnSync } from 'child_process';
 import { costMarkdown, CostEstimate, DEFAULT_COST_REGION, estimateCost, formatCost, formatMoney, loadPrices } from '../../core/cost';
-import { diagramsAtCommit } from '../../node/base';
+import { projectAtCommit } from '../../node/base';
 import { planProject } from '../../node/project';
 import { Command, EXIT } from '../command';
 
@@ -56,7 +56,7 @@ const cost: Command = {
         ctx.err(`'${ref}' is not a commit, branch or tag in this repository.\n`);
         return EXIT.problems;
       }
-      const earlier = planProject({ root: ctx.cwd, ...diagramsAtCommit(ctx.cwd, ref, after.changeSet.summary.diagrams, ctx.args.length > 0), ...pluginOption });
+      const earlier = planProject({ root: ctx.cwd, ...projectAtCommit(ctx.cwd, ref, after.changeSet.summary.diagrams, ctx.args.length > 0), catalog });
       before = estimateCost(earlier.model, { region, catalog, prices });
     }
 

@@ -6,6 +6,8 @@ import { deepEqual, stableStringify } from './util';
 export interface ModelDiff {
   added: Resource[];
   removed: Resource[];
+  /** The same shape, but CloudFormation deletes the resource and creates a new, empty one. */
+  replaced: Array<{ before: Resource; after: Resource; reason: string }>;
   relabelled: Array<{ before: Resource; after: Resource }>;
   changed: Array<{ before: Resource; after: Resource; settings: Array<{ key: string; before: unknown; after: unknown }> }>;
   connectionsAdded: Connection[];
@@ -15,9 +17,18 @@ export interface ModelDiff {
 
 const SKIP_SETTINGS = new Set(['cost']);
 
-/** Compares two models of the same diagram, for example the working copy and an earlier commit. */
-export function diffModels(before: AppModel, after: AppModel): ModelDiff {
-  const diff: ModelDiff = { added: [], removed: [], relabelled: [], changed: [], connectionsAdded: [], connectionsRemoved: [], permissions: { added: [], removed: [] } };
+/** For each version, which nested stack a logical ID is in (`Plan.stacks`). */
+export interface StackPlaces {
+  before?: Record<string, string> | undefined;
+  after?: Record<string, string> | undefined;
+}
+
+/**
+ * Compares two models of the same diagram, for example the working copy and an earlier commit. Without
+ * `stacks`, a resource that moves to another nested stack is not reported as replaced.
+ */
+export function diffModels(before: AppModel, after: AppModel, stacks: StackPlaces = {}): ModelDiff {
+  const diff: ModelDiff = { added: [], removed: [], replaced: [], relabelled: [], changed: [], connectionsAdded: [], connectionsRemoved: [], permissions: { added: [], removed: [] } };
   // Resources are paired by logical ID first, then by a shared shape, so renames are seen as renames.
   const pairs = new Map<Resource, Resource>();
   const usedBefore = new Set<Resource>();
@@ -42,6 +53,13 @@ export function diffModels(before: AppModel, after: AppModel): ModelDiff {
       diff.added.push(b);
       continue;
     }
+    const place = (s: string | undefined) => (s ? `the stack ${s}` : 'the main stack');
+    const [from, to] = [stacks.before?.[a.logicalId], stacks.after?.[b.logicalId]];
+    // One that exists outside the project (external=) is only referred to.
+    if (a.settings['external'] !== undefined && b.settings['external'] !== undefined) {
+      // Nothing to replace.
+    } else if (a.logicalId !== b.logicalId) diff.replaced.push({ before: a, after: b, reason: `its logical ID changes from ${a.logicalId} to ${b.logicalId}` });
+    else if (stacks.before && stacks.after && from !== to) diff.replaced.push({ before: a, after: b, reason: `it moves from ${place(from)} to ${place(to)}` });
     if (normaliseLabel(a.label) !== normaliseLabel(b.label) || a.label !== b.label) diff.relabelled.push({ before: a, after: b });
     const keys = [...new Set([...Object.keys(a.settings), ...Object.keys(b.settings)])].filter((k) => !SKIP_SETTINGS.has(k)).sort();
     const settings = keys.filter((k) => !deepEqual(a.settings[k], b.settings[k])).map((key) => ({ key, before: a.settings[key], after: b.settings[key] }));
@@ -69,7 +87,7 @@ export function diffModels(before: AppModel, after: AppModel): ModelDiff {
 }
 
 export function isEmptyDiff(d: ModelDiff): boolean {
-  return d.added.length + d.removed.length + d.relabelled.length + d.changed.length + d.connectionsAdded.length + d.connectionsRemoved.length === 0;
+  return d.added.length + d.removed.length + d.replaced.length + d.relabelled.length + d.changed.length + d.connectionsAdded.length + d.connectionsRemoved.length === 0;
 }
 
 export function formatModelDiff(d: ModelDiff, before: AppModel, after: AppModel, catalog: Catalog): string {
@@ -77,6 +95,7 @@ export function formatModelDiff(d: ModelDiff, before: AppModel, after: AppModel,
   const title = (r: Resource) => catalog.kind(r.kind)?.title ?? r.kind;
   for (const r of d.added) lines.push(`  + ${r.label}  (${title(r)})`);
   for (const r of d.removed) lines.push(`  - ${r.label}  (${title(r)})`);
+  for (const r of d.replaced) lines.push(`  ! ${r.after.label}  (${title(r.after)}) is replaced: ${r.reason}`);
   for (const r of d.relabelled) lines.push(`  = ${r.before.label} is now "${r.after.label}"  (${title(r.after)})`);
   for (const r of d.changed) for (const s of r.settings) lines.push(`  ~ ${r.after.label}  ${s.key}: ${JSON.stringify(s.before) ?? '(none)'} → ${JSON.stringify(s.after) ?? '(none)'}`);
   const label = (m: AppModel, id: string) => m.resources.find((r) => r.id === id)?.label ?? id;

@@ -215,8 +215,10 @@ this its policy allows scripts with a `blob:` address, which only script that al
 `connect-src 'none'` stays and also holds for plugins. A plugin could still send the browser to another
 address, so the page says to choose only files you trust. The public playground has no plugins built in.
 
-**D49. A comparison with a commit uses the diagrams the project had then,** from the config or folder at that
-commit, so a deleted diagram shows as removed. If you name diagrams, only those are compared.
+**D49. A comparison with a commit reads the whole project as it was then:** diagrams, config, lock file and
+templates. A deleted diagram shows as removed, and a changed default shows as a change. A resource whose
+logical ID or nested stack changes counts as replaced, because CloudFormation creates a new, empty one. If you
+name diagrams, only those are compared. Plugins are the ones installed now.
 
 **D50. `watch --write` stops if a removal can't be avoided.** With SAM, what is no longer drawn stays in the
 templates, nested ones too. CDK and Terraform files are written anew, so there the run is refused (AVZ403).

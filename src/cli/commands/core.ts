@@ -11,7 +11,7 @@ import { LOCK_FILE_NAME } from '../../core/lock';
 import { toLogicalId } from '../../core/names';
 import type { Plan } from '../../core/plan';
 import { applyPlan } from '../../node/apply';
-import { diagramsAtCommit } from '../../node/base';
+import { projectAtCommit } from '../../node/base';
 import { CONFIG_FILE_NAME, findDiagrams, loadConfig, planProject, ProjectOptions, readProjectFile } from '../../node/project';
 import { Command, CommandContext, EXIT, FlagSpec, list } from '../command';
 import { getPattern, listPatterns } from '../../core/patterns';
@@ -373,8 +373,8 @@ const diff: Command = {
       ctx.err('This folder is not in a Git repository.\n');
       return EXIT.problems;
     }
-    const before = planProject({ root: ctx.cwd, ...diagramsAtCommit(ctx.cwd, ref, after.changeSet.summary.diagrams, ctx.args.length > 1) });
-    const d = diffModels(before.model, after.model);
+    const before = planProject({ root: ctx.cwd, ...projectAtCommit(ctx.cwd, ref, after.changeSet.summary.diagrams, ctx.args.length > 1), catalog: after.catalog });
+    const d = diffModels(before.model, after.model, { before: before.stacks, after: after.stacks });
     if (ctx.flags['json']) ctx.out(JSON.stringify(d, null, 2) + '\n');
     else ctx.out(`${after.changeSet.summary.diagrams.join(', ')} compared with ${ref}\n\n` + formatModelDiff(d, before.model, after.model, after.catalog));
     return EXIT.ok;

@@ -53,6 +53,7 @@ export function summariseDiff(diff: ModelDiff, catalog?: Catalog): string {
   };
   byKind('+', diff.added.map((r) => r.kind));
   byKind(MINUS, diff.removed.map((r) => r.kind));
+  if (diff.replaced.length > 0) parts.push(`${diff.replaced.length} replaced`);
   if (diff.relabelled.length > 0) parts.push(`${diff.relabelled.length} renamed`);
   const settings = diff.changed.reduce((n, c) => n + c.settings.length, 0);
   if (settings > 0) parts.push(`${settings} ${plural('setting change', settings)}`);

@@ -95,6 +95,21 @@ describe('nested stacks (E-09)', () => {
     expect(Object.keys(yaml(other.files['template.yaml']).Resources)).toEqual(expect.arrayContaining(['Invoices', 'SendInvoice']));
   });
 
+  test('a template with resources added by hand is not deleted without a yes', () => {
+    const other = memoryProject({ ...project.files });
+    other.files['template.Billing.yaml'] = other.files['template.Billing.yaml'].replace('Resources:\n', 'Resources:\n  Ledger:\n    Type: AWS::DynamoDB::Table\n');
+    const flat = page();
+    other.files['app.drawio'] = drawio({ shapes: flat.shapes.filter((s) => s.id !== 's2' && s.parent !== 's2'), edges: flat.edges!.filter((e) => !['a3', 'a4', 'a5'].includes(e.id!)) });
+    const p = other.plan({ allowRemove: ['Invoices'] });
+    expect(p.blocked).toBe(true);
+    expect(p.changeSet.diagnostics.filter((d) => d.code === 'AVZ403').map((d) => d.message)).toEqual([expect.stringContaining("'Ledger'")]);
+    expect(other.generate({ allowRemove: ['Invoices', 'Ledger'] }).blocked).toBe(false);
+    expect(other.files['template.Billing.yaml']).toBeUndefined();
+
+    const broken = memoryProject({ ...project.files, 'app.drawio': other.files['app.drawio'], 'template.Billing.yaml': 'Resources: [\n' });
+    expect(broken.plan({ allowRemove: ['*'] }).changeSet.diagnostics.find((d) => d.code === 'AVZ408')?.message).toContain('template.Billing.yaml');
+  });
+
   test('HTTP routes split across stacks are refused with an explanation', () => {
     const bad = page();
     bad.shapes.push({ id: 'e2', type: 'endpoint', label: 'GET /invoices', x: 800, y: 300 });
