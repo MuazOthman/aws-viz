@@ -1,3 +1,5 @@
+import { NODE_MAJOR, WORKFLOW_ACTIONS as A } from '../emit/versions';
+
 /**
  * A GitHub Actions workflow that checks for drift on a schedule. Copy it to
  * `.github/workflows/drift.yml`, then set the two variables it names.
@@ -32,14 +34,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: ${A.checkout}
 
-      - uses: actions/setup-node@v4
+      - uses: ${A.setupNode}
         with:
-          node-version: 22
+          node-version: ${NODE_MAJOR}
 
       - name: Sign in to AWS (OIDC, no stored keys)
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: ${A.awsCredentials}
         with:
           role-to-assume: \${{ vars.AWS_VIZ_DRIFT_ROLE }}
           aws-region: \${{ vars.AWS_REGION || 'us-east-1' }}

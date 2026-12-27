@@ -140,9 +140,9 @@ describe('reliability', () => {
     expect(only(run(one, { edit: () => undefined }), 'AVZ511')).toEqual([]);
     const globals = only(run(one, { edit: (t) => (t.Globals.Function.Runtime = 'nodejs16.x') }), 'AVZ511');
     expect(globals).toHaveLength(1);
-    expect(globals[0].message).toContain('nodejs16.x');
+    expect(globals[0].message).toBe("The template's Globals set the runtime nodejs16.x, which Lambda stopped supporting on 2024-06-12. From 2027-07-29, new functions can't be created on it. Functions that use it: 'Work'.");
     const own = only(run(one, { edit: (t) => (t.Resources.Work.Properties.Runtime = 'python3.9') }), 'AVZ511');
-    expect(own[0].message).toContain("'Work'");
+    expect(own[0].message).toBe("'Work' has the runtime python3.9 in the template, which Lambda stopped supporting on 2025-12-15. From 2027-07-29, new functions can't be created on it. The diagram says nodejs26.x.");
     expect(only(run({ shapes: [fn('f', 'Work', { runtime: 'nodejs18.x' })] }, { edit: () => undefined }), 'AVZ511')).toEqual([]);
   });
 

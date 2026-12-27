@@ -68,16 +68,18 @@ sorts first keeps the plain name and the other gets its kind added (`Orders`, `O
 the warning AVZ205. The result is recorded in the lock file, so it never changes afterwards.
 
 **D11. Runtime retirement is judged against a fixed date.** "Retired" and "retiring soon" are
-decided against a constant in the code (`RUNTIME_REFERENCE_DATE`, 24 December 2026), not today's
+decided against a constant in the code (`RUNTIME_REFERENCE_DATE`, 27 December 2026), not today's
 date. *Why:* the plan's rule "same input, same output" rules out reading the clock. *Cost:* the date
-and the retirement table in `src/core/config.ts` need updating with each release. The dates in that
-table are from memory and are **not verified**; see open question 6.
+and the table in `src/core/config.ts` (`RUNTIME_END_OF_LIFE`) need updating with each release. The table
+was copied on that date from the two tables in the Lambda documentation: supported runtimes and
+deprecated runtimes. It holds two dates for each runtime: when support ends, and when AWS stops
+accepting new functions on it, which can be more than a year later. The messages say which has passed.
 
 ## Templates
 
 **D12. Defaults that changed from 0.0.x.**
 
-- Runtime `nodejs24.x` (was `nodejs14.x`). Memory stays 128 MB and timeout 29 s.
+- Runtime `nodejs26.x` (was `nodejs14.x`), and `python3.15` for Python. Memory stays 128 MB and timeout 29 s.
 - Buckets get `DeletionPolicy: Retain`, as tables always had.
 - The `EnvironmentName` parameter gets the default `dev`, so `sam validate` and a first deploy work
   without parameters.
@@ -166,6 +168,11 @@ one per target as in the plan's sketch. The table name, queue URL and so on are 
 
 **D31. Starter tests use vitest; sample events are in `events/`.** They are offered once: delete one
 and it is not created again. A missing handler file *is* created again, because the build needs it.
+
+**D52. Generated versions sit in one file, `src/core/emit/versions.ts`.** They were spread over six, and the
+drift check had fallen behind the deployment pipeline. The Terraform provider must be 6.58 or later: older
+versions refuse the runtimes `nodejs26.x` and `python3.15`, and before 6.37 removing one index written with
+`key_schema` deleted them all.
 
 **D32. Python.** `handler.py` is yours; `aws_viz_generated.py` beside it is rewritten. It sits in the
 handler folder, not in `src/generated`, because SAM packages one folder per Python function.

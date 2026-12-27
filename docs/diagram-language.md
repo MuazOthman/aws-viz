@@ -24,7 +24,7 @@ Select a shape and choose **Edit Data** (Ctrl/Cmd+M). Add a property with a shor
 
 | On a… | Examples |
 |---|---|
-| Function | `runtime=nodejs24.x`, `memory=1024`, `timeout=60`, `concurrency=10`, `architecture=arm64`, `env.LOG_LEVEL=debug` |
+| Function | `runtime=nodejs26.x`, `memory=1024`, `timeout=60`, `concurrency=10`, `architecture=arm64`, `env.LOG_LEVEL=debug` |
 | Table | `partitionKey=userId`, `sortKey=createdAt:N`, `ttl=expiresAt`, `index.byEmail=email`, `billing=provisioned` |
 | Queue | `fifo=true`, `visibility=180`, `dlq=true`, `maxReceives=5`, `retention=14d` |
 | Bucket | `versioning=true`, `expireAfter=90d`, `public=false` |

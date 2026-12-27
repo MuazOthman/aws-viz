@@ -7,7 +7,7 @@ import { MODEL, WORKFLOW } from './common';
 // Bedrock (E-20)
 
 /** Prefixes of cross-region inference profiles, such as `us.anthropic.claude-…`. */
-const PROFILE_PREFIX = /^(us|eu|apac|au|ca|jp|us-gov|global)\./;
+const PROFILE_PREFIX = /^(us|eu|apac|au|ca|in|jp|us-gov|global)\./;
 
 export function modelIdOf(r: Resource): string | undefined {
   const id = r.settings['model'];
@@ -40,13 +40,13 @@ const model = defineKind({
   virtual: true,
   shapes: [{ resIcon: 'mxgraph.aws4.bedrock' }],
   settings: {
-    model: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9.:/_-]*$', doc: 'Model ID, or the ID of an inference profile. Required.', example: 'amazon.nova-lite-v1:0' },
+    model: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9.:/_-]*$', doc: 'Model ID, or the ID of an inference profile. Required.', example: 'us.amazon.nova-2-lite-v1:0' },
   },
   refSub: (r) => modelIdOf(r) ?? '',
   arnSub: (r) => modelArns(r)[0] ?? '',
   validate(r, ctx) {
     if (modelIdOf(r) === undefined) {
-      ctx.diag('AVZ203', `Bedrock model '${r.label}' has no model ID.`, [r], 'Set the property model on the shape, for example model=amazon.nova-lite-v1:0.');
+      ctx.diag('AVZ203', `Bedrock model '${r.label}' has no model ID.`, [r], 'Set the property model on the shape, for example model=us.amazon.nova-2-lite-v1:0.');
     }
   },
   sdk: {

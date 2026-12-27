@@ -36,7 +36,7 @@ A rule can also be set to `error`, `warning` or `info` in the config.
 | [AVZ207](diagnostics/AVZ207.md) | Error | Property looks like it contains a secret |
 | [AVZ208](diagnostics/AVZ208.md) | Error | API endpoint is neither an HTTP route nor a WebSocket API |
 | [AVZ209](diagnostics/AVZ209.md) | Error | aws-viz.ignore needs a rule code and a reason |
-| [AVZ210](diagnostics/AVZ210.md) | Warning | Runtime is retired or will be soon |
+| [AVZ210](diagnostics/AVZ210.md) | Warning | Runtime is out of support, or will be soon |
 | [AVZ211](diagnostics/AVZ211.md) | Error | Two shapes ask for the same logical ID |
 | [AVZ212](diagnostics/AVZ212.md) | Error | Unknown kind in aws-viz.kind |
 | [AVZ213](diagnostics/AVZ213.md) | Error | This cannot be split across stacks |
@@ -99,7 +99,7 @@ A rule can also be set to `error`, `warning` or `info` in the config.
 | [AVZ508](diagnostics/AVZ508.md) | Warning | Invoke permission isn't limited to its source |
 | [AVZ509](diagnostics/AVZ509.md) | Warning | Old TLS version is allowed |
 | [AVZ510](diagnostics/AVZ510.md) | Warning | A hand edit gives a function more access than its arrows allow |
-| [AVZ511](diagnostics/AVZ511.md) | Warning | Runtime in the template is retired or will be soon |
+| [AVZ511](diagnostics/AVZ511.md) | Warning | Runtime in the template is out of support, or will be soon |
 | [AVZ512](diagnostics/AVZ512.md) | Warning | Asynchronous path has no dead-letter queue |
 | [AVZ513](diagnostics/AVZ513.md) | Warning | Queue visibility timeout leaves no room for retries |
 | [AVZ514](diagnostics/AVZ514.md) | Warning | API waits for a function longer than API Gateway allows |

@@ -6,7 +6,7 @@ import { commands } from '../cli/commands';
 import { Catalog, defaultCatalog, defineConnection, defineKind, Plugin, RuleEmit } from '../core/kinds';
 import { FUNCTION } from '../core/kinds/aws/helpers';
 import { serverless as awsServerless } from '../core/kinds/aws/serverless';
-import { defineLanguage } from '../core/languages/types';
+import { defineLanguage, LanguageDefinition } from '../core/languages/types';
 import { defineTarget, TargetContext } from '../core/targets';
 import { drawio, memoryProject, TestEdge, TestShape } from '../testing';
 
@@ -192,8 +192,17 @@ describe('languages', () => {
     const p = project({ handlers: { language: 'go' } }, [places, { name: 'l', languages: [custom('go', { contracts, endOfLife: { 'provided.al2023': '2020-01-01' } })] }], shapes.map((s) => (s.id === 'jobs' ? { ...s, props: { schema: 'job.json' } } : s)));
     p.files['job.json'] = '{"title":"Job","type":"object"}';
     const plan = p.generate();
+    // One date means that support ends and new functions are blocked on that day. It wins over the built-in dates.
     expect(messages(plan, 'AVZ210')).toHaveLength(2);
+    expect(messages(plan, 'AVZ210')[0]).toContain("provided.al2023, which Lambda retired on 2020-01-01. New functions can't be created on it.");
     expect(p.files['go/Worker/types']).toBe('Job');
+  });
+
+  test('an added language can give both dates of a runtime', () => {
+    const plan = (endOfLife: LanguageDefinition['endOfLife']) => project({ handlers: { language: 'go' } }, [places, { name: 'l', languages: [custom('go', { endOfLife })] }]).plan();
+    expect(messages(plan({ 'provided.al2023': { supportEnds: '2026-01-01', creationBlocked: '2030-01-01' } }), 'AVZ210')[0]).toContain("which Lambda stopped supporting on 2026-01-01. From 2030-01-01, new functions can't be created on it.");
+    expect(messages(plan({ 'provided.al2023': { supportEnds: '2026-01-01' } }), 'AVZ210')[0]).toContain('which Lambda stopped supporting on 2026-01-01. It gets no more updates.');
+    expect(messages(plan({ 'provided.al2023': '2035-01-01' }), 'AVZ210')).toEqual([]);
   });
 
   test('the Terraform build script packages an added language', () => {

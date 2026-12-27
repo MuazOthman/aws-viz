@@ -155,6 +155,7 @@ function loadEngine(scratch = SCRATCH) {
         "export { Diagnostics } from './src/core/diagnostics';",
         "export { normaliseConfig } from './src/core/config';",
         "export { defaultCatalog } from './src/core/kinds';",
+        "export { CDK_DEPENDENCIES, CDK_DEV_DEPENDENCIES } from './src/core/emit/versions';",
       ].join('\n'),
       resolveDir: ROOT,
       loader: 'ts',
@@ -173,20 +174,21 @@ function diagrams(engine) {
   return list;
 }
 
-function installShared() {
+function installShared({ CDK_DEPENDENCIES, CDK_DEV_DEPENDENCIES }) {
   fs.mkdirSync(SHARED, { recursive: true });
-  if (!fs.existsSync(path.join(SHARED, 'package.json'))) fs.writeFileSync(path.join(SHARED, 'package.json'), JSON.stringify({ name: 'aws-viz-cdk-check', private: true }, null, 2));
-  // TypeScript 5, as the generated package.json asks for: ts-node, which cdk.json uses, needs its JavaScript API.
-  const wanted = ['aws-cdk-lib', 'constructs', 'aws-cdk', 'esbuild', 'typescript@5', '@types/node', 'ts-node'];
-  const installed = (p) => {
-    const file = path.join(SHARED, 'node_modules', p.replace(/(?!^)@.*$/, ''), 'package.json');
-    return fs.existsSync(file) && (!p.endsWith('@5') || JSON.parse(fs.readFileSync(file, 'utf8')).version.startsWith('5.'));
-  };
-  const missing = wanted.filter((p) => !installed(p));
-  if (missing.length > 0) {
-    console.log(`Installing ${missing.join(', ')} into ${SHARED} ...`);
-    const r = run('npm', ['install', '--no-audit', '--no-fund', ...missing], { cwd: SHARED });
-    if (r.status !== 0) throw new Error(`npm install failed:\n${r.stdout}\n${r.stderr}`);
+  // At the versions the generated package.json asks for, so the check runs what a user gets.
+  const dependencies = { ...CDK_DEPENDENCIES, ...CDK_DEV_DEPENDENCIES };
+  const file = path.join(SHARED, 'package.json');
+  const manifest = JSON.stringify({ name: 'aws-viz-cdk-check', private: true, dependencies }, null, 2);
+  const current = fs.existsSync(file) && fs.readFileSync(file, 'utf8') === manifest;
+  if (!current || !Object.keys(dependencies).every((p) => fs.existsSync(path.join(SHARED, 'node_modules', p, 'package.json')))) {
+    console.log(`Installing ${Object.entries(dependencies).map(([p, v]) => `${p}@${v}`).join(', ')} into ${SHARED} ...`);
+    fs.writeFileSync(file, manifest);
+    const r = run('npm', ['install', '--no-audit', '--no-fund'], { cwd: SHARED });
+    if (r.status !== 0) {
+      fs.rmSync(file); // So the next run installs again.
+      throw new Error(`npm install failed:\n${r.stdout}\n${r.stderr}`);
+    }
   }
   const version = (p) => JSON.parse(fs.readFileSync(path.join(SHARED, 'node_modules', p, 'package.json'), 'utf8')).version;
   return { 'aws-cdk-lib': version('aws-cdk-lib'), constructs: version('constructs'), 'aws-cdk': version('aws-cdk'), typescript: version('typescript') };
@@ -397,13 +399,13 @@ function main() {
   const args = process.argv.slice(2);
   const verbose = args.includes('--verbose');
   const only = args.includes('--only') ? args[args.indexOf('--only') + 1] : undefined;
-  const versions = installShared();
+  const engine = loadEngine();
+  const versions = installShared(engine);
   console.log(`aws-cdk-lib ${versions['aws-cdk-lib']}, constructs ${versions.constructs}, aws-cdk (CLI) ${versions['aws-cdk']}, typescript ${versions.typescript}`);
   const sam = run('python3', ['-I', '-c', 'import samtranslator; print(samtranslator.__version__)']);
   if (sam.status !== 0) throw new Error('python3 with samtranslator is needed: pip install aws-sam-translator');
   console.log(`aws-sam-translator ${sam.stdout.trim()}`);
 
-  const engine = loadEngine();
   const apps = path.join(SHARED, 'apps');
   fs.rmSync(apps, { recursive: true, force: true });
   const cases = [];
@@ -483,7 +485,7 @@ function main() {
   }
 
   if (args.includes('--cli') && cases.length > 0) {
-    // The real thing, as a user would run it: the CLI, ts-node, and esbuild bundling every handler.
+    // The real thing, as a user would run it: the CLI, tsx, and esbuild bundling every handler.
     const c = cases[0];
     console.log(`\n=== cdk synth (CLI, with bundling) for ${c.name}`);
     const r = run(process.execPath, [path.join(SHARED, 'node_modules', 'aws-cdk', 'bin', 'cdk'), 'synth', '--quiet', '--no-version-reporting', '--no-notices', '--output', 'cdk.cli.out'], {

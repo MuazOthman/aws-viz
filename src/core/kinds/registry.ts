@@ -2,7 +2,7 @@ import { Diagnostics } from '../diagnostics';
 import { AppModel, Connection, Container, Intent, Resource } from '../model';
 import { SettingsSchema } from '../settings';
 import type { Config } from '../config';
-import { RUNTIME_END_OF_LIFE } from '../config';
+import { RUNTIME_END_OF_LIFE, RuntimeDates } from '../config';
 import type { TemplateBuilder } from '../emit/template';
 import type { LanguageDefinition } from '../languages/types';
 import type { TargetDefinition } from '../targets/types';
@@ -307,9 +307,12 @@ export class Catalog {
   get targets(): TargetDefinition[] {
     return [...this._targets.values()];
   }
-  /** The date after which Lambda no longer creates functions on a runtime, if it is known. */
-  runtimeEndOfLife(runtime: string): string | undefined {
-    return RUNTIME_END_OF_LIFE[runtime] ?? this.languages.find((l) => l.endOfLife?.[runtime] !== undefined)?.endOfLife?.[runtime];
+  /** When a runtime loses support and stops accepting new functions, if that is known. The dates of a language win over the built-in ones. */
+  runtimeDates(runtime: string): RuntimeDates | undefined {
+    const own = this.languages.find((l) => l.endOfLife?.[runtime] !== undefined)?.endOfLife?.[runtime];
+    // One date means that both happen on that day.
+    if (typeof own === 'string') return { supportEnds: own, creationBlocked: own };
+    return own ?? RUNTIME_END_OF_LIFE[runtime];
   }
 
   kind(kind: string): KindDefinition | undefined {

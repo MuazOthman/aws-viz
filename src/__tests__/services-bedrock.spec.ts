@@ -103,6 +103,12 @@ describe('Bedrock model', () => {
       'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/eu.amazon.nova-pro-v1:0',
       'arn:${AWS::Partition}:bedrock:*::foundation-model/amazon.nova-pro-v1:0',
     ]);
+    for (const profile of ['us.anthropic.claude-sonnet-5-6', 'in.anthropic.claude-sonnet-5-6', 'global.amazon.nova-2-lite-v1:0']) {
+      expect(planOf(modelPage({ model: profile })).model.connections[0].grants[0].resources).toEqual([
+        `arn:\${AWS::Partition}:bedrock:\${AWS::Region}:\${AWS::AccountId}:inference-profile/${profile}`,
+        `arn:\${AWS::Partition}:bedrock:*::foundation-model/${profile.slice(profile.indexOf('.') + 1)}`,
+      ]);
+    }
   });
 
   test('a workflow can invoke a model as a task, with the same permission', () => {

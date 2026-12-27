@@ -415,6 +415,12 @@ function translate(all: StateResource[], file: string, catalog: Catalog): Transl
 
   // ---- tables -----------------------------------------------------------------------------------
   const keySchema = (hash: unknown, range: unknown): Json[] => [...(str(hash) ? [{ AttributeName: hash, KeyType: 'HASH' }] : []), ...(str(range) ? [{ AttributeName: range, KeyType: 'RANGE' }] : [])];
+  // An index has key_schema blocks, or hash_key and range_key in older configurations. The provider may record both.
+  const indexKeys = (g: Json): Json[] => {
+    const keys = blocks(g['key_schema']).filter((k) => str(k['attribute_name']));
+    if (keys.length === 0) return keySchema(g['hash_key'], g['range_key']);
+    return ['HASH', 'RANGE'].flatMap((type) => keys.filter((k) => k['key_type'] === type).map((k) => ({ AttributeName: k['attribute_name'], KeyType: type })));
+  };
   for (const r of ofType('aws_dynamodb_table')) {
     handled.add(r);
     const a = r.attrs;
@@ -424,7 +430,7 @@ function translate(all: StateResource[], file: string, catalog: Catalog): Transl
     put(r, 'AWS::DynamoDB::Table', {
       AttributeDefinitions: blocks(a['attribute']).map((x) => ({ AttributeName: x['name'], AttributeType: x['type'] })),
       KeySchema: keySchema(a['hash_key'], a['range_key']),
-      GlobalSecondaryIndexes: blocks(a['global_secondary_index']).map((g) => ({ IndexName: g['name'], KeySchema: keySchema(g['hash_key'], g['range_key']), Projection: { ProjectionType: g['projection_type'] ?? 'ALL' } })),
+      GlobalSecondaryIndexes: blocks(a['global_secondary_index']).map((g) => ({ IndexName: g['name'], KeySchema: indexKeys(g), Projection: { ProjectionType: g['projection_type'] ?? 'ALL' } })),
       LocalSecondaryIndexes: blocks(a['local_secondary_index']).length > 0 ? blocks(a['local_secondary_index']).map((l) => ({ IndexName: l['name'] })) : undefined,
       BillingMode: provisioned ? 'PROVISIONED' : 'PAY_PER_REQUEST',
       ProvisionedThroughput: provisioned ? { ReadCapacityUnits: a['read_capacity'], WriteCapacityUnits: a['write_capacity'] } : undefined,

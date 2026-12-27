@@ -8,7 +8,7 @@ export { parseDrawio, extractDrawioFromPng, LIMITS } from './core/parser/drawio'
 export type { Cell, Page, ParsedDiagram } from './core/parser/drawio';
 export { Diagnostics, CODES, formatDiagnostics, formatDiagnostic, diagnosticsToJson, sortDiagnostics } from './core/diagnostics';
 export { normaliseConfig, upgradeConfig, defaultConfig, DEFAULT_RUNTIME } from './core/config';
-export type { Config } from './core/config';
+export type { Config, RuntimeDates } from './core/config';
 export { Catalog, defaultCatalog, defineKind, defineConnection, definePlugin, builtInPlugins } from './core/kinds';
 export type { KindDefinition, ConnectionRule, Plugin, ReviewRule, ModelContext, EmitContext } from './core/kinds';
 export { defineLanguage } from './core/languages/types';

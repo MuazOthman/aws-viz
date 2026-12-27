@@ -198,7 +198,7 @@ Outputs: {}
     expect(p.blocked).toBe(false);
     const t = project.files['template.yaml'];
     // The retired runtime is corrected, and the broad policy is replaced by exact read access.
-    expect(t).toContain('Runtime: nodejs24.x');
+    expect(t).toContain('Runtime: nodejs26.x');
     expect(t).not.toContain('DynamoDBCrudPolicy');
     expect(t).toContain('dynamodb:GetItem');
     expect(t).not.toContain('dynamodb:PutItem');

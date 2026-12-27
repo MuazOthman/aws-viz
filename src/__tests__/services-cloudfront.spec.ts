@@ -125,7 +125,7 @@ describe('CloudFront distribution', () => {
     expect(config.PriceClass).toBe('PriceClass_All');
     expect(config.CustomErrorResponses).toEqual([{ ErrorCode: 403, ResponseCode: 200, ResponsePagePath: '/index.html' }, { ErrorCode: 404, ResponseCode: 200, ResponsePagePath: '/index.html' }]);
     expect(config.Aliases).toEqual(['www.example.com']);
-    expect(config.ViewerCertificate).toEqual({ AcmCertificateArn: 'arn:aws:acm:us-east-1:111122223333:certificate/abc', SslSupportMethod: 'sni-only', MinimumProtocolVersion: 'TLSv1.2_2021' });
+    expect(config.ViewerCertificate).toEqual({ AcmCertificateArn: 'arn:aws:acm:us-east-1:111122223333:certificate/abc', SslSupportMethod: 'sni-only', MinimumProtocolVersion: 'TLSv1.2_2025' });
   });
 
   test('an arrow from a client documents who uses the distribution and creates nothing', () => {

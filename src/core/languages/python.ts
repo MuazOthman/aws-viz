@@ -1,4 +1,5 @@
 import { emitPython, quote } from '../contracts/schema';
+import { PYTHON_RUNTIME } from '../emit/versions';
 import { toSnakeCase } from '../names';
 import { compareStrings } from '../util';
 import { defineLanguage, FunctionDescription, HandlerOutput } from './types';
@@ -45,7 +46,7 @@ export const python = defineLanguage({
   name: 'python',
   title: 'Python',
   matches: (runtime) => runtime.startsWith('python'),
-  defaultRuntime: 'python3.13',
+  defaultRuntime: PYTHON_RUNTIME,
   cdkRuntimeFamily: 'PYTHON',
   artifact(fn, config) {
     const dir = `${config.handlers.directory}/${fn.logicalId}`;

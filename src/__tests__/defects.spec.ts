@@ -266,7 +266,7 @@ describe('regenerating', () => {
     const project = memoryProject({ 'app.drawio': drawio(base) });
     project.generate();
     let text = project.files['template.yaml'];
-    text = text.replace('Runtime: nodejs24.x', 'Runtime: nodejs22.x').replace('MemorySize: 128', 'MemorySize: 1024');
+    text = text.replace('Runtime: nodejs26.x', 'Runtime: nodejs22.x').replace('MemorySize: 128', 'MemorySize: 1024');
     text = text.replace('      Handler: src/handlers/GetItems/GetItems.Handler', '      Handler: src/handlers/GetItems/GetItems.Handler\n      Runtime: python3.13\n      Tracing: Active');
     project.files['template.yaml'] = text;
     // Change the diagram too, so there is something to merge.
@@ -301,9 +301,10 @@ describe('regenerating', () => {
   test('D-25 comments and spacing in template.yaml are kept byte for byte', () => {
     const project = memoryProject({ 'app.drawio': drawio(base) });
     project.generate();
+    expect(project.files['template.yaml']).toContain('    Runtime: nodejs26.x');
     const commented = project.files['template.yaml']
       .replace('Resources:\n', '# All resources below.\nResources:\n\n  # The API function\n')
-      .replace('    Runtime: nodejs24.x', '    Runtime: nodejs24.x   # keep in step with CI');
+      .replace('    Runtime: nodejs26.x', '    Runtime: nodejs26.x   # keep in step with CI');
     project.files['template.yaml'] = commented;
     project.files['app.drawio'] = drawio({ ...base, shapes: [...base.shapes, { id: 'b', type: 'bucket', label: 'Archive' }], edges: [...base.edges!, { id: 'e5', from: 'f', to: 'b', label: 'write' }] });
     project.generate();
@@ -353,7 +354,7 @@ describe('generated code', () => {
   });
 
   test('D-30 the default runtime is current', () => {
-    expect(template().Globals.Function.Runtime).toBe('nodejs24.x');
+    expect(template().Globals.Function.Runtime).toBe('nodejs26.x');
   });
 
   test('D-31 nothing imports AWS SDK v2', () => {

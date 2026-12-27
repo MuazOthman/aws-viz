@@ -43,27 +43,73 @@ export interface Config {
   rules: Record<string, string>;
 }
 
-export const DEFAULT_RUNTIME = 'nodejs24.x';
+export { NODE_RUNTIME as DEFAULT_RUNTIME } from './emit/versions';
+
+/** What happens to a Lambda runtime, and when (YYYY-MM-DD). */
+export interface RuntimeDates {
+  /** Lambda stops updating and supporting the runtime. Functions keep running, and new ones can still be created. */
+  supportEnds: string;
+  /** From this date no new functions can be created on it. Left out when it is not known. */
+  creationBlocked?: string;
+}
 
 /**
- * Node.js and Python runtimes with the date after which Lambda no longer lets you create functions on them.
- * Source: the Lambda runtime deprecation table. Check it when updating; see docs/decisions.md.
+ * The managed Lambda runtimes and their dates.
+ * Source: the tables of supported and of deprecated runtimes in the Lambda documentation, copied on
+ * RUNTIME_REFERENCE_DATE. Copy them again when updating; see docs/decisions.md.
  */
-export const RUNTIME_END_OF_LIFE: Record<string, string> = {
-  'nodejs12.x': '2023-03-31',
-  'nodejs14.x': '2023-12-04',
-  'nodejs16.x': '2024-06-12',
-  'nodejs18.x': '2025-09-01',
-  'nodejs20.x': '2026-04-30',
-  'nodejs22.x': '2027-04-30',
-  'nodejs24.x': '2028-04-30',
-  'python3.7': '2023-12-04',
-  'python3.8': '2024-10-14',
-  'python3.9': '2025-12-15',
-  'python3.10': '2026-06-30',
-  'python3.11': '2026-06-30',
-  'python3.12': '2028-10-31',
-  'python3.13': '2029-06-30',
+export const RUNTIME_END_OF_LIFE: Record<string, RuntimeDates> = {
+  'dotnet6': { supportEnds: '2024-12-20', creationBlocked: '2027-07-29' },
+  'dotnet8': { supportEnds: '2026-11-10', creationBlocked: '2027-07-29' },
+  'dotnet10': { supportEnds: '2028-11-14', creationBlocked: '2028-12-14' },
+  'dotnetcore1.0': { supportEnds: '2019-06-27', creationBlocked: '2019-06-30' },
+  'dotnetcore2.0': { supportEnds: '2019-05-30', creationBlocked: '2019-04-30' },
+  'dotnetcore2.1': { supportEnds: '2022-01-05', creationBlocked: '2022-01-05' },
+  'dotnetcore3.1': { supportEnds: '2023-04-03', creationBlocked: '2023-04-03' },
+  'go1.x': { supportEnds: '2024-01-08', creationBlocked: '2024-02-08' },
+  'java8': { supportEnds: '2024-01-08', creationBlocked: '2024-02-08' },
+  'java8.al2': { supportEnds: '2027-06-30', creationBlocked: '2027-07-29' },
+  'java8.al2023': { supportEnds: '2029-06-30', creationBlocked: '2029-07-31' },
+  'java11': { supportEnds: '2027-06-30', creationBlocked: '2027-07-29' },
+  'java11.al2023': { supportEnds: '2029-06-30', creationBlocked: '2029-07-31' },
+  'java17': { supportEnds: '2027-06-30', creationBlocked: '2027-07-29' },
+  'java17.al2023': { supportEnds: '2029-06-30', creationBlocked: '2029-07-31' },
+  'java21': { supportEnds: '2029-06-30', creationBlocked: '2029-07-31' },
+  'java25': { supportEnds: '2029-06-30', creationBlocked: '2029-07-31' },
+  'nodejs': { supportEnds: '2016-08-30', creationBlocked: '2016-09-30' },
+  'nodejs4.3': { supportEnds: '2020-03-05', creationBlocked: '2020-02-03' },
+  'nodejs4.3-edge': { supportEnds: '2020-03-05', creationBlocked: '2019-03-31' },
+  'nodejs6.10': { supportEnds: '2019-08-12', creationBlocked: '2019-07-12' },
+  'nodejs8.10': { supportEnds: '2020-03-06', creationBlocked: '2020-02-04' },
+  'nodejs10.x': { supportEnds: '2021-07-30', creationBlocked: '2021-07-30' },
+  'nodejs12.x': { supportEnds: '2023-03-31', creationBlocked: '2023-03-31' },
+  'nodejs14.x': { supportEnds: '2023-12-04', creationBlocked: '2024-01-09' },
+  'nodejs16.x': { supportEnds: '2024-06-12', creationBlocked: '2027-07-29' },
+  'nodejs18.x': { supportEnds: '2025-09-01', creationBlocked: '2027-07-29' },
+  'nodejs20.x': { supportEnds: '2026-04-30', creationBlocked: '2027-07-29' },
+  'nodejs22.x': { supportEnds: '2027-05-30', creationBlocked: '2027-07-29' },
+  'nodejs24.x': { supportEnds: '2028-04-30', creationBlocked: '2028-06-01' },
+  'nodejs26.x': { supportEnds: '2029-04-30', creationBlocked: '2029-06-01' },
+  'provided': { supportEnds: '2024-01-08', creationBlocked: '2024-02-08' },
+  'provided.al2': { supportEnds: '2026-07-31', creationBlocked: '2027-07-29' },
+  'provided.al2023': { supportEnds: '2029-06-30', creationBlocked: '2029-07-31' },
+  'python2.7': { supportEnds: '2021-07-15', creationBlocked: '2021-07-15' },
+  'python3.6': { supportEnds: '2022-07-18', creationBlocked: '2022-07-18' },
+  'python3.7': { supportEnds: '2023-12-04', creationBlocked: '2024-01-09' },
+  'python3.8': { supportEnds: '2024-10-14', creationBlocked: '2027-07-29' },
+  'python3.9': { supportEnds: '2025-12-15', creationBlocked: '2027-07-29' },
+  'python3.10': { supportEnds: '2026-10-31', creationBlocked: '2027-07-29' },
+  'python3.11': { supportEnds: '2027-06-30', creationBlocked: '2027-07-29' },
+  'python3.12': { supportEnds: '2028-10-31', creationBlocked: '2028-11-30' },
+  'python3.13': { supportEnds: '2029-06-30', creationBlocked: '2029-07-31' },
+  'python3.14': { supportEnds: '2029-06-30', creationBlocked: '2029-07-31' },
+  'python3.15': { supportEnds: '2029-06-30', creationBlocked: '2029-07-31' },
+  'ruby2.5': { supportEnds: '2021-07-30', creationBlocked: '2021-07-30' },
+  'ruby2.7': { supportEnds: '2023-12-07', creationBlocked: '2024-01-09' },
+  'ruby3.2': { supportEnds: '2026-03-31', creationBlocked: '2027-07-29' },
+  'ruby3.3': { supportEnds: '2027-03-31', creationBlocked: '2027-07-29' },
+  'ruby3.4': { supportEnds: '2028-03-31', creationBlocked: '2028-04-30' },
+  'ruby4.0': { supportEnds: '2029-03-31', creationBlocked: '2029-04-30' },
 };
 
 export function defaultConfig(): Config {

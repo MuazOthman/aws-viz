@@ -230,6 +230,41 @@ describe('a state that mirrors what the Terraform output of aws-viz deploys', ()
   });
 });
 
+describe('the keys of an index', () => {
+  const table = (index: Record<string, unknown>) => [
+    {
+      type: 'aws_dynamodb_table', name: 'items',
+      attributes: {
+        id: 'dev-Items', name: 'dev-Items', arn: arn('dynamodb', 'table/dev-Items'), billing_mode: 'PAY_PER_REQUEST', hash_key: 'PK', range_key: 'SK',
+        attribute: ['PK', 'SK', 'day', 'shop'].map((name) => ({ name, type: 'S' })).concat({ name: 'at', type: 'N' }),
+        global_secondary_index: [{ name: 'byDay', projection_type: 'ALL', ...index }], tags: {},
+      },
+    },
+  ];
+  const read = (index: Record<string, unknown>) => importTerraformState(tfstate(table(index)), { catalog, file: 'terraform.tfstate' });
+  const key = (attribute_name: string, key_type: string) => ({ attribute_name, key_type });
+
+  test.each([
+    ['hash_key and range_key', { hash_key: 'day', range_key: 'at', key_schema: [] }],
+    ['hash_key and range_key, from a provider without key_schema', { hash_key: 'day', range_key: 'at' }],
+    ['key_schema', { hash_key: '', range_key: '', key_schema: [key('at', 'RANGE'), key('day', 'HASH')] }],
+    ['both', { hash_key: 'day', range_key: 'at', key_schema: [key('day', 'HASH'), key('at', 'RANGE')] }],
+  ])('are read from %s', (_name, index) => {
+    expect(read(index).resources[0].properties).toEqual({ 'index.byDay': 'day,at:N' });
+  });
+
+  test('without a sort key', () => {
+    expect(read({ key_schema: [key('day', 'HASH')] }).resources[0].properties).toEqual({ 'index.byDay': 'day' });
+    expect(read({ hash_key: 'day', range_key: '' }).resources[0].properties).toEqual({ 'index.byDay': 'day' });
+  });
+
+  test('keys made of several attributes are reported, not cut short', () => {
+    const result = read({ key_schema: [key('shop', 'HASH'), key('day', 'HASH'), key('at', 'RANGE')] });
+    expect(result.resources[0].properties).toEqual({});
+    expect(result.notes.map((n) => n.message).join()).toContain("The index 'byDay' of 'Items' has keys made of several attributes");
+  });
+});
+
 describe('secrets', () => {
   const state = () =>
     tfstate([

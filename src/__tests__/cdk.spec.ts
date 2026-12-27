@@ -64,7 +64,7 @@ test('the function is a NodejsFunction on the handler file, with the settings an
   const fn = statementAt(stack, "this.getItems = new nodejs.NodejsFunction(this, 'GetItems'");
   expect(fn).toContain("entry: path.join(__dirname, '../../src/handlers/GetItems/GetItems.ts')");
   expect(fn).toContain("handler: 'Handler'");
-  expect(fn).toContain("new lambda.Runtime('nodejs24.x', lambda.RuntimeFamily.NODEJS)");
+  expect(fn).toContain("new lambda.Runtime('nodejs26.x', lambda.RuntimeFamily.NODEJS)");
   expect(fn).toContain('memorySize: 128');
   expect(fn).toContain('timeout: cdk.Duration.seconds(29)');
   expect(fn).toContain('role: this.getItemsRole');
@@ -216,9 +216,10 @@ test('your code goes in a class that extends the generated one, created once', (
   expect(out.scaffolds['lib/app-stack.ts']).toContain('export class AppStack extends GeneratedStack');
   expect(parse(out.scaffolds['lib/app-stack.ts']).errors).toEqual([]);
   expect(parse(out.scaffolds['bin/app.ts']).errors).toEqual([]);
-  expect(JSON.parse(out.scaffolds['cdk.json']).app).toContain('bin/app.ts');
+  expect(JSON.parse(out.scaffolds['cdk.json']).app).toBe('npx tsx --tsconfig tsconfig.cdk.json bin/app.ts');
   expect(Object.keys(out.dependencies)).toEqual(['aws-cdk-lib', 'constructs']);
-  expect(out.devDependencies).toHaveProperty('aws-cdk');
+  expect(Object.keys(out.devDependencies)).toEqual(expect.arrayContaining(['aws-cdk', 'tsx']));
+  expect(out.devDependencies).not.toHaveProperty('ts-node');
 });
 
 test('the environment name is a stack property with the default of the SAM parameter', () => {

@@ -98,7 +98,7 @@ A foundation model that already exists in Bedrock. Creates nothing; arrows to it
 
 | Property | Value | Default | Meaning |
 |---|---|---|---|
-| `model` | text |  | Model ID, or the ID of an inference profile. Required. Example: `model=amazon.nova-lite-v1:0` |
+| `model` | text |  | Model ID, or the ID of an inference profile. Required. Example: `model=us.amazon.nova-2-lite-v1:0` |
 
 Arrows to it: Lambda function, Step Functions workflow.
 
@@ -267,7 +267,7 @@ Runs your code in response to events.
 
 | Property | Value | Default | Meaning |
 |---|---|---|---|
-| `runtime` | text |  | Lambda runtime. Example: `runtime=nodejs24.x` |
+| `runtime` | text |  | Lambda runtime. Example: `runtime=nodejs26.x` |
 | `memory` | number |  | Memory in MB. Example: `memory=1024` |
 | `timeout` | time (`90`, `5m`, `14d`) |  | Longest run time. Example: `timeout=60` |
 | `concurrency` | number |  | Reserved concurrency. Example: `concurrency=10` |
