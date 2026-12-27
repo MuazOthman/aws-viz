@@ -139,6 +139,8 @@ export interface Unused {
   shape: ShapeRef;
   what: 'decoration' | 'unknown-aws-shape' | 'dangling-arrow' | 'unsupported-connection' | 'unnamed' | 'label';
   detail?: string;
+  /** What it stands for in the template, as a pointer, when it only shows something that is there. */
+  existing?: string;
 }
 
 export interface AppModel {

@@ -7,7 +7,7 @@ import { EXISTING_PROPERTY } from './build.js';
 import { CONVERT_FUNCTION } from './convert.js';
 import type { Diagnostic, ShapeRef } from './model.js';
 import type { ParsedDiagram } from './parser/drawio.js';
-import { deepEqual, getAt, isPlainObject, pathOf, pointerOf } from './util.js';
+import { deepEqual, getAt, isPlainObject, pathOf, pointerOf, sha256, stableStringify } from './util.js';
 
 type Json = Record<string, unknown>;
 const list = (v: unknown): Json[] => (Array.isArray(v) ? v.filter(isPlainObject) : []);
@@ -96,9 +96,12 @@ export function keptOnAdoption(current: unknown, desired: unknown): { pointers: 
 export function plainFunctions(current: unknown, desired: unknown, base: Record<string, unknown>, file: string): Diagnostic[] {
   const now = resourcesOf(current);
   return Object.entries(resourcesOf(desired))
-    .filter(([id, r]) => r['Type'] === 'AWS::Serverless::Function' && now[id]?.['Type'] === 'AWS::Lambda::Function' && !(pointerOf(['Resources', id, 'Type']) in base))
+    .filter(([id, r]) => r['Type'] === 'AWS::Serverless::Function' && now[id]?.['Type'] === 'AWS::Lambda::Function' && base[pointerOf(['Resources', id, 'Type'])] !== 'AWS::Serverless::Function')
     .map(([id]) => ({ code: 'AVZ608', severity: 'error', file, message: `'${id}' is an AWS::Lambda::Function, and aws-viz writes AWS::Serverless::Function. The two have different properties, so it can't be changed safely.`, hint: CONVERT_FUNCTION, shapes: [] }));
 }
+
+/** Recorded for a value that was kept, so that a later change of it can be told apart. */
+export const keptHash = (value: unknown): string => `sha256-${sha256(stableStringify(value)).slice(0, 32)}`;
 
 export interface ExistingPointer {
   pointer: string;

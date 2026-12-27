@@ -1,4 +1,4 @@
-import { existingPointers, keptOnAdoption, plainFunctions } from './adopt.js';
+import { existingPointers, keptHash, keptOnAdoption, plainFunctions } from './adopt.js';
 import { buildModel, EXISTING_PROPERTY } from './build.js';
 import type { Config } from './config.js';
 import { emitContracts, emitOpenApi, mayWriteOpenApi, OPENAPI_FILE } from './contracts/index.js';
@@ -244,8 +244,10 @@ export function plan(input: PlanInput): Plan {
   const shownOnly = existingPointers(parsed);
   for (const e of shownOnly) for (const p of Object.keys(base)) if (e.path[e.path.length - 1] !== 'Policies' && (p === e.pointer || p.startsWith(`${e.pointer}/`))) delete base[p];
   if (target.mergesTemplate === true) for (const d of plainFunctions(currentValue, sam.template, base, config.template)) diagnostics.add(d);
+  let keptValues = lock?.kept ?? {};
   if (adopted) {
     const kept = target.mergesTemplate === true ? keptOnAdoption(currentValue, sam.template) : { pointers: new Set<string>(), diagnostics: [] };
+    keptValues = Object.fromEntries([...kept.pointers].map((p) => [p, keptHash(getAt(currentValue, pathOf(p)))]));
     for (const d of kept.diagnostics) diagnostics.add({ ...d, file: config.template });
     // No lock file: treat what is in the template now as the starting point, so the plan shows each correction.
     base = {};
@@ -606,6 +608,9 @@ export function plan(input: PlanInput): Plan {
     files.push({ path: file, op: 'delete', before: existing, owner: 'shared' });
   }
   if (Object.keys(stacks).length > 0) newLock.stacks = stacks;
+  // Only while the diagram still asks for something else there.
+  const stillKept = Object.entries(keptValues).filter(([p]) => p in desired);
+  if (merges && stillKept.length > 0) newLock.kept = Object.fromEntries(stillKept);
 
   const handlers = emitHandlers(model, config, catalog);
   // Other targets replace the SAM template with their own files. The template is still built above,

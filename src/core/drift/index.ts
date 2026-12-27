@@ -1,13 +1,15 @@
+import { keptHash } from '../adopt.js';
 import { importTemplate } from '../import/template.js';
 import type { ImportResult } from '../import/types.js';
+import { EXISTING_PROPERTY } from '../build.js';
 import type { Catalog } from '../kinds/registry.js';
 import { allGenerated, LOCK_FILE_NAME } from '../lock.js';
 import { isSetList } from '../merge.js';
 import type { DiagramEdit, ShapeRef } from '../model.js';
 import type { Plan } from '../plan.js';
-import { compareStrings, deepEqual, getAt, isPlainObject, pathOf, sha256, stableStringify } from '../util.js';
+import { compareStrings, deepEqual, getAt, isPlainObject, pathOf, pointerOf, sha256, stableStringify } from '../util.js';
 import { readYaml } from '../yaml/cfn.js';
-import type { AcceptedDrift } from './accept.js';
+import { acceptanceKey, AcceptedDrift } from './accept.js';
 
 export * from './accept.js';
 export { DRIFT_WORKFLOW } from './workflow.js';
@@ -23,7 +25,7 @@ export interface PropertyDifference {
   type: 'ADD' | 'REMOVE' | 'NOT_EQUAL';
 }
 
-export type DeployedStatus = 'in-sync' | 'modified' | 'deleted' | 'not-checked';
+export type DeployedStatus = 'in-sync' | 'modified' | 'deleted' | 'not-checked' | 'unknown';
 
 export interface DeployedResource {
   logicalId: string;
@@ -35,6 +37,7 @@ export interface DeployedResource {
 
 export interface DeployedState {
   stack: string;
+  region?: string;
   /** How CloudFormation's own drift detection ended. */
   detection: { status: 'complete' | 'failed' | 'timed-out'; reason?: string };
   resources: DeployedResource[];
@@ -46,7 +49,13 @@ export interface DeployedState {
     onlyDeployed: string[];
     /** In both, with different content. */
     changed: string[];
+    /** What differs outside Resources, as pointers: `/Mappings/Environments`, `/Globals/Function`. */
+    sections?: string[];
   };
+  /** Why the deployed template could not be read, when it was asked for. */
+  templateProblem?: string;
+  /** Nested stacks. CloudFormation checks each on its own; checking the parent says nothing about them. */
+  nested?: Array<{ logicalId: string; state: DeployedState }>;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -91,6 +100,8 @@ export interface DriftDifference {
   /** Logical ID or JSON pointer. This is the key in the acceptance file. */
   id: string;
   kind: DriftKind;
+  /** The template of a nested stack, when the difference is in one. */
+  file?: string;
   logicalId?: string;
   /** Which of the three disagrees with the other two, when that can be told. */
   oddOneOut?: Party;
@@ -112,8 +123,12 @@ export interface DriftReport {
   /** Deployed resources CloudFormation could not check for drift. They may or may not have drifted. */
   notChecked: Array<{ logicalId: string; type: string }>;
   notes: string[];
+  /** Permissions and other list items in the templates that aws-viz did not write. They are yours, and not drift. */
+  addedByHand: Array<{ path: string; file?: string; item: unknown }>;
+  /** False when something that was asked for could not be compared, so that no difference does not mean agreement. */
+  complete: boolean;
   summary: { total: number; open: number; accepted: number; byKind: Partial<Record<DriftKind, number>> };
-  /** True when every difference is accepted, or there is none. */
+  /** True when everything was compared, and every difference is accepted or there is none. */
   inSync: boolean;
 }
 
@@ -126,6 +141,13 @@ export interface DriftInput {
   templateText?: string;
   /** Path of the template, as in the config. */
   templatePath?: string;
+  /** The templates of nested stacks on disk now, by file name. */
+  nestedTexts?: Record<string, string>;
+  /**
+   * False for a target that writes files of its own, such as CDK. A template on disk is then left over from
+   * before the switch, and nothing is compared with it.
+   */
+  mergesTemplate?: boolean;
   /** The diagram to name in commands. */
   diagram?: string;
   deployed?: DeployedState;
@@ -191,29 +213,40 @@ export function detectDrift(input: DriftInput): DriftReport {
   // ---- 2. Code edited by hand -------------------------------------------------------------------
   const conflictPaths = new Set<string>();
   for (const c of plan.changeSet.conflicts) {
-    conflictPaths.add(c.path);
+    const nested = c.file !== templatePath ? c.file : undefined;
+    const id = nested === undefined ? c.path : `${nested}#${c.path}`;
+    conflictPaths.add(id);
     const path = pathOf(c.path);
     found.push({
-      id: c.path,
+      id,
       kind: 'code-edited',
+      ...(nested !== undefined ? { file: nested } : {}),
       ...(path[0] === 'Resources' && path[1] ? { logicalId: path[1] } : {}),
-      summary: `${c.path} was changed by hand to ${show(c.current)}, and the diagram now wants ${show(c.desired)}.`,
+      summary: `${id} was changed by hand to ${show(c.current)}, and the diagram now wants ${show(c.desired)}.`,
       details: [{ path: c.path, expected: c.desired, actual: c.current, note: `last generated: ${show(c.base)}` }],
     });
   }
-  // The template as it will be once pending changes are written: what is still different then is a hand edit.
-  const finalText = plan.writes[templatePath] ?? input.templateText;
-  const read = finalText !== undefined ? readYaml(finalText) : undefined;
-  const template = read && read.errors.length === 0 && isPlainObject(read.value) ? read.value : undefined;
-  if (finalText === undefined) notes.push(`${templatePath} was not given, so hand edits and resources that are only in the code were not looked for.`);
-  else if (!template) notes.push(`${templatePath} could not be read, so hand edits and resources that are only in the code were not looked for.`);
-  if (template) {
-    const generated = allGenerated(plan.lock);
+  // Each template as it will be once pending changes are written: what is still different then is a hand edit.
+  const merges = input.mergesTemplate !== false;
+  const addedByHand: DriftReport['addedByHand'] = [];
+  const readTemplate = (path: string, text: string | undefined): Record<string, unknown> | undefined => {
+    const read = text !== undefined ? readYaml(text) : undefined;
+    const value = read && read.errors.length === 0 && isPlainObject(read.value) ? read.value : undefined;
+    if (text === undefined) notes.push(`${path} was not given, so hand edits and resources that are only in the code were not looked for.`);
+    else if (!value) notes.push(`${path} could not be read, so hand edits and resources that are only in the code were not looked for.`);
+    return value;
+  };
+  const handEdits = (template: Record<string, unknown>, generated: Record<string, unknown>, nested: string | undefined) => {
+    const idOf = (pointer: string) => (nested === undefined ? pointer : `${nested}#${pointer}`);
+    const inFile = nested === undefined ? {} : { file: nested };
     for (const pointer of Object.keys(generated).sort()) {
-      if (conflictPaths.has(pointer)) continue;
+      const id = idOf(pointer);
+      if (conflictPaths.has(id)) continue;
       const path = pathOf(pointer);
       const wanted = generated[pointer];
       const current = getAt(template, path);
+      // It was like this when the template was taken over, and was kept on purpose.
+      if (nested === undefined && plan.lock.kept?.[pointer] !== undefined && plan.lock.kept[pointer] === keptHash(current)) continue;
       let details: DriftDetail[] = [];
       if (isSetList(path) && Array.isArray(wanted)) {
         // Lists such as Policies are shared: your own items are fine, a missing generated item is an edit.
@@ -226,17 +259,45 @@ export function detectDrift(input: DriftInput): DriftReport {
       }
       if (details.length === 0) continue;
       found.push({
-        id: pointer,
+        id,
         kind: 'code-edited',
+        ...inFile,
         ...(path[0] === 'Resources' && path[1] ? { logicalId: path[1] } : {}),
-        summary: current === undefined ? `${pointer} was removed by hand; aws-viz generated ${show(wanted)}.` : `${pointer} was changed by hand: it is ${show(current)}, and aws-viz generated ${show(wanted)}.`,
+        summary: current === undefined ? `${id} was removed by hand; aws-viz generated ${show(wanted)}.` : `${id} was changed by hand: it is ${show(current)}, and aws-viz generated ${show(wanted)}.`,
         details,
       });
     }
+    // Items added to the shared lists are fine, but nobody should read "agrees" as "nothing was added".
+    const owned = [...new Set(Object.keys(generated).map(pathOf).filter((p) => p[0] === 'Resources').map((p) => p[1]))];
+    const lists = new Set([...Object.keys(generated).filter((p) => isSetList(pathOf(p))), ...owned.flatMap((id) => ['Policies', 'ManagedPolicyArns'].map((k) => pointerOf(['Resources', id, 'Properties', k])))]);
+    for (const pointer of [...lists].sort()) {
+      const current = getAt(template, pathOf(pointer));
+      const wanted = generated[pointer];
+      for (const item of Array.isArray(current) ? current : current === undefined ? [] : [current]) {
+        if (!(Array.isArray(wanted) ? wanted : []).some((x) => deepEqual(x, item))) addedByHand.push({ path: pointer, ...inFile, item });
+      }
+    }
+  };
+  const template = merges ? readTemplate(templatePath, plan.writes[templatePath] ?? input.templateText) : undefined;
+  if (template) handEdits(template, allGenerated(plan.lock), undefined);
+  if (merges) {
+    for (const [file, generated] of Object.entries(plan.lock.stacks ?? {}).sort(([a], [b]) => compareStrings(a, b))) {
+      const nested = readTemplate(file, plan.writes[file] ?? input.nestedTexts?.[file]);
+      if (!nested) continue;
+      handEdits(nested, generated, file);
+      const written = new Set(Object.keys(generated).map(pathOf).filter((p) => p[0] === 'Resources').map((p) => p[1]));
+      const resources = isPlainObject(nested['Resources']) ? nested['Resources'] : {};
+      for (const id of Object.keys(resources).filter((x) => !written.has(x)).sort()) {
+        found.push({ id: `${file}#${id}`, kind: 'only-in-code', file, logicalId: id, summary: `'${id}' (${String(getAt(resources, [id, 'Type']))}) is in ${file} but not in the diagram.`, details: [{ path: pointerOf(['Resources', id]), actual: resources[id] }] });
+      }
+    }
+  } else if (input.templateText !== undefined) {
+    notes.push(`${templatePath} was not compared: the target of this project writes files of its own, so that template is no longer updated. It is left over from before the switch.`);
   }
 
   // ---- 3. Resources that are only in the code ----------------------------------------------------
   let imported: ImportResult | undefined;
+  const shown = new Set(plan.model.unused.flatMap((u) => (u.existing !== undefined ? [u.existing] : [])));
   if (template && input.catalog) {
     const wantedResources = isPlainObject(plan.template['Resources']) ? plan.template['Resources'] : {};
     const inCode = isPlainObject(template['Resources']) ? Object.keys(template['Resources']) : [];
@@ -244,6 +305,10 @@ export function detectDrift(input: DriftInput): DriftReport {
     if (unknown.length > 0) {
       imported = importTemplate(template, { catalog: input.catalog, file: templatePath });
       for (const id of unknown) {
+        // An arrow or shape of the diagram may show it without managing it, or show what it is part of.
+        const holder = [...imported.resources, ...imported.connections].find((r) => ('logicalId' in r && r.logicalId === id) || r.folded.includes(id));
+        const at = holder?.properties?.[EXISTING_PROPERTY];
+        if (shown.has(pointerOf(['Resources', id])) || (at !== undefined && shown.has(at))) continue;
         const type = String(getAt(template, ['Resources', id, 'Type']));
         const shape = imported.resources.find((r) => r.logicalId === id);
         const owner = imported.resources.find((r) => r.folded.includes(id));
@@ -273,27 +338,36 @@ export function detectDrift(input: DriftInput): DriftReport {
   // ---- 4. Code against AWS ----------------------------------------------------------------------
   const notChecked: DriftReport['notChecked'] = [];
   const undeployed = new Set<string>();
-  if (deployed) {
-    if (deployed.detection.status !== 'complete') {
-      notes.push(`CloudFormation drift detection for '${deployed.stack}' ${deployed.detection.status === 'failed' ? 'failed' : 'did not finish in time'}${deployed.detection.reason ? ` (${deployed.detection.reason})` : ''}. Results may be incomplete.`);
+  let complete = true;
+  const compareStack = (state: DeployedState, prefix: string) => {
+    const where = prefix === '' ? '' : ` in the nested stack '${prefix.slice(0, -1)}'`;
+    if (state.detection.status !== 'complete') {
+      complete = false;
+      notes.push(`CloudFormation drift detection for '${state.stack}' ${state.detection.status === 'failed' ? 'failed' : 'did not finish in time'}${state.detection.reason ? ` (${state.detection.reason})` : ''}. Results may be incomplete.`);
     }
-    for (const r of [...deployed.resources].sort((a, b) => compareStrings(a.logicalId, b.logicalId))) {
-      if (r.status === 'not-checked') notChecked.push({ logicalId: r.logicalId, type: r.type });
+    const unknown = state.resources.filter((r) => r.status === 'unknown').map((r) => `${r.logicalId} (${r.type})`).sort();
+    if (unknown.length > 0) {
+      complete = false;
+      notes.push(`CloudFormation could not check ${unknown.join(', ')}${where}. Usually the AWS identity may not read ${unknown.length === 1 ? 'that resource' : 'those resources'}.`);
+    }
+    for (const r of [...state.resources].sort((a, b) => compareStrings(a.logicalId, b.logicalId))) {
+      const base = { id: `aws:${prefix}${r.logicalId}`, logicalId: r.logicalId };
+      // A nested stack is checked on its own, below.
+      if (r.status === 'not-checked' && !state.nested?.some((n) => n.logicalId === r.logicalId)) notChecked.push({ logicalId: `${prefix}${r.logicalId}`, type: r.type });
       if (r.status === 'modified') {
         found.push({
-          id: `aws:${r.logicalId}`,
+          ...base,
           kind: 'aws-modified',
-          logicalId: r.logicalId,
-          summary: `The deployed '${r.logicalId}' (${r.type}) was changed outside CloudFormation: ${r.differences.map((d) => d.path).join(', ') || 'properties differ'}.`,
+          summary: `The deployed '${r.logicalId}' (${r.type})${where} was changed outside CloudFormation: ${r.differences.map((d) => d.path).join(', ') || 'properties differ'}.`,
           details: r.differences.map((d) => ({ path: d.path, expected: d.expected, actual: d.actual, note: d.type })),
         });
       }
       if (r.status === 'deleted') {
-        found.push({ id: `aws:${r.logicalId}`, kind: 'aws-deleted', logicalId: r.logicalId, summary: `The deployed '${r.logicalId}' (${r.type}) was deleted outside CloudFormation.`, details: [{ path: `/Resources/${r.logicalId}`, note: 'DELETED' }] });
+        found.push({ ...base, kind: 'aws-deleted', summary: `The deployed '${r.logicalId}' (${r.type})${where} was deleted outside CloudFormation.`, details: [{ path: `/Resources/${r.logicalId}`, note: 'DELETED' }] });
       }
     }
-    if (deployed.template) {
-      const t = deployed.template;
+    if (state.template) {
+      const t = state.template;
       const entries: Array<[string[], string, string]> = [
         [t.onlyLocal, 'is in the local template but has not been deployed', 'not deployed'],
         [t.onlyDeployed, 'is deployed but no longer in the local template', 'removed locally'],
@@ -302,12 +376,24 @@ export function detectDrift(input: DriftInput): DriftReport {
       for (const [ids, what, note] of entries) {
         for (const id of [...ids].sort()) {
           undeployed.add(id);
-          found.push({ id: `deploy:${id}`, kind: 'not-deployed', logicalId: id, summary: `'${id}' ${what}.`, details: [{ path: `/Resources/${id}`, note }] });
+          found.push({ id: `deploy:${prefix}${id}`, kind: 'not-deployed', logicalId: id, summary: `'${id}'${where} ${what}.`, details: [{ path: `/Resources/${id}`, note }] });
         }
       }
-    } else {
-      notes.push(`The template of '${deployed.stack}' could not be compared with the local one.`);
+      for (const pointer of t.sections ?? []) {
+        found.push({ id: `deploy:${prefix}${pointer}`, kind: 'not-deployed', summary: `${pointer}${where} differs between the local template and the deployed one.`, details: [{ path: pointer, note: 'changed locally' }] });
+      }
+    } else if (merges) {
+      notes.push(`The template of '${state.stack}' could not be compared with the local one.`);
+      if (state.templateProblem !== undefined) {
+        complete = false;
+        notes.push(`Reading the template of '${state.stack}': ${state.templateProblem}`);
+      }
     }
+    for (const n of state.nested ?? []) compareStack(n.state, `${prefix}${n.logicalId}/`);
+  };
+  if (deployed) {
+    compareStack(deployed, '');
+    if (!merges) notes.push(`The template of '${deployed.stack}' was not compared with the generated files. Compare them with the tool of the target, for example 'cdk diff'.`);
     if (notChecked.length > 0) {
       notes.push(`CloudFormation can't detect drift for ${notChecked.length} resource${notChecked.length === 1 ? '' : 's'}, so ${notChecked.length === 1 ? 'it was' : 'they were'} not checked: ${notChecked.map((r) => `${r.logicalId} (${r.type})`).join(', ')}.`);
     }
@@ -340,7 +426,8 @@ export function detectDrift(input: DriftInput): DriftReport {
         out.choices.push({ action: 'generate', text: 'Update the code from the diagram.', command: 'aws-viz generate' }, accept);
         break;
       case 'code-edited': {
-        const path = pathOf(d.id);
+        const pointer = d.file === undefined ? d.id : d.id.slice(d.file.length + 1);
+        const path = pathOf(pointer);
         const setting = path.length === 4 && path[2] === 'Properties' ? SETTING_OF_PROPERTY[path[3]] : undefined;
         const shape = shapeOf(d.logicalId);
         const actual = d.details[0]?.actual;
@@ -350,17 +437,21 @@ export function detectDrift(input: DriftInput): DriftReport {
         }
         if (conflict) {
           out.choices.push(
-            { action: 'restore-code', text: "Take the diagram's value.", command: `aws-viz generate --accept-diagram ${d.id}` },
-            { action: 'keep-code', text: 'Keep your edit; aws-viz stops trying to change this value. It stays listed as a hand edit until you accept it.', command: `aws-viz generate --keep-mine ${d.id}` },
+            { action: 'restore-code', text: "Take the diagram's value.", command: `aws-viz generate --accept-diagram ${pointer}` },
+            { action: 'keep-code', text: 'Keep your edit; aws-viz stops trying to change this value. It stays listed as a hand edit until you accept it.', command: `aws-viz generate --keep-mine ${pointer}` },
           );
         } else {
           // aws-viz never overwrites a hand edit it has no reason to touch, so there is no command for this.
-          out.choices.push({ action: 'restore-code', text: `Change it back to ${show(d.details[0]?.expected)} in ${templatePath} by hand.` });
+          out.choices.push({ action: 'restore-code', text: `Change it back to ${show(d.details[0]?.expected)} in ${d.file ?? templatePath} by hand.` });
         }
         out.choices.push(accept);
         break;
       }
       case 'only-in-code':
+        if (d.file !== undefined) {
+          out.choices.push({ action: 'update-diagram', text: 'Draw it inside the box of its stack.' }, { action: 'restore-code', text: `Remove it from ${d.file} by hand, if it is a leftover.` }, accept);
+          break;
+        }
         out.choices.push(
           { action: 'update-diagram', text: `Add it to the diagram. Existing shapes stay where they are.`, command: `aws-viz import --update ${diagram}` },
           { action: 'restore-code', text: 'Remove it from the template, if it is a leftover.', command: `aws-viz generate --prune ${d.id}` },
@@ -376,7 +467,7 @@ export function detectDrift(input: DriftInput): DriftReport {
         break;
     }
 
-    const entry = accepted[d.id];
+    const entry = accepted[acceptanceKey(d.id, deployed)];
     if (entry) {
       if (entry.accepted === valueHash) out.accepted = { reason: entry.reason };
       else out.acceptanceLapsed = true;
@@ -394,8 +485,10 @@ export function detectDrift(input: DriftInput): DriftReport {
     differences,
     notChecked,
     notes,
+    addedByHand,
+    complete,
     summary: { total: differences.length, open: differences.length - acceptedCount, accepted: acceptedCount, byKind },
-    inSync: differences.length === acceptedCount,
+    inSync: complete && differences.length === acceptedCount,
   };
   if (deployed) report.stack = deployed.stack;
   return report;
@@ -415,7 +508,9 @@ const ODD: Record<Party, string> = { diagram: 'the diagram is the odd one out (c
 export function formatDriftReport(report: DriftReport): string {
   const lines: string[] = [];
   lines.push(report.compared.aws ? `Compared: diagram, code and the stack '${report.stack}'.` : 'Compared: diagram and code only (no stack given).');
-  if (report.differences.length === 0) lines.push('', '  Everything agrees.');
+  if (report.differences.length === 0) {
+    lines.push('', !report.complete ? '  Nothing was found, but not everything could be compared. See the notes.' : report.addedByHand.length > 0 ? '  Everything aws-viz wrote agrees.' : '  Everything agrees.');
+  }
   let lastKind: DriftKind | undefined;
   for (const d of report.differences) {
     if (d.kind !== lastKind) lines.push('', `${TITLES[d.kind]}`);
@@ -432,11 +527,15 @@ export function formatDriftReport(report: DriftReport): string {
     if (d.details.length > 6) lines.push(`        … and ${d.details.length - 6} more`);
     d.choices.forEach((c, i) => lines.push(`      ${i + 1}. ${c.text}${c.command ? `\n           ${c.command}` : c.edits ? `\n           aws-viz drift --apply ${d.id}` : ''}`));
   }
+  if (report.addedByHand.length > 0) {
+    lines.push('', "Added by hand (not counted as drift; 'aws-viz review' checks them)");
+    for (const a of report.addedByHand) lines.push(`  + ${a.file !== undefined ? `${a.file}#` : ''}${a.path}: ${show(a.item)}`);
+  }
   if (report.notes.length > 0) {
     lines.push('', 'Notes');
     for (const n of report.notes) lines.push(`  ${n}`);
   }
   const s = report.summary;
-  lines.push('', s.total === 0 ? 'No drift.' : `${s.open} open difference${s.open === 1 ? '' : 's'}${s.accepted > 0 ? `, ${s.accepted} accepted` : ''}.`);
+  lines.push('', s.total === 0 ? (report.complete ? 'No drift.' : 'No drift found, but the check is incomplete.') : `${s.open} open difference${s.open === 1 ? '' : 's'}${s.accepted > 0 ? `, ${s.accepted} accepted` : ''}.${report.complete ? '' : ' The check is incomplete.'}`);
   return lines.join('\n') + '\n';
 }

@@ -538,8 +538,8 @@ describe('import from a deployed stack (fake AWS CLI; never run against AWS here
 
   test('the policy is read-only and lists exactly what import and drift call', () => {
     const actions = IMPORT_POLICY.Statement.flatMap((s) => [...s.Action]);
-    expect(actions).toEqual(['cloudformation:GetTemplate', 'cloudformation:DescribeStacks', 'cloudformation:DetectStackDrift', 'cloudformation:DescribeStackDriftDetectionStatus', 'cloudformation:DescribeStackResourceDrifts', 'cloudformation:ListStackResources']);
-    expect(actions.every((a) => /^cloudformation:(Get|Describe|List|Detect)/.test(a))).toBe(true);
+    expect(actions).toEqual(['cloudformation:GetTemplate', 'cloudformation:DescribeStacks', 'cloudformation:DetectStackDrift', 'cloudformation:DetectStackResourceDrift', 'cloudformation:DescribeStackDriftDetectionStatus', 'cloudformation:DescribeStackResourceDrifts', 'cloudformation:ListStackResources', 'cloudformation:BatchDescribeTypeConfigurations']);
+    expect(actions.every((a) => /^cloudformation:(Get|Describe|List|Detect|BatchDescribe)/.test(a))).toBe(true);
   });
 
   describe('the command', () => {

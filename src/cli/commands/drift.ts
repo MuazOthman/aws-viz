@@ -1,9 +1,11 @@
 import * as fs from 'fs';
 import { applyDiagramEdits } from '../../core/diagram-edit.js';
 import { formatDiagnostics } from '../../core/diagnostics.js';
-import { DeployedState, detectDrift, DRIFT_ACCEPTED_FILE_NAME, DRIFT_WORKFLOW, DriftReport, formatDriftReport, mergeAccepted, parseAccepted, pruneAccepted, serialiseAccepted } from '../../core/drift/index.js';
+import { acceptanceKey, DeployedState, detectDrift, DRIFT_ACCEPTED_FILE_NAME, DRIFT_WORKFLOW, DriftReport, formatDriftReport, isAboutStack, mergeAccepted, parseAccepted, pruneAccepted, serialiseAccepted } from '../../core/drift/index.js';
 import { parseTemplateText } from '../../core/import/index.js';
+import { Diagnostics } from '../../core/diagnostics.js';
 import { defaultCatalog } from '../../core/kinds/index.js';
+import { LOCK_FILE_NAME, parseLock } from '../../core/lock.js';
 import { AwsCliError, CommandRunner, readDeployedState } from '../../node/aws.js';
 import { loadConfig, loadPlugins, planProject, readProjectFile, resolveInside } from '../../node/project.js';
 import { Command, EXIT, list } from '../command.js';
@@ -19,7 +21,8 @@ export function driftCommands(deps: { run?: CommandRunner; sleep?: (ms: number) 
     help:
       'Reports where the diagram, the template and (with --stack) the deployed stack disagree, and which of them\n' +
       'is the odd one out. Nothing in AWS is changed: the stack is read with your own AWS CLI and profile, using\n' +
-      "CloudFormation's drift detection. Exit code 0 when everything agrees or is accepted, 2 when there is drift.",
+      "CloudFormation's drift detection. Exit code 0 when everything agrees or is accepted, 2 when there is drift,\n" +
+      '1 when the stack could not be checked completely.',
     flags: {
       stack: { type: 'string', value: 'name', doc: 'Also compare with this deployed stack, using the AWS CLI.' },
       json: { type: 'boolean', doc: 'Print machine-readable JSON.' },
@@ -41,16 +44,24 @@ export function driftCommands(deps: { run?: CommandRunner; sleep?: (ms: number) 
       const catalog = defaultCatalog(loadPlugins(ctx.cwd, loaded.config.plugins, usePlugins).plugins);
       const templatePath = loaded.config.template;
       const stack = text(ctx.flags['stack']);
+      // CDK and Terraform write files of their own. A template that is still there is left over from before the switch.
+      const merges = catalog.target(loaded.config.target)?.mergesTemplate === true;
+      const nestedTexts: Record<string, string> = {};
+      for (const file of Object.keys((merges && parseLock(readProjectFile(ctx.cwd, LOCK_FILE_NAME), new Diagnostics())?.stacks) || {})) {
+        const content = readProjectFile(ctx.cwd, file);
+        if (content !== undefined) nestedTexts[file] = content;
+      }
 
       let deployed: DeployedState | undefined;
       if (stack !== undefined) {
-        const local = readProjectFile(ctx.cwd, templatePath);
+        const local = merges ? readProjectFile(ctx.cwd, templatePath) : undefined;
         const parsed = local !== undefined ? parseTemplateText(local) : undefined;
         try {
           deployed = await readDeployedState(stack, {
             ...(deps.run ? { run: deps.run } : {}),
             ...(deps.sleep ? { sleep: deps.sleep } : {}),
             ...(parsed && parsed.errors.length === 0 ? { localTemplate: parsed.value } : {}),
+            nestedTemplates: Object.fromEntries(Object.entries(nestedTexts).map(([f, t]) => [f, parseTemplateText(t)] as const).filter(([, p]) => p.errors.length === 0).map(([f, p]) => [f, p.value])),
             ...(text(ctx.flags['region']) ? { region: text(ctx.flags['region'])! } : {}),
             ...(text(ctx.flags['profile']) ? { profile: text(ctx.flags['profile'])! } : {}),
           });
@@ -65,7 +76,7 @@ export function driftCommands(deps: { run?: CommandRunner; sleep?: (ms: number) 
         const plan = planProject({ root: ctx.cwd, catalog, ...(ctx.args.length > 0 ? { diagrams: ctx.args } : {}) });
         const stored = parseAccepted(readProjectFile(ctx.cwd, DRIFT_ACCEPTED_FILE_NAME));
         const templateText = readProjectFile(ctx.cwd, templatePath);
-        const report = detectDrift({ plan, catalog, templatePath, accepted: stored.accepted, ...(templateText !== undefined ? { templateText } : {}), ...(deployed ? { deployed } : {}) });
+        const report = detectDrift({ plan, catalog, templatePath, nestedTexts, mergesTemplate: merges, accepted: stored.accepted, ...(templateText !== undefined ? { templateText } : {}), ...(deployed ? { deployed } : {}) });
         report.notes.push(...stored.problems);
         // Conflicts are drift, and are in the report. Other errors mean the diagram itself needs fixing first.
         const errors = plan.changeSet.diagnostics.filter((d) => d.severity === 'error' && d.code !== 'AVZ402');
@@ -107,13 +118,16 @@ export function driftCommands(deps: { run?: CommandRunner; sleep?: (ms: number) 
             ctx.err(`'${id}' is not one of the differences found. Run 'aws-viz drift' to list them.\n`);
             return EXIT.problems;
           }
-          additions.push({ id, valueHash: difference.valueHash, reason });
+          additions.push({ id: acceptanceKey(id, deployed), valueHash: difference.valueHash, reason });
         }
         const stored = parseAccepted(readProjectFile(ctx.cwd, DRIFT_ACCEPTED_FILE_NAME));
-        // Differences that are gone are dropped, unless this run did not look at AWS and they are about AWS.
-        const kept = pruneAccepted(stored.accepted, [...report.differences, ...(deployed ? [] : Object.keys(stored.accepted).filter((k) => k.startsWith('aws:') || k.startsWith('deploy:')).map((id) => ({ id })))]);
+        // Differences that are gone are dropped. What was accepted for a stack is only dropped by a complete look at that stack.
+        const mine = acceptanceKey('aws:', deployed).slice('aws:'.length);
+        const looked = (key: string) => !isAboutStack(key) || (deployed !== undefined && report.complete && key.endsWith(mine));
+        const kept = pruneAccepted(stored.accepted, [...report.differences.map((d) => ({ id: acceptanceKey(d.id, deployed) })), ...Object.keys(stored.accepted).filter((k) => !looked(k)).map((id) => ({ id }))]);
         fs.writeFileSync(resolveInside(ctx.cwd, DRIFT_ACCEPTED_FILE_NAME), serialiseAccepted(mergeAccepted(kept.accepted, additions)));
         if (!ctx.flags['json']) ctx.out(`Recorded in ${DRIFT_ACCEPTED_FILE_NAME}: ${toAccept.join(', ')}. Commit the file so the decision is reviewed.\n`);
+        if (kept.removed.length > 0 && !ctx.flags['json']) ctx.out(`Dropped, because the difference is gone: ${kept.removed.join(', ')}.\n`);
         ({ report, errors } = compute());
       }
 
@@ -123,7 +137,9 @@ export function driftCommands(deps: { run?: CommandRunner; sleep?: (ms: number) 
         ctx.err(`The diagram has errors, so the comparison may be incomplete:\n${errors}\n`);
         return EXIT.problems;
       }
-      return report.inSync ? EXIT.ok : EXIT.pending;
+      if (report.inSync) return EXIT.ok;
+      // Nothing found is not the same as agreement when part of the check failed.
+      return report.summary.open > 0 ? EXIT.pending : EXIT.problems;
     },
   };
   return [drift];

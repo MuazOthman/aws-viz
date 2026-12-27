@@ -183,7 +183,7 @@ export function buildModel(input: BuildInput): AppModel {
             hint: `To let aws-viz write it instead, delete the property ${EXISTING_PROPERTY} from the shape (Edit Data).`,
             shapes: [ref],
           });
-          model.unused.push({ shape: ref, what: 'decoration', detail: label });
+          model.unused.push({ shape: ref, what: 'decoration', detail: label, existing });
           notManaged.set(key, `'${label || explicitId || kind.title}' is only shown, not managed`);
           continue;
         }
@@ -566,7 +566,7 @@ export function buildModel(input: BuildInput): AppModel {
         },
         { ...from.ignored, ...to.ignored },
       );
-      model.unused.push({ shape: ref, what: 'unsupported-connection', detail: `already in the template: ${stands}` });
+      model.unused.push({ shape: ref, what: 'unsupported-connection', detail: `already in the template: ${stands}`, existing: stands });
       continue;
     }
     const rule = catalog.rule(from.kind, to.kind);
@@ -609,6 +609,23 @@ export function buildModel(input: BuildInput): AppModel {
     rules.set(id, rule);
   }
   model.connections.push(...[...connections.values()].sort((a, b) => compareStrings(byId.get(a.from)!.logicalId + '>' + byId.get(a.to)!.logicalId + a.label, byId.get(b.from)!.logicalId + '>' + byId.get(b.to)!.logicalId + b.label)));
+
+  // An arrow that is copied in draw.io keeps its properties. Both would write the same event, over each other.
+  const events = new Map<string, Connection>();
+  for (const c of model.connections) {
+    if (c.eventName === undefined) continue;
+    const key = `${c.to}|${c.eventName}`;
+    const first = events.get(key);
+    if (!first) events.set(key, c);
+    else {
+      diagnostics.add({
+        code: 'AVZ610',
+        message: `Two arrows to '${byId.get(c.to)!.label}' stand for its event '${c.eventName}': from '${byId.get(first.from)!.label}' and from '${byId.get(c.from)!.label}'.`,
+        hint: `Delete the property ${EVENT_PROPERTY} from the one that was added later (Edit Data).`,
+        shapes: [...first.shapes, ...c.shapes],
+      });
+    }
+  }
 
   // ---- 8. Service-specific inference, grants and checks ------------------------------------------
   const full = createContext(model, config, catalog, diagnostics);

@@ -29,6 +29,8 @@ export interface LockFile {
   /** Values written to the templates of nested stacks, by file and then by JSON pointer. */
   stacks?: Record<string, Record<string, unknown>>;
   files: Record<string, LockFileEntry>;
+  /** Values that were in the template when it was taken over and were kept: pointer → hash. They are not hand edits. */
+  kept?: Record<string, string>;
 }
 
 export const LOCK_FILE_NAME = 'aws-viz.lock.json';
@@ -96,6 +98,10 @@ export function parseLock(text: string | undefined, diagnostics?: Diagnostics): 
     const stacks: Record<string, Record<string, unknown>> = {};
     for (const [file, values] of Object.entries(raw['stacks'])) if (isPlainObject(values)) stacks[file] = values;
     if (Object.keys(stacks).length > 0) lock.stacks = stacks;
+  }
+  if (isPlainObject(raw['kept'])) {
+    const kept = Object.entries(raw['kept']).filter((e): e is [string, string] => typeof e[1] === 'string');
+    if (kept.length > 0) lock.kept = Object.fromEntries(kept);
   }
   if (isPlainObject(raw['files'])) {
     for (const [path, value] of Object.entries(raw['files'])) {

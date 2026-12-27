@@ -6,7 +6,7 @@ import { importTerraformState } from '../../core/import/terraform-state.js';
 import { defaultCatalog } from '../../core/kinds/index.js';
 import { LOCK_FILE_NAME, LockFile, parseLock } from '../../core/lock.js';
 import { getAt, isPlainObject } from '../../core/util.js';
-import { AwsCliError, CommandRunner, getStackTemplate, IMPORT_POLICY } from '../../node/aws.js';
+import { AwsCliError, CommandRunner, DRIFT_POLICY_NOTE, getStackTemplate, IMPORT_POLICY } from '../../node/aws.js';
 import { loadConfig, loadPlugins, ProjectError, readProjectFile, resolveInside, toPosix } from '../../node/project.js';
 import { Command, CommandContext, EXIT } from '../command.js';
 
@@ -77,6 +77,7 @@ export function importCommands(deps: { run?: CommandRunner } = {}): Command[] {
     async run(ctx) {
       if (ctx.flags['print-policy']) {
         ctx.out(JSON.stringify(IMPORT_POLICY, null, 2) + '\n');
+        ctx.err(`${DRIFT_POLICY_NOTE}\n`);
         return EXIT.ok;
       }
       const loaded = loadConfig(ctx.cwd);
