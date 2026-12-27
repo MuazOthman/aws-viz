@@ -1,7 +1,7 @@
-import { DEFAULT_RUNTIME } from '../../config';
-import type { LanguageDefinition } from '../../languages/types';
-import { Connection, Grant, Resource } from '../../model';
-import type { EmitContext, ModelContext } from '../registry';
+import { DEFAULT_RUNTIME } from '../../config.js';
+import type { LanguageDefinition } from '../../languages/types.js';
+import { Connection, Grant, Resource } from '../../model.js';
+import type { EmitContext, ModelContext } from '../registry.js';
 
 export const FUNCTION = 'aws.lambda.function';
 export const TABLE = 'aws.dynamodb.table';

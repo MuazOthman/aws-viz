@@ -1,7 +1,7 @@
-import { Connection, Resource } from '../../model';
-import { ConnectionRule, defineConnection, defineKind, ModelContext, Plugin } from '../registry';
-import { FUNCTION, grant, setEnv, tagsOf } from './helpers';
-import { PARAMETER, SECRET, externalOf } from './common';
+import { Connection, Resource } from '../../model.js';
+import { ConnectionRule, defineConnection, defineKind, ModelContext, Plugin } from '../registry.js';
+import { FUNCTION, grant, setEnv, tagsOf } from './helpers.js';
+import { PARAMETER, SECRET, externalOf } from './common.js';
 
 // ============================================================================================
 // Secrets Manager and Parameter Store (E-16)

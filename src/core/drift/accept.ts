@@ -1,4 +1,4 @@
-import { compareStrings, isPlainObject, stableStringify } from '../util';
+import { compareStrings, isPlainObject, stableStringify } from '../util.js';
 
 /**
  * Differences someone has looked at and decided to live with, kept in the project so that the decision

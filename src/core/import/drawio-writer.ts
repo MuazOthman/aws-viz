@@ -1,4 +1,4 @@
-import type { KindDefinition } from '../kinds/registry';
+import type { KindDefinition } from '../kinds/registry.js';
 
 /** Writes draw.io files as plain, uncompressed XML. Everything that comes from outside is escaped. */
 

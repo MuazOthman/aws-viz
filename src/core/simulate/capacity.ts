@@ -1,11 +1,11 @@
-import { hookError } from '../kinds/hooks';
-import type { Catalog } from '../kinds/registry';
-import { BUCKET, BUS, ENDPOINT, FUNCTION, QUEUE, SCHEDULE, TABLE, TOPIC } from '../kinds/aws/helpers';
-import { kindWord } from '../format';
-import { AppModel, Resource } from '../model';
-import { isPlainObject } from '../util';
-import { createGraph, q, SimulationError } from './graph';
-import { DISCLAIMER, LIMITS, LIMITS_NOTE, LimitKey, Origin } from './limits';
+import { hookError } from '../kinds/hooks.js';
+import type { Catalog } from '../kinds/registry.js';
+import { BUCKET, BUS, ENDPOINT, FUNCTION, QUEUE, SCHEDULE, TABLE, TOPIC } from '../kinds/aws/helpers.js';
+import { kindWord } from '../format.js';
+import { AppModel, Resource } from '../model.js';
+import { isPlainObject } from '../util.js';
+import { createGraph, q, SimulationError } from './graph.js';
+import { DISCLAIMER, LIMITS, LIMITS_NOTE, LimitKey, Origin } from './limits.js';
 
 /** Duration used for a function that has no `cost.duration`, in milliseconds. An assumption, and reported as one. */
 export const ASSUMED_DURATION_MS = 100;

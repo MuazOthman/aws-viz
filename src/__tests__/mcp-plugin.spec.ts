@@ -1,8 +1,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { createTools } from '../mcp';
+import { createTools } from '../mcp/index.js';
 
-const root = path.join(__dirname, '..', '..', 'assistant-plugin');
+const root = path.join(import.meta.dirname, '..', '..', 'assistant-plugin');
 const read = (file: string) => fs.readFileSync(path.join(root, file), 'utf-8');
 
 describe('assistant plugin', () => {

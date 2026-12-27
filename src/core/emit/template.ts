@@ -1,4 +1,4 @@
-import { deepEqual, isPlainObject } from '../util';
+import { deepEqual, isPlainObject } from '../util.js';
 
 export type Template = Record<string, unknown>;
 

@@ -2,8 +2,8 @@ import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { drawio, memoryProject, TestPage } from '../testing';
-import { readYaml } from '../core/yaml/cfn';
+import { drawio, memoryProject, TestPage } from '../testing.js';
+import { readYaml } from '../core/yaml/cfn.js';
 
 const stack = (id: string, label: string, x: number) => ({ id, type: 'box', label, props: { 'aws-viz.kind': 'stack' }, x, y: 0, width: 300, height: 400 });
 const page = (): TestPage => ({

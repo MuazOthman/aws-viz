@@ -1,7 +1,7 @@
-import { Connection, Resource } from '../../model';
-import { ConnectionRule, defineConnection, defineKind, ModelContext, Plugin } from '../registry';
-import { CLIENT, FUNCTION, TABLE, grant, tagsOf, words } from './helpers';
-import { GRAPHQL, USERPOOL, emitServiceRole, externalOf, problem, statementOf } from './common';
+import { Connection, Resource } from '../../model.js';
+import { ConnectionRule, defineConnection, defineKind, ModelContext, Plugin } from '../registry.js';
+import { CLIENT, FUNCTION, TABLE, grant, tagsOf, words } from './helpers.js';
+import { GRAPHQL, USERPOOL, emitServiceRole, externalOf, problem, statementOf } from './common.js';
 
 // ============================================================================================
 // AppSync (E-15)

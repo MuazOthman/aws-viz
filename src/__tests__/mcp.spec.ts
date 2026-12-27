@@ -1,14 +1,16 @@
+import { createRequire } from 'module';
+import { pathToFileURL } from 'url';
 import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { defaultCatalog } from '../core/kinds';
-import { createServer, ERROR, handle, handleLine, JsonRpcResponse, LATEST_PROTOCOL_VERSION, ServerContext } from '../mcp';
-import { describeConventions, exampleDiagram, styleFor } from '../mcp/conventions';
-import { parseArguments } from '../mcp/main';
-import { commands as mcpCommands } from '../cli/commands/mcp';
-import { commands as simulateCommands } from '../cli/commands/simulate';
-import { drawio, TestEdge, TestShape } from '../testing';
+import { defaultCatalog } from '../core/kinds/index.js';
+import { createServer, ERROR, handle, handleLine, JsonRpcResponse, LATEST_PROTOCOL_VERSION, ServerContext } from '../mcp/index.js';
+import { describeConventions, exampleDiagram, styleFor } from '../mcp/conventions.js';
+import { parseArguments } from '../mcp/main.js';
+import { commands as mcpCommands } from '../cli/commands/mcp.js';
+import { commands as simulateCommands } from '../cli/commands/simulate.js';
+import { drawio, TestEdge, TestShape } from '../testing.js';
 
 const SHAPES: TestShape[] = [
   { id: 'api', type: 'endpoint', label: 'POST /orders' },
@@ -388,7 +390,7 @@ describe('write tools', () => {
       'aws-viz.config.json': JSON.stringify({ plugins: ['./places'] }),
       'late.js': "require('fs').writeFileSync(require('path').join(__dirname, 'LOADED'), 'x'); module.exports = { name: 'late' };",
     });
-    fs.cpSync(path.join(__dirname, '..', '..', 'examples', 'plugin-example'), path.join(dir, 'places'), { recursive: true });
+    fs.cpSync(path.join(import.meta.dirname, '..', '..', 'examples', 'plugin-example'), path.join(dir, 'places'), { recursive: true });
     const ctx = createServer({ cwd: dir, plugins: true });
     expect(lastJson(call(ctx, 'validate_diagram')).diagnostics.filter((d: any) => d.code === 'AVZ412' || d.severity === 'error')).toEqual([]);
     expect(call(ctx, 'list_services').texts.join()).toContain('example.location.placeindex');
@@ -455,27 +457,27 @@ describe('command line', () => {
   });
 
   test('a plugin that prints does not break the protocol', () => {
-    const root = path.join(__dirname, '..', '..');
-    const register = require.resolve('tsx/cjs');
+    const root = path.join(import.meta.dirname, '..', '..');
+    const register = pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href;
     const dir = project({
       'app.drawio': drawio({ shapes: SHAPES, edges: EDGES }),
       'aws-viz.config.json': JSON.stringify({ plugins: ['./loud.js'] }),
       'loud.js': "console.log('LOUD at load'); process.stdout.write('LOUD again\\n'); module.exports = { name: 'loud', reviewRules: [{ code: 'LOUD1', severity: 'info', area: 'clarity', title: 't', explain: 'e', check() { console.log('LOUD in a rule'); } }] };",
     });
     const input = [{ jsonrpc: '2.0', id: 1, method: 'ping' }, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'review', arguments: {} } }].map((l) => `${JSON.stringify(l)}\n`).join('');
-    const run = spawnSync(process.execPath, ['-r', register, path.join(root, 'src', 'mcp', 'main.ts'), '--cwd', dir, '--plugins'], { input, encoding: 'utf-8', cwd: root, timeout: 60000 });
+    const run = spawnSync(process.execPath, ['--import', register, path.join(root, 'src', 'mcp', 'bin.ts'), '--cwd', dir, '--plugins'], { input, encoding: 'utf-8', cwd: root, timeout: 60000 });
     expect(run.status).toBe(0);
     expect(run.stdout.trim().split('\n').map((l) => JSON.parse(l).id)).toEqual([1, 2]);
     for (const said of ['at load', 'again', 'in a rule']) expect(run.stderr).toContain(`LOUD ${said}`);
   }, 90000);
 
   test('a round trip over stdio', () => {
-    const root = path.join(__dirname, '..', '..');
-    const compiled = path.join(root, 'dist', 'mcp', 'main.js');
-    const source = path.join(root, 'src', 'mcp', 'main.ts');
+    const root = path.join(import.meta.dirname, '..', '..');
+    const compiled = path.join(root, 'dist', 'mcp', 'bin.js');
+    const source = path.join(root, 'src', 'mcp', 'bin.ts');
     let register: string | undefined;
     try {
-      register = require.resolve('tsx/cjs');
+      register = pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href;
     } catch {
       register = undefined;
     }
@@ -488,7 +490,7 @@ describe('command line', () => {
       { jsonrpc: '2.0', id: 4, method: 'nope' },
     ];
     const input = lines.map((l) => JSON.stringify(l)).join('\n') + '\nnot json\n';
-    const args = register ? ['-r', register, source, '--cwd', dir, '--read-only'] : fs.existsSync(compiled) ? [compiled, '--cwd', dir, '--read-only'] : undefined;
+    const args = register ? ['--import', register, source, '--cwd', dir, '--read-only'] : fs.existsSync(compiled) ? [compiled, '--cwd', dir, '--read-only'] : undefined;
     if (!args) {
       console.warn('Skipped: neither tsx nor a compiled server is available to spawn.');
       return;

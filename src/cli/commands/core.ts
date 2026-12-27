@@ -1,21 +1,21 @@
 import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
-import { upgradeConfig } from '../../core/config';
-import { applyDiagramEdits } from '../../core/diagram-edit';
-import { diagnosticsToJson, formatDiagnostics } from '../../core/diagnostics';
-import { diffModels, formatModelDiff } from '../../core/diff';
-import { formatChangeSet, summariseDiagnostics } from '../../core/format';
-import { defaultCatalog } from '../../core/kinds';
-import { LOCK_FILE_NAME } from '../../core/lock';
-import { toLogicalId } from '../../core/names';
-import type { Plan } from '../../core/plan';
-import { applyPlan } from '../../node/apply';
-import { projectAtCommit } from '../../node/base';
-import { CONFIG_FILE_NAME, findDiagrams, loadConfig, planProject, ProjectOptions, readProjectFile } from '../../node/project';
-import { Command, CommandContext, EXIT, FlagSpec, list } from '../command';
-import { getPattern, listPatterns } from '../../core/patterns';
-import { STARTER_DIAGRAM } from '../starter';
+import { upgradeConfig } from '../../core/config.js';
+import { applyDiagramEdits } from '../../core/diagram-edit.js';
+import { diagnosticsToJson, formatDiagnostics } from '../../core/diagnostics.js';
+import { diffModels, formatModelDiff } from '../../core/diff.js';
+import { formatChangeSet, summariseDiagnostics } from '../../core/format.js';
+import { defaultCatalog } from '../../core/kinds/index.js';
+import { LOCK_FILE_NAME } from '../../core/lock.js';
+import { toLogicalId } from '../../core/names.js';
+import type { Plan } from '../../core/plan.js';
+import { applyPlan } from '../../node/apply.js';
+import { projectAtCommit } from '../../node/base.js';
+import { CONFIG_FILE_NAME, findDiagrams, loadConfig, planProject, ProjectOptions, readProjectFile } from '../../node/project.js';
+import { Command, CommandContext, EXIT, FlagSpec, list } from '../command.js';
+import { getPattern, listPatterns } from '../../core/patterns/index.js';
+import { STARTER_DIAGRAM } from '../starter.js';
 
 const PLAN_FLAGS: Record<string, FlagSpec> = {
   'allow-remove': { type: 'string', multiple: true, value: 'name', doc: 'Allow a stateful resource to be removed or replaced. Repeat for more.' },

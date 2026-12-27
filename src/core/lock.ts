@@ -1,5 +1,5 @@
-import { Diagnostics } from './diagnostics';
-import { isPlainObject, stableStringify } from './util';
+import { Diagnostics } from './diagnostics.js';
+import { isPlainObject, stableStringify } from './util.js';
 
 export interface LockShape {
   file: string;

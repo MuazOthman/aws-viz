@@ -1,6 +1,6 @@
-import { Diagnostics } from './diagnostics';
-import { DiagramEdit } from './model';
-import { inflatePage, parseDrawio } from './parser/drawio';
+import { Diagnostics } from './diagnostics.js';
+import { DiagramEdit } from './model.js';
+import { inflatePage, parseDrawio } from './parser/drawio.js';
 
 /**
  * Applies edits to the text of a draw.io file. Only the attributes concerned are changed; the rest of

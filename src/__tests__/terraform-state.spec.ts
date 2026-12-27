@@ -1,7 +1,7 @@
-import { importToPages, writeDrawio } from '../core/import';
-import { importTerraformState, looksSecret } from '../core/import/terraform-state';
-import { defaultCatalog } from '../core/kinds';
-import { drawio, memoryProject } from '../testing';
+import { importToPages, writeDrawio } from '../core/import/index.js';
+import { importTerraformState, looksSecret } from '../core/import/terraform-state.js';
+import { defaultCatalog } from '../core/kinds/index.js';
+import { drawio, memoryProject } from '../testing.js';
 
 const catalog = defaultCatalog();
 const ACCOUNT = '111122223333';

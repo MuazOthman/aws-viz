@@ -1,9 +1,9 @@
-import type { Config } from './config';
-import { Diagnostics } from './diagnostics';
-import type { Catalog, EmitContext, KindDefinition, ModelContext } from './kinds/registry';
-import { AppModel, Connection, Diagnostic, Resource, ShapeRef } from './model';
-import { normaliseLabel } from './names';
-import type { TemplateBuilder } from './emit/template';
+import type { Config } from './config.js';
+import { Diagnostics } from './diagnostics.js';
+import type { Catalog, EmitContext, KindDefinition, ModelContext } from './kinds/registry.js';
+import { AppModel, Connection, Diagnostic, Resource, ShapeRef } from './model.js';
+import { normaliseLabel } from './names.js';
+import type { TemplateBuilder } from './emit/template.js';
 
 function isResource(x: Resource | Connection): x is Resource {
   return 'logicalId' in x;

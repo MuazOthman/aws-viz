@@ -5,8 +5,8 @@
  * queue), and one setting can change a property that CloudFormation can't change in place, such as the
  * key of a table. Pure: templates in, a list out.
  */
-import type { Catalog } from './kinds/registry';
-import { isPlainObject, stableStringify } from './util';
+import type { Catalog } from './kinds/registry.js';
+import { isPlainObject, stableStringify } from './util.js';
 
 /** Types whose resources hold data or state that a replacement loses. */
 export const STATEFUL_TYPES: readonly string[] = [

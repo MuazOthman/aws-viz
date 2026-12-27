@@ -1,12 +1,12 @@
-import { Diagnostics } from '../diagnostics';
-import { AppModel, Connection, Container, Intent, Resource } from '../model';
-import { SettingsSchema } from '../settings';
-import type { Config } from '../config';
-import { RUNTIME_END_OF_LIFE } from '../config';
-import type { TemplateBuilder } from '../emit/template';
-import type { LanguageDefinition } from '../languages/types';
-import type { TargetDefinition } from '../targets/types';
-import type { KindCost, KindImport, KindLive, KindSimulation, RuleCost, RuleImport, RuleSimulation } from './hooks';
+import { Diagnostics } from '../diagnostics.js';
+import { AppModel, Connection, Container, Intent, Resource } from '../model.js';
+import { SettingsSchema } from '../settings.js';
+import type { Config } from '../config.js';
+import { RUNTIME_END_OF_LIFE } from '../config.js';
+import type { TemplateBuilder } from '../emit/template.js';
+import type { LanguageDefinition } from '../languages/types.js';
+import type { TargetDefinition } from '../targets/types.js';
+import type { KindCost, KindImport, KindLive, KindSimulation, RuleCost, RuleImport, RuleSimulation } from './hooks.js';
 
 export type ShapeMatcher = string | { resIcon: string } | { grIcon: string };
 
@@ -26,7 +26,7 @@ export interface ModelContext {
   refSub(r: Resource): string;
   /** `${LogicalId.Arn}` or a literal ARN, as used inside Fn::Sub. */
   arnSub(r: Resource): string;
-  diag(code: string, message: string, on: Array<Resource | Connection>, hint?: string, fix?: import('../model').Diagnostic['fix']): void;
+  diag(code: string, message: string, on: Array<Resource | Connection>, hint?: string, fix?: import('../model.js').Diagnostic['fix']): void;
 }
 
 /** What an emitter can look at. Emitters only read the model; they never change it. */

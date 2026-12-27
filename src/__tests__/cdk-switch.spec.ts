@@ -1,4 +1,4 @@
-import { checkSwitch } from '../core/emit/cdk';
+import { checkSwitch } from '../core/emit/cdk/index.js';
 
 const table = (extra: Record<string, unknown> = {}) => ({ Type: 'AWS::DynamoDB::Table', DeletionPolicy: 'Retain', Properties: { KeySchema: [{ AttributeName: 'PK', KeyType: 'HASH' }], BillingMode: 'PAY_PER_REQUEST', ...extra } });
 const fn = { Type: 'AWS::Lambda::Function', Properties: { Handler: 'a.Handler' } };

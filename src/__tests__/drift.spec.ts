@@ -1,14 +1,14 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import type { CommandContext } from '../cli/command';
-import { driftCommands } from '../cli/commands/drift';
-import { applyDiagramEdits } from '../core/diagram-edit';
-import { DeployedState, detectDrift, DRIFT_ACCEPTED_FILE_NAME, DRIFT_WORKFLOW, DriftReport, formatDriftReport, mergeAccepted, parseAccepted, pruneAccepted, serialiseAccepted } from '../core/drift';
-import { defaultCatalog } from '../core/kinds';
-import { readYaml } from '../core/yaml/cfn';
-import { CommandRunner, compareTemplates, readDeployedState } from '../node/aws';
-import { drawio, memoryProject, MemoryProject, TestPage } from '../testing';
+import type { CommandContext } from '../cli/command.js';
+import { driftCommands } from '../cli/commands/drift.js';
+import { applyDiagramEdits } from '../core/diagram-edit.js';
+import { DeployedState, detectDrift, DRIFT_ACCEPTED_FILE_NAME, DRIFT_WORKFLOW, DriftReport, formatDriftReport, mergeAccepted, parseAccepted, pruneAccepted, serialiseAccepted } from '../core/drift/index.js';
+import { defaultCatalog } from '../core/kinds/index.js';
+import { readYaml } from '../core/yaml/cfn.js';
+import { CommandRunner, compareTemplates, readDeployedState } from '../node/aws.js';
+import { drawio, memoryProject, MemoryProject, TestPage } from '../testing.js';
 
 const catalog = defaultCatalog();
 

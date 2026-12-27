@@ -1,8 +1,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { OIDC_TRUST_POLICY, PIPELINE_EXPLANATION, pipelineTemplate } from '../../core/ops';
-import { loadConfig, resolveInside } from '../../node/project';
-import { Command, EXIT, list } from '../command';
+import { OIDC_TRUST_POLICY, PIPELINE_EXPLANATION, pipelineTemplate } from '../../core/ops/index.js';
+import { loadConfig, resolveInside } from '../../node/project.js';
+import { Command, EXIT, list } from '../command.js';
 
 const pipeline: Command = {
   name: 'pipeline',

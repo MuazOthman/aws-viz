@@ -1,6 +1,6 @@
 import * as fs from 'fs';
-import { formatDiagnostics } from '../../core/diagnostics';
-import { defaultCatalog } from '../../core/kinds';
+import { formatDiagnostics } from '../../core/diagnostics.js';
+import { defaultCatalog } from '../../core/kinds/index.js';
 import {
   DEFAULT_LIVE_MINUTES,
   estimateMetricCount,
@@ -16,12 +16,12 @@ import {
   TRACE_ID,
   TracePath,
   tracePath,
-} from '../../core/live';
-import { pageOrder } from '../../core/render';
-import { AwsCliError, CommandRunner } from '../../node/aws';
-import { getMetricData, getSpend, getTrace, LIVE_CACHE_SECONDS, LIVE_POLICY, LiveCacheEntry, liveCacheFile, readLiveCache, resolvePhysicalIds, writeLiveCache } from '../../node/live';
-import { loadConfig, loadPlugins, planProject, readDiagram, resolveInside } from '../../node/project';
-import { Command, EXIT } from '../command';
+} from '../../core/live/index.js';
+import { pageOrder } from '../../core/render/index.js';
+import { AwsCliError, CommandRunner } from '../../node/aws.js';
+import { getMetricData, getSpend, getTrace, LIVE_CACHE_SECONDS, LIVE_POLICY, LiveCacheEntry, liveCacheFile, readLiveCache, resolvePhysicalIds, writeLiveCache } from '../../node/live.js';
+import { loadConfig, loadPlugins, planProject, readDiagram, resolveInside } from '../../node/project.js';
+import { Command, EXIT } from '../command.js';
 
 export const DEFAULT_LIVE_OUTPUT = 'live.html';
 /** The shortest interval `--watch` accepts, in seconds. CloudWatch has nothing newer than a minute anyway. */

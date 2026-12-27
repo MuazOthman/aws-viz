@@ -2,10 +2,10 @@ import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { drawio, memoryProject, TestEdge, TestPage, TestShape } from '../testing';
-import { defaultCatalog } from '../core/kinds';
-import type { Plan } from '../core/plan';
-import { readYaml } from '../core/yaml/cfn';
+import { drawio, memoryProject, TestEdge, TestPage, TestShape } from '../testing.js';
+import { defaultCatalog } from '../core/kinds/index.js';
+import type { Plan } from '../core/plan.js';
+import { readYaml } from '../core/yaml/cfn.js';
 
 // ---- helpers -------------------------------------------------------------------------------
 const icon = (name: string) => `shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.${name};`;
@@ -15,7 +15,7 @@ const BALANCER = icon('elastic_load_balancing');
 const DATABASE = icon('aurora');
 const SECRET = icon('secrets_manager');
 const IMAGE = '111122223333.dkr.ecr.eu-west-1.amazonaws.com/orders:1.0.0';
-const sampleText = () => fs.readFileSync(path.join(__dirname, '..', '..', 'Sample Files', 'services', 'ecs-fargate.drawio'), 'utf8');
+const sampleText = () => fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'Sample Files', 'services', 'ecs-fargate.drawio'), 'utf8');
 
 /** A VPC 'Net' holding a service 'Api', plus whatever the test adds. */
 function page(options: { shapes?: TestShape[]; edges?: TestEdge[]; vpc?: Record<string, string>; api?: Record<string, string> | false } = {}): TestPage {

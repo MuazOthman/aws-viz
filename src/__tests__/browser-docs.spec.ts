@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-const ROOT = path.resolve(__dirname, '..', '..');
+const ROOT = path.resolve(import.meta.dirname, '..', '..');
 
 interface Rendered {
   html: string;
@@ -12,8 +12,7 @@ interface Rendered {
   headings: Array<{ level: number; text: string; id: string }>;
 }
 // A computed path: site/ is outside the TypeScript project of src/.
-// oxlint-disable-next-line typescript/no-require-imports
-const { renderMarkdown, safeUrl, slugify } = require(path.join(ROOT, 'site', 'markdown.cjs')) as {
+const { renderMarkdown, safeUrl, slugify } = (await import(path.join(ROOT, 'site', 'markdown.mjs'))) as {
   renderMarkdown(text: string, options?: { resolveLink?: (href: string) => string | undefined; resolveImage?: (src: string) => string | undefined; reservedIds?: string[] }): Rendered;
   safeUrl(url: string): string | undefined;
   slugify(text: string): string;

@@ -1,11 +1,11 @@
-import { defaultCatalog } from '../core/kinds';
-import type { AppModel, ChangeSet, Diagnostic } from '../core/model';
-import { changeSetFromModels } from '../core/render';
+import { defaultCatalog } from '../core/kinds/index.js';
+import type { AppModel, ChangeSet, Diagnostic } from '../core/model.js';
+import { changeSetFromModels } from '../core/render/index.js';
 import {
   annotations, buildPrComment, codeFence, COMMENT_MARKER, decideCheck, escapeInline, formatAnnotations, GITHUB_COMMENT_LIMIT, hardenMarkdown, logLine, parseFailOn, safeUrl,
   splitFindings, statefulRemovals, summarise, utf8Length,
-} from '../core/report';
-import { drawio, memoryProject, TestPage } from '../testing';
+} from '../core/report/index.js';
+import { drawio, memoryProject, TestPage } from '../testing.js';
 
 const catalog = defaultCatalog();
 const model = (page: TestPage): AppModel => memoryProject({ 'app.drawio': drawio(page) }).plan().model;

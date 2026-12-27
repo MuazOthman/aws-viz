@@ -8,14 +8,14 @@
  *
  * Pure and deterministic: the same model, region and price data always give the same estimate.
  */
-import { BUCKET, BUS, CLIENT, DEFAULT_MEMORY, ENDPOINT, FUNCTION, QUEUE, SCHEDULE, TABLE, TOPIC } from '../kinds/aws/helpers';
-import { hookError } from '../kinds/hooks';
-import type { CostHookContext, KindCost } from '../kinds/hooks';
-import type { Catalog } from '../kinds/registry';
-import type { AppModel, Connection, Diagnostic, Resource } from '../model';
-import { compareStrings, nearest } from '../util';
-import { loadPrices, missingPrices, PriceData, RegionPrices, UNVERIFIED_PRICES_WARNING } from './prices';
-import { HOURS_PER_MONTH, parseUsage, usageOf, usageSpec } from './usage';
+import { BUCKET, BUS, CLIENT, DEFAULT_MEMORY, ENDPOINT, FUNCTION, QUEUE, SCHEDULE, TABLE, TOPIC } from '../kinds/aws/helpers.js';
+import { hookError } from '../kinds/hooks.js';
+import type { CostHookContext, KindCost } from '../kinds/hooks.js';
+import type { Catalog } from '../kinds/registry.js';
+import type { AppModel, Connection, Diagnostic, Resource } from '../model.js';
+import { compareStrings, nearest } from '../util.js';
+import { loadPrices, missingPrices, PriceData, RegionPrices, UNVERIFIED_PRICES_WARNING } from './prices.js';
+import { HOURS_PER_MONTH, parseUsage, usageOf, usageSpec } from './usage.js';
 
 export const DEFAULT_COST_REGION = 'us-east-1';
 

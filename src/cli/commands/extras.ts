@@ -1,14 +1,14 @@
 import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
-import { buildHistory, formatHistory, HistoryVersion, renderHistoryHtml } from '../../core/history';
-import { defaultCatalog } from '../../core/kinds';
-import type { AppModel } from '../../core/model';
-import { extractDrawioFromPng } from '../../core/parser/drawio';
-import { formatPatterns, getPattern, listPatterns } from '../../core/patterns';
-import { pageOrder } from '../../core/render';
-import { findDiagrams, loadConfig, planProject, ProjectError, resolveInside, toPosix } from '../../node/project';
-import { Command, CommandContext, EXIT } from '../command';
+import { buildHistory, formatHistory, HistoryVersion, renderHistoryHtml } from '../../core/history/index.js';
+import { defaultCatalog } from '../../core/kinds/index.js';
+import type { AppModel } from '../../core/model.js';
+import { extractDrawioFromPng } from '../../core/parser/drawio.js';
+import { formatPatterns, getPattern, listPatterns } from '../../core/patterns/index.js';
+import { pageOrder } from '../../core/render/index.js';
+import { findDiagrams, loadConfig, planProject, ProjectError, resolveInside, toPosix } from '../../node/project.js';
+import { Command, CommandContext, EXIT } from '../command.js';
 
 const patterns: Command = {
   name: 'patterns',

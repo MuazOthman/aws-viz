@@ -1,9 +1,9 @@
 /** CloudWatch alarms and one dashboard for a model, as CloudFormation resources (data, not YAML). */
-import type { Catalog } from '../kinds/registry';
-import { DEFAULT_TIMEOUT, FUNCTION, QUEUE } from '../kinds/aws/helpers';
-import type { AppModel, Resource } from '../model';
-import { parseDuration } from '../settings';
-import { compareStrings, isPlainObject } from '../util';
+import type { Catalog } from '../kinds/registry.js';
+import { DEFAULT_TIMEOUT, FUNCTION, QUEUE } from '../kinds/aws/helpers.js';
+import type { AppModel, Resource } from '../model.js';
+import { parseDuration } from '../settings.js';
+import { compareStrings, isPlainObject } from '../util.js';
 
 export interface AlarmOptions {
   /** ARN of an SNS topic that is told when an alarm starts or stops. Text, or an intrinsic such as `{ Ref: 'Alerts' }`. */

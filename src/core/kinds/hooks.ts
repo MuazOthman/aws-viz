@@ -6,11 +6,11 @@
  * Every hook is optional and pure. One that throws, or answers with something that can't be used, never
  * stops the command: the part it was asked for is left out, and the output says so.
  */
-import type { UsageSpec } from '../cost/usage';
-import type { RegionPrices } from '../cost/prices';
-import type { Health, MetricUnit } from '../live/metrics';
-import type { Connection, Resource } from '../model';
-import type { Delivery, Outcome } from '../simulate/walk';
+import type { UsageSpec } from '../cost/usage.js';
+import type { RegionPrices } from '../cost/prices.js';
+import type { Health, MetricUnit } from '../live/metrics.js';
+import type { Connection, Resource } from '../model.js';
+import type { Delivery, Outcome } from '../simulate/walk.js';
 
 // ---------------------------------------------------------------------------------------------
 // Cost

@@ -1,11 +1,11 @@
 /** How a diagram changed over time: one entry per version, each compared with the one before. */
-import { diffModels, ModelDiff } from '../diff';
-import { kindWord } from '../format';
-import type { Catalog } from '../kinds/registry';
-import type { AppModel, Rect } from '../model';
-import { changeSetFromModels, escapeXml, PageRef } from '../render/shared';
-import { measureSvg, renderSvg, RenderOptions } from '../render/svg';
-import { REPORT_CSP } from '../render/html';
+import { diffModels, ModelDiff } from '../diff.js';
+import { kindWord } from '../format.js';
+import type { Catalog } from '../kinds/registry.js';
+import type { AppModel, Rect } from '../model.js';
+import { changeSetFromModels, escapeXml, PageRef } from '../render/shared.js';
+import { measureSvg, renderSvg, RenderOptions } from '../render/svg.js';
+import { REPORT_CSP } from '../render/html.js';
 
 export interface HistoryVersion {
   /** The commit. */

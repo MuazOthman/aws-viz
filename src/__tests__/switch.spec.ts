@@ -1,11 +1,11 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import type { CommandContext } from '../cli/command';
-import { formatSwitchReport, setTargetInConfig, switchCommands, SWITCH_POLICY } from '../cli/commands/switch';
-import { checkSwitch } from '../core/emit/cdk';
-import type { CommandRunner } from '../node/aws';
-import { drawio } from '../testing';
+import type { CommandContext } from '../cli/command.js';
+import { formatSwitchReport, setTargetInConfig, switchCommands, SWITCH_POLICY } from '../cli/commands/switch.js';
+import { checkSwitch } from '../core/emit/cdk/index.js';
+import type { CommandRunner } from '../node/aws.js';
+import { drawio } from '../testing.js';
 
 // Nothing here calls AWS: the templates are small fakes, and the runner is a fake shaped like the AWS CLI.
 

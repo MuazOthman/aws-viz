@@ -1,8 +1,8 @@
-import { Config } from './config';
-import { Diagnostics } from './diagnostics';
-import { isIntrinsic, Template } from './emit/template';
-import { flattenTemplate } from './merge';
-import { deepEqual, pathOf, setAt } from './util';
+import { Config } from './config.js';
+import { Diagnostics } from './diagnostics.js';
+import { isIntrinsic, Template } from './emit/template.js';
+import { flattenTemplate } from './merge.js';
+import { deepEqual, pathOf, setAt } from './util.js';
 
 /** The config as it applies in one environment: its defaults are laid over the common ones. */
 export function configFor(config: Config, environment: string | undefined): Config {

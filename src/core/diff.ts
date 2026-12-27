@@ -1,8 +1,8 @@
-import { findDataLoss, TemplateResource } from './data-loss';
-import type { Catalog } from './kinds/registry';
-import { AppModel, Connection, Grant, Resource } from './model';
-import { normaliseLabel } from './names';
-import { deepEqual, stableStringify } from './util';
+import { findDataLoss, TemplateResource } from './data-loss.js';
+import type { Catalog } from './kinds/registry.js';
+import { AppModel, Connection, Grant, Resource } from './model.js';
+import { normaliseLabel } from './names.js';
+import { deepEqual, stableStringify } from './util.js';
 
 export interface ModelDiff {
   added: Resource[];

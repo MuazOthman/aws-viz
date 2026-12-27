@@ -1,6 +1,6 @@
-import type { ModelContext, ReviewRule } from '../kinds/registry';
-import type { Connection, Diagnostic, DiagramEdit, Resource } from '../model';
-import { getAt, isPlainObject } from '../util';
+import type { ModelContext, ReviewRule } from '../kinds/registry.js';
+import type { Connection, Diagnostic, DiagramEdit, Resource } from '../model.js';
+import { getAt, isPlainObject } from '../util.js';
 
 export type ReviewArea = ReviewRule['area'];
 export type RuleStatus = 'implemented' | 'not-applicable-yet';

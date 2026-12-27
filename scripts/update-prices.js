@@ -20,11 +20,11 @@
  */
 'use strict';
 
-const fs = require('fs');
-const http = require('http');
-const https = require('https');
-const path = require('path');
-const tls = require('tls');
+import fs from 'fs';
+import http from 'http';
+import https from 'https';
+import path from 'path';
+import tls from 'tls';
 
 const HOST = 'https://pricing.us-east-1.amazonaws.com';
 
@@ -275,7 +275,7 @@ async function main() {
   const args = process.argv.slice(2);
   const dryRun = args.includes('--dry-run');
   const outIndex = args.indexOf('--out');
-  const out = outIndex >= 0 && args[outIndex + 1] ? path.resolve(args[outIndex + 1]) : path.join(__dirname, '..', 'src', 'core', 'cost', 'prices.generated.ts');
+  const out = outIndex >= 0 && args[outIndex + 1] ? path.resolve(args[outIndex + 1]) : path.join(import.meta.dirname, '..', 'src', 'core', 'cost', 'prices.generated.ts');
 
   const problems = [];
   const warnings = [];

@@ -2,16 +2,16 @@ import { spawnSync } from 'child_process';
 import * as path from 'path';
 import { SyntaxKind, type Node } from 'typescript/ast';
 import { isIdentifier } from 'typescript/ast/is';
-import { parse, transpile, typecheck } from './typescript';
+import { parse, transpile, typecheck } from './typescript.js';
 import { parse as parseYaml } from 'yaml';
-import { normaliseConfig } from '../core/config';
-import { compileSchema, emitContracts, emitOpenApi, emitPython, emitTypes, mayWriteOpenApi, typeName, withContractSettings } from '../core/contracts';
-import { buildModel } from '../core/build';
-import { Diagnostics } from '../core/diagnostics';
-import { builtInPlugins, Catalog, defaultCatalog } from '../core/kinds';
-import { parseDrawio } from '../core/parser/drawio';
-import type { AppModel } from '../core/model';
-import { drawio, memoryProject, TestEdge, TestShape } from '../testing';
+import { normaliseConfig } from '../core/config.js';
+import { compileSchema, emitContracts, emitOpenApi, emitPython, emitTypes, mayWriteOpenApi, typeName, withContractSettings } from '../core/contracts/index.js';
+import { buildModel } from '../core/build.js';
+import { Diagnostics } from '../core/diagnostics.js';
+import { builtInPlugins, Catalog, defaultCatalog } from '../core/kinds/index.js';
+import { parseDrawio } from '../core/parser/drawio.js';
+import type { AppModel } from '../core/model.js';
+import { drawio, memoryProject, TestEdge, TestShape } from '../testing.js';
 
 const catalog = withContractSettings(defaultCatalog());
 

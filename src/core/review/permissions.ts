@@ -1,5 +1,5 @@
-import type { AppModel, Grant, Resource } from '../model';
-import { isWildcardAction, isWildcardResource } from './rules/security';
+import type { AppModel, Grant, Resource } from '../model.js';
+import { isWildcardAction, isWildcardResource } from './rules/security.js';
 
 export type Risk = 'low' | 'medium' | 'high';
 

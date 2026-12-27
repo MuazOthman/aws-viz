@@ -3,15 +3,14 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { parse, parseAllDocuments } from 'yaml';
-import { buildPrComment, COMMENT_MARKER, GITHUB_COMMENT_LIMIT } from '../core/report';
-import { defaultCatalog } from '../core/kinds';
-import { changeSetFromModels } from '../core/render';
-import { drawio, memoryProject } from '../testing';
+import { buildPrComment, COMMENT_MARKER, GITHUB_COMMENT_LIMIT } from '../core/report/index.js';
+import { defaultCatalog } from '../core/kinds/index.js';
+import { changeSetFromModels } from '../core/render/index.js';
+import { drawio, memoryProject } from '../testing.js';
 
-const ROOT = path.join(__dirname, '..', '..');
+const ROOT = path.join(import.meta.dirname, '..', '..');
+const post = await import(path.join(ROOT, 'action', 'post-comment.js'));
 const text = (file: string) => fs.readFileSync(path.join(ROOT, file), 'utf-8');
-// oxlint-disable-next-line typescript/no-require-imports
-const post = require('../../action/post-comment.js');
 
 type Step = { name?: string; uses?: string; run?: string; shell?: string; env?: Record<string, string>; with?: Record<string, unknown>; if?: string };
 type Job = { steps: Step[]; permissions?: Record<string, string>; if?: string };

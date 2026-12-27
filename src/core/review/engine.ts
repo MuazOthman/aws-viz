@@ -1,10 +1,10 @@
-import type { Config } from '../config';
-import { createContext } from '../context';
-import { Diagnostics } from '../diagnostics';
-import type { Catalog, ReviewRule } from '../kinds/registry';
-import type { AppModel, Connection, Diagnostic, Resource, ShapeRef } from '../model';
-import { BUILT_IN_RULES } from './codes';
-import { extendContext, ReviewArea } from './context';
+import type { Config } from '../config.js';
+import { createContext } from '../context.js';
+import { Diagnostics } from '../diagnostics.js';
+import type { Catalog, ReviewRule } from '../kinds/registry.js';
+import type { AppModel, Connection, Diagnostic, Resource, ShapeRef } from '../model.js';
+import { BUILT_IN_RULES } from './codes.js';
+import { extendContext, ReviewArea } from './context.js';
 
 export interface ReviewInput {
   model: AppModel;

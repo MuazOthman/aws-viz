@@ -1,6 +1,6 @@
-import type { AppModel } from '../core/model';
-import { escapeMarkdown, formatPermissionDiff, permissionDiff, permissionDiffMarkdown, riskOf } from '../core/review';
-import { drawio, memoryProject, TestPage } from '../testing';
+import type { AppModel } from '../core/model.js';
+import { escapeMarkdown, formatPermissionDiff, permissionDiff, permissionDiffMarkdown, riskOf } from '../core/review/index.js';
+import { drawio, memoryProject, TestPage } from '../testing.js';
 
 const model = (page: TestPage): AppModel => memoryProject({ 'app.drawio': drawio(page) }).plan().model;
 

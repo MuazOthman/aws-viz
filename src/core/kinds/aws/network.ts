@@ -1,7 +1,7 @@
-import { Connection, Container, Resource } from '../../model';
-import { uniq } from '../../util';
-import { defineConnection, defineKind, EmitContext, ModelContext, Plugin } from '../registry';
-import { FUNCTION, grant, setEnv, tagsOf } from './helpers';
+import { Connection, Container, Resource } from '../../model.js';
+import { uniq } from '../../util.js';
+import { defineConnection, defineKind, EmitContext, ModelContext, Plugin } from '../registry.js';
+import { FUNCTION, grant, setEnv, tagsOf } from './helpers.js';
 
 export const VPC = 'aws.vpc';
 export const SUBNET = 'aws.vpc.subnet';

@@ -8,21 +8,21 @@
  *
  * Only reads the model. Permissions come from `Connection.grants`, as in every output.
  */
-import type { Config } from '../../config';
-import { createContext, createEmitContext } from '../../context';
-import { Diagnostics } from '../../diagnostics';
-import type { Catalog, KindDefinition, ModelContext } from '../../kinds/registry';
-import type { CodeArtifact } from '../../languages/types';
-import { TemplateBuilder } from '../template';
+import type { Config } from '../../config.js';
+import { createContext, createEmitContext } from '../../context.js';
+import { Diagnostics } from '../../diagnostics.js';
+import type { Catalog, KindDefinition, ModelContext } from '../../kinds/registry.js';
+import type { CodeArtifact } from '../../languages/types.js';
+import { TemplateBuilder } from '../template.js';
 import {
   BUCKET, BUS, CLIENT, DEFAULT_MEMORY, ENDPOINT, FUNCTION, QUEUE, SCHEDULE, TABLE, TOPIC,
   eventKey, eventPattern, languageOf, runtimeOf, timeoutOf, words,
-} from '../../kinds/aws/helpers';
-import { combineFilters, isWebSocket } from '../../kinds/aws/serverless';
-import { parseHttpRoute } from '../../labels';
-import { AppModel, Connection, Resource } from '../../model';
-import { cleanString } from '../../names';
-import { isPlainObject, shortHash, stableStringify } from '../../util';
+} from '../../kinds/aws/helpers.js';
+import { combineFilters, isWebSocket } from '../../kinds/aws/serverless.js';
+import { parseHttpRoute } from '../../labels.js';
+import { AppModel, Connection, Resource } from '../../model.js';
+import { cleanString } from '../../names.js';
+import { isPlainObject, shortHash, stableStringify } from '../../util.js';
 
 /** A string in `Fn::Sub` form: `${Orders.Arn}/index/*`. */
 export type Sub = string;

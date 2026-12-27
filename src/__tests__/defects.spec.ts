@@ -4,10 +4,10 @@
  */
 import * as fs from 'fs';
 import * as path from 'path';
-import { compressDrawio, drawio, memoryProject, TestPage } from '../testing';
-import { readYaml } from '../core/yaml/cfn';
-import { getAt } from '../core/util';
-import type { Plan } from '../core/plan';
+import { compressDrawio, drawio, memoryProject, TestPage } from '../testing.js';
+import { readYaml } from '../core/yaml/cfn.js';
+import { getAt } from '../core/util.js';
+import type { Plan } from '../core/plan.js';
 
 const generate = (page: TestPage | TestPage[], config?: unknown) => {
   const project = memoryProject({ 'app.drawio': drawio(page) }, config);
@@ -363,7 +363,7 @@ describe('generated code', () => {
 });
 
 describe('samples', () => {
-  const dir = path.join(__dirname, '..', '..', 'Sample Files');
+  const dir = path.join(import.meta.dirname, '..', '..', 'Sample Files');
   const samples = fs.readdirSync(dir).filter((f) => /\.(drawio|xml)$/.test(f));
   test.each(samples)('%s: every shape and arrow is used or reported, and a second run changes nothing', (file) => {
     const project = memoryProject({ [file]: fs.readFileSync(path.join(dir, file), 'utf-8') }, undefined, undefined, file);

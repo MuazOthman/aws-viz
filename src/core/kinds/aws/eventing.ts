@@ -1,9 +1,9 @@
-import { Connection, Resource } from '../../model';
-import { deepEqual } from '../../util';
-import { ConnectionRule, defineConnection, defineKind, EmitContext, ModelContext, Plugin } from '../registry';
-import { BUCKET, BUS, FUNCTION, QUEUE, SCHEDULE, TOPIC, eventPattern, grant, namedQueue, tagsOf, words } from './helpers';
-import { KINESIS_READ } from './kinesis';
-import { PIPE, STREAM, WORKFLOW, Statement, busRuleId, emitServiceRole, externalOf, grantsOf, pairId, problem, pushPolicyStatement, s3DeliveryStatement, servicePrincipalStatement, statementOf } from './common';
+import { Connection, Resource } from '../../model.js';
+import { deepEqual } from '../../util.js';
+import { ConnectionRule, defineConnection, defineKind, EmitContext, ModelContext, Plugin } from '../registry.js';
+import { BUCKET, BUS, FUNCTION, QUEUE, SCHEDULE, TOPIC, eventPattern, grant, namedQueue, tagsOf, words } from './helpers.js';
+import { KINESIS_READ } from './kinesis.js';
+import { PIPE, STREAM, WORKFLOW, Statement, busRuleId, emitServiceRole, externalOf, grantsOf, pairId, problem, pushPolicyStatement, s3DeliveryStatement, servicePrincipalStatement, statementOf } from './common.js';
 
 // ============================================================================================
 // EventBridge rules to more targets, S3 notifications to queues and topics, Scheduler and Pipes (E-17)

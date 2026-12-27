@@ -1,13 +1,13 @@
-import { Connection, Resource } from '../../model';
-import { cleanString } from '../../names';
-import { parseHttpRoute } from '../../labels';
-import { clone, isPlainObject, shortHash } from '../../util';
-import { busRuleId, s3DeliveryStatement } from './common';
-import { ConnectionRule, defineConnection, defineKind, EmitContext, KindDefinition, ModelContext, Plugin } from '../registry';
+import { Connection, Resource } from '../../model.js';
+import { cleanString } from '../../names.js';
+import { parseHttpRoute } from '../../labels.js';
+import { clone, isPlainObject, shortHash } from '../../util.js';
+import { busRuleId, s3DeliveryStatement } from './common.js';
+import { ConnectionRule, defineConnection, defineKind, EmitContext, KindDefinition, ModelContext, Plugin } from '../registry.js';
 import {
   BUCKET, BUS, CLIENT, ENDPOINT, FUNCTION, QUEUE, SCHEDULE, TABLE, TOPIC,
   eventKey, eventPattern, grant, languageOf, namedQueue, runtimeOf, setEnv, setEvent, tagsOf, timeoutOf, words,
-} from './helpers';
+} from './helpers.js';
 
 /** The date runtime retirement is judged against. Fixed per release so the same input gives the same output. */
 export const RUNTIME_REFERENCE_DATE = '2026-12-24';

@@ -9,8 +9,7 @@
   },
   "ignorePatterns": [
     "node_modules",
-    "dist",
-    "scripts"
+    "dist"
   ],
   "rules": {
     "typescript/no-explicit-any": "error",
@@ -43,7 +42,30 @@
     "typescript/no-wrapper-object-types": "error",
     "typescript/prefer-as-const": "error",
     "typescript/prefer-namespace-keyword": "error",
-    "typescript/triple-slash-reference": "error"
+    "typescript/triple-slash-reference": "error",
+    "no-restricted-globals": [
+      "error",
+      {
+        "name": "require",
+        "message": "ES modules do not have this, and TypeScript does not report it. Use import, import.meta.dirname or createRequire."
+      },
+      {
+        "name": "module",
+        "message": "ES modules do not have this, and TypeScript does not report it. Use import, import.meta.dirname or createRequire."
+      },
+      {
+        "name": "exports",
+        "message": "ES modules do not have this, and TypeScript does not report it. Use import, import.meta.dirname or createRequire."
+      },
+      {
+        "name": "__dirname",
+        "message": "ES modules do not have this, and TypeScript does not report it. Use import, import.meta.dirname or createRequire."
+      },
+      {
+        "name": "__filename",
+        "message": "ES modules do not have this, and TypeScript does not report it. Use import, import.meta.dirname or createRequire."
+      }
+    ]
   },
   "overrides": [
     {
@@ -175,9 +197,26 @@
           "error",
           "process",
           "Buffer",
-          "__dirname",
-          "__filename",
-          "require"
+          {
+            "name": "require",
+            "message": "ES modules do not have this, and TypeScript does not report it. Use import, import.meta.dirname or createRequire."
+          },
+          {
+            "name": "module",
+            "message": "ES modules do not have this, and TypeScript does not report it. Use import, import.meta.dirname or createRequire."
+          },
+          {
+            "name": "exports",
+            "message": "ES modules do not have this, and TypeScript does not report it. Use import, import.meta.dirname or createRequire."
+          },
+          {
+            "name": "__dirname",
+            "message": "ES modules do not have this, and TypeScript does not report it. Use import, import.meta.dirname or createRequire."
+          },
+          {
+            "name": "__filename",
+            "message": "ES modules do not have this, and TypeScript does not report it. Use import, import.meta.dirname or createRequire."
+          }
         ]
       }
     },

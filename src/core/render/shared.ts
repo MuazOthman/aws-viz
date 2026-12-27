@@ -1,11 +1,11 @@
 /** Helpers shared by the SVG, Mermaid and HTML renderers. Pure: text and data in, text out. */
-import { Diagnostics } from '../diagnostics';
-import { DeployedPair, diffModels } from '../diff';
-import { kindWord } from '../format';
-import type { Catalog } from '../kinds/registry';
-import type { AppModel, ChangeSet, Rect, Resource, ResourceChange, ResourceOp, ShapeRef } from '../model';
-import { parseDrawio } from '../parser/drawio';
-import { compareStrings } from '../util';
+import { Diagnostics } from '../diagnostics.js';
+import { DeployedPair, diffModels } from '../diff.js';
+import { kindWord } from '../format.js';
+import type { Catalog } from '../kinds/registry.js';
+import type { AppModel, ChangeSet, Rect, Resource, ResourceChange, ResourceOp, ShapeRef } from '../model.js';
+import { parseDrawio } from '../parser/drawio.js';
+import { compareStrings } from '../util.js';
 
 /** Characters XML 1.0 does not allow at all, even as character references, and lone surrogates. */
 const FORBIDDEN = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\uFFFE\uFFFF\uD800-\uDFFF]/gu;

@@ -1,5 +1,5 @@
-import { drawio, memoryProject } from '../testing';
-import { readYaml } from '../core/yaml/cfn';
+import { drawio, memoryProject } from '../testing.js';
+import { readYaml } from '../core/yaml/cfn.js';
 
 const diagram = drawio({
   shapes: [{ id: 'q', type: 'queue', label: 'Jobs', props: { dlq: 'true' } }, { id: 'f', type: 'function', label: 'Worker', props: { 'alarm.errors': '5', 'alarm.throttles': 'off' } }],

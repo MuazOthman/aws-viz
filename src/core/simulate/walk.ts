@@ -1,16 +1,16 @@
-import { hookError } from '../kinds/hooks';
-import { normaliseConfig } from '../config';
-import { createContext } from '../context';
-import { Diagnostics } from '../diagnostics';
-import type { Catalog, ModelContext } from '../kinds/registry';
-import { BUCKET, BUS, CLIENT, ENDPOINT, FUNCTION, QUEUE, SCHEDULE, TABLE, TOPIC } from '../kinds/aws/helpers';
-import { parseHttpRoute } from '../labels';
-import { AppModel, Connection, Resource } from '../model';
-import { kindWord } from '../format';
-import { clone, isPlainObject } from '../util';
-import { createGraph, dlqOf, documented, Graph, maxReceivesOf, namedDlq, q, retentionOf, sourced } from './graph';
-import { DISCLAIMER } from './limits';
-import { matchEventPattern, matchHttpRoute, matchS3Event, matchS3Key, matchSnsFilter, messageAttributes } from './match';
+import { hookError } from '../kinds/hooks.js';
+import { normaliseConfig } from '../config.js';
+import { createContext } from '../context.js';
+import { Diagnostics } from '../diagnostics.js';
+import type { Catalog, ModelContext } from '../kinds/registry.js';
+import { BUCKET, BUS, CLIENT, ENDPOINT, FUNCTION, QUEUE, SCHEDULE, TABLE, TOPIC } from '../kinds/aws/helpers.js';
+import { parseHttpRoute } from '../labels.js';
+import { AppModel, Connection, Resource } from '../model.js';
+import { kindWord } from '../format.js';
+import { clone, isPlainObject } from '../util.js';
+import { createGraph, dlqOf, documented, Graph, maxReceivesOf, namedDlq, q, retentionOf, sourced } from './graph.js';
+import { DISCLAIMER } from './limits.js';
+import { matchEventPattern, matchHttpRoute, matchS3Event, matchS3Key, matchSnsFilter, messageAttributes } from './match.js';
 
 export type Outcome = 'delivered' | 'filtered-out' | 'not-triggered';
 

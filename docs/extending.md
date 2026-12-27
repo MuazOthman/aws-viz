@@ -4,7 +4,7 @@ A plugin can add AWS services, infrastructure-as-code frameworks and programming
 object, usually an npm package, and needs no change to aws-viz:
 
 ```js
-module.exports = {
+export default {
   name: 'aws-viz-plugin-mine',
   kinds: [],       // AWS services and constructs
   rules: [],       // arrows between them
@@ -15,7 +15,10 @@ module.exports = {
 ```
 
 Name it in `plugins` in `aws-viz.config.json`: the name of an installed package, or a file of the project
-such as `"./plugins/mine.js"`.
+such as `"./plugins/mine.mjs"`.
+
+A plugin can be an ES module with a default export, as here, or CommonJS with `module.exports`. Give a single
+file the ending `.mjs` or `.cjs`; a package can say `"type": "module"` in its `package.json`.
 
 ## Loading plugins
 
@@ -32,7 +35,7 @@ Plugins run code, with the permissions of whoever runs aws-viz. So they are load
 To host a playground with your plugins in it, build it with them. They must not need Node.js:
 
 ```bash
-node playground/build.mjs --plugin ./plugins/mine.js --plugin aws-viz-plugin-other
+node playground/build.mjs --plugin ./plugins/mine.mjs --plugin aws-viz-plugin-other
 ```
 
 ## How the parts fit

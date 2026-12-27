@@ -1,12 +1,12 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { formatDiagnostics } from '../../core/diagnostics';
-import { checkSwitch, SwitchReport } from '../../core/emit/cdk';
-import { parseTemplateText } from '../../core/import';
-import { isPlainObject } from '../../core/util';
-import { AwsCliError, awsCli, CommandRunner, getStackTemplate } from '../../node/aws';
-import { CONFIG_FILE_NAME, loadConfig, planProject, ProjectError, resolveInside } from '../../node/project';
-import { Command, CommandContext, EXIT } from '../command';
+import { formatDiagnostics } from '../../core/diagnostics.js';
+import { checkSwitch, SwitchReport } from '../../core/emit/cdk/index.js';
+import { parseTemplateText } from '../../core/import/index.js';
+import { isPlainObject } from '../../core/util.js';
+import { AwsCliError, awsCli, CommandRunner, getStackTemplate } from '../../node/aws.js';
+import { CONFIG_FILE_NAME, loadConfig, planProject, ProjectError, resolveInside } from '../../node/project.js';
+import { Command, CommandContext, EXIT } from '../command.js';
 
 const text = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined);
 

@@ -3,13 +3,13 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { XMLValidator } from 'fast-xml-parser';
-import { formatPatterns, getPattern, listPatterns, Pattern, PATTERNS } from '../core/patterns';
-import { isEmptyPlan } from '../core/plan';
-import { parseStyle } from '../core/parser/drawio';
-import { defaultCatalog } from '../core/kinds';
-import { memoryProject } from '../testing';
+import { formatPatterns, getPattern, listPatterns, Pattern, PATTERNS } from '../core/patterns/index.js';
+import { isEmptyPlan } from '../core/plan.js';
+import { parseStyle } from '../core/parser/drawio.js';
+import { defaultCatalog } from '../core/kinds/index.js';
+import { memoryProject } from '../testing.js';
 
-const FOLDER = path.join(__dirname, '..', '..', 'Sample Files', 'patterns');
+const FOLDER = path.join(import.meta.dirname, '..', '..', 'Sample Files', 'patterns');
 const hasCfnLint = spawnSync('cfn-lint', ['--version'], { encoding: 'utf-8' }).status === 0;
 const lintIt = hasCfnLint ? it : it.skip;
 

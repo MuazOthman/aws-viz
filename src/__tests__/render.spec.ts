@@ -1,7 +1,7 @@
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
-import type { AppModel, ChangeSet, ResourceChange, ResourceOp } from '../core/model';
-import { changeSetFromModels, listPages, mermaidText, pageOrder, measureSvg, renderHtmlReport, renderMermaid, renderSvg, REPORT_CSP } from '../core/render';
-import { drawio, memoryProject, TestEdge, TestPage, TestShape } from '../testing';
+import type { AppModel, ChangeSet, ResourceChange, ResourceOp } from '../core/model.js';
+import { changeSetFromModels, listPages, mermaidText, pageOrder, measureSvg, renderHtmlReport, renderMermaid, renderSvg, REPORT_CSP } from '../core/render/index.js';
+import { drawio, memoryProject, TestEdge, TestPage, TestShape } from '../testing.js';
 
 const HOSTILE = ['<script>alert(1)</script>', '" onload="x', `'><img src=x onerror=alert(1)>`, ']]> &amp; &#x3c;b&#x3e; </text></svg>', '"] --> X\nclick A href "javascript:alert(1)"', '`**md**` | pipe #quot; %%{init: {}}%% $$x$$', 'a\u0000b\u000bc\ud800d'];
 

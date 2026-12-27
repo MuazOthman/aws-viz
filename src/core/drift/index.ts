@@ -1,16 +1,16 @@
-import { importTemplate } from '../import/template';
-import type { ImportResult } from '../import/types';
-import type { Catalog } from '../kinds/registry';
-import { allGenerated, LOCK_FILE_NAME } from '../lock';
-import { isSetList } from '../merge';
-import type { DiagramEdit, ShapeRef } from '../model';
-import type { Plan } from '../plan';
-import { compareStrings, deepEqual, getAt, isPlainObject, pathOf, sha256, stableStringify } from '../util';
-import { readYaml } from '../yaml/cfn';
-import type { AcceptedDrift } from './accept';
+import { importTemplate } from '../import/template.js';
+import type { ImportResult } from '../import/types.js';
+import type { Catalog } from '../kinds/registry.js';
+import { allGenerated, LOCK_FILE_NAME } from '../lock.js';
+import { isSetList } from '../merge.js';
+import type { DiagramEdit, ShapeRef } from '../model.js';
+import type { Plan } from '../plan.js';
+import { compareStrings, deepEqual, getAt, isPlainObject, pathOf, sha256, stableStringify } from '../util.js';
+import { readYaml } from '../yaml/cfn.js';
+import type { AcceptedDrift } from './accept.js';
 
-export * from './accept';
-export { DRIFT_WORKFLOW } from './workflow';
+export * from './accept.js';
+export { DRIFT_WORKFLOW } from './workflow.js';
 
 // ---------------------------------------------------------------------------------------------
 // What is deployed. Filled in by src/node/aws.ts; plain data, so tests can build it by hand.

@@ -1,8 +1,8 @@
 /** One self-contained HTML page that shows a plan: the picture before and after, and the tables behind it. */
-import type { Catalog } from '../kinds/registry';
-import type { AppModel, ChangeSet, Grant, Rect } from '../model';
-import { escapeText, escapeXml, PageRef } from './shared';
-import { measureSvg, renderSvg, RenderOptions } from './svg';
+import type { Catalog } from '../kinds/registry.js';
+import type { AppModel, ChangeSet, Grant, Rect } from '../model.js';
+import { escapeText, escapeXml, PageRef } from './shared.js';
+import { measureSvg, renderSvg, RenderOptions } from './svg.js';
 
 export interface HtmlReportInput {
   title?: string;

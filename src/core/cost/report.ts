@@ -1,6 +1,6 @@
 /** Text, Markdown and diagram labels for a cost estimate. Pure: data in, text out. */
-import { compareStrings } from '../util';
-import type { CostEstimate, CostRow } from './estimate';
+import { compareStrings } from '../util.js';
+import type { CostEstimate, CostRow } from './estimate.js';
 
 function thousands(n: number): string {
   return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');

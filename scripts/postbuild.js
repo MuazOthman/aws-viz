@@ -1,5 +1,5 @@
 // Makes the CLI entry point executable after a build.
-const fs = require('fs');
-const path = require('path');
-const main = path.join(__dirname, '..', 'dist', 'cli', 'main.js');
+import fs from 'fs';
+import path from 'path';
+const main = path.join(import.meta.dirname, '..', 'dist', 'cli', 'bin.js');
 if (fs.existsSync(main)) fs.chmodSync(main, 0o755);

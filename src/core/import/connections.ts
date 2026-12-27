@@ -1,10 +1,10 @@
-import { BUCKET, BUS, CLIENT, ENDPOINT, FUNCTION, QUEUE, SCHEDULE, TABLE, TOPIC } from '../kinds/aws/helpers';
-import { hookError } from '../kinds/hooks';
-import { parseHttpRoute } from '../labels';
-import { cleanString, toLogicalId } from '../names';
-import { compareStrings, deepEqual, isPlainObject } from '../util';
-import { asList, ImportState, LabelParts, labelText, labelValue, pointer, referencesIn, subText } from './state';
-import { Evidence, ImportedConnection, ImportedResource, RawResource } from './types';
+import { BUCKET, BUS, CLIENT, ENDPOINT, FUNCTION, QUEUE, SCHEDULE, TABLE, TOPIC } from '../kinds/aws/helpers.js';
+import { hookError } from '../kinds/hooks.js';
+import { parseHttpRoute } from '../labels.js';
+import { cleanString, toLogicalId } from '../names.js';
+import { compareStrings, deepEqual, isPlainObject } from '../util.js';
+import { asList, ImportState, LabelParts, labelText, labelValue, pointer, referencesIn, subText } from './state.js';
+import { Evidence, ImportedConnection, ImportedResource, RawResource } from './types.js';
 
 const LOGICAL_ID = /^[A-Za-z][A-Za-z0-9]*$/;
 

@@ -1,9 +1,9 @@
-import { countBySeverity, formatDiagnostic, sortDiagnostics } from '../diagnostics';
-import type { Catalog } from '../kinds/registry';
-import type { Diagnostic, Severity } from '../model';
-import { AREA_TITLES, AREAS } from './codes';
-import type { ReviewArea } from './context';
-import { rulesFor } from './engine';
+import { countBySeverity, formatDiagnostic, sortDiagnostics } from '../diagnostics.js';
+import type { Catalog } from '../kinds/registry.js';
+import type { Diagnostic, Severity } from '../model.js';
+import { AREA_TITLES, AREAS } from './codes.js';
+import type { ReviewArea } from './context.js';
+import { rulesFor } from './engine.js';
 
 export interface ReviewGroup {
   area: ReviewArea | 'other';

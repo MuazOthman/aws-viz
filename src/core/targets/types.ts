@@ -2,11 +2,11 @@
  * What aws-viz needs to know about an infrastructure-as-code framework to write a project for it.
  * SAM, CDK and Terraform are defined this way too; a plugin adds others with `targets`.
  */
-import type { Blueprint } from '../emit/cdk/blueprint';
-import type { Template } from '../emit/template';
-import type { ModelContext } from '../kinds/registry';
-import type { CodeArtifact, LanguageDefinition } from '../languages/types';
-import type { Connection, Resource } from '../model';
+import type { Blueprint } from '../emit/cdk/blueprint.js';
+import type { Template } from '../emit/template.js';
+import type { ModelContext } from '../kinds/registry.js';
+import type { CodeArtifact, LanguageDefinition } from '../languages/types.js';
+import type { Connection, Resource } from '../model.js';
 
 /** What a target can look at. A target only reads; it returns file contents and writes nothing. */
 export interface TargetContext extends ModelContext {

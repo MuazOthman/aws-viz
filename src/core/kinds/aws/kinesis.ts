@@ -1,7 +1,7 @@
-import { Resource } from '../../model';
-import { ConnectionRule, defineConnection, defineKind, Plugin } from '../registry';
-import { BUCKET, FUNCTION, eventKey, grant, namedQueue, setEnv, setEvent, tagsOf } from './helpers';
-import { FIREHOSE, STREAM, emitServiceRole, externalOf, grantsOf, problem, statementOf } from './common';
+import { Resource } from '../../model.js';
+import { ConnectionRule, defineConnection, defineKind, Plugin } from '../registry.js';
+import { BUCKET, FUNCTION, eventKey, grant, namedQueue, setEnv, setEvent, tagsOf } from './helpers.js';
+import { FIREHOSE, STREAM, emitServiceRole, externalOf, grantsOf, problem, statementOf } from './common.js';
 
 // ============================================================================================
 // Kinesis Data Streams and Data Firehose (E-14)

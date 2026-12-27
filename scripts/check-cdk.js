@@ -17,13 +17,15 @@
  * Packages are installed once into a scratch folder (AWS_VIZ_CHECK_DIR, default: <tmp>/aws-viz-check).
  * Nothing is installed into or written to this repository.
  */
-'use strict';
-const cp = require('child_process');
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
+import { createRequire } from 'module';
+import cp from 'child_process';
+import fs, { realpathSync } from 'fs';
+import os from 'os';
+import path from 'path';
 
-const ROOT = path.resolve(__dirname, '..');
+const require = createRequire(import.meta.url);
+
+const ROOT = path.resolve(import.meta.dirname, '..');
 const SCRATCH = path.resolve(process.env.AWS_VIZ_CHECK_DIR || path.join(os.tmpdir(), 'aws-viz-check'));
 const SHARED = path.join(SCRATCH, 'cdk-check', 'shared');
 
@@ -145,7 +147,7 @@ function samTransform(template) {
 function loadEngine(scratch = SCRATCH) {
   fs.mkdirSync(scratch, { recursive: true });
   const esbuild = require(path.join(ROOT, 'node_modules', 'esbuild'));
-  const outfile = path.join(scratch, 'engine.js');
+  const outfile = path.join(scratch, 'engine.cjs');
   esbuild.buildSync({
     stdin: {
       contents: [
@@ -496,5 +498,5 @@ function main() {
   process.exitCode = failed ? 1 : 0;
 }
 
-module.exports = { EVERYTHING, EXTRA, loadEngine, diagrams, run, SCRATCH, ROOT };
-if (require.main === module) main();
+export { EVERYTHING, EXTRA, loadEngine, diagrams, run, SCRATCH, ROOT };
+if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) main();

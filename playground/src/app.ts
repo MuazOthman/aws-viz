@@ -7,9 +7,9 @@ import type { Plugin } from 'aws-viz-engine';
 import examples from 'aws-viz-examples';
 import builtInPlugins from 'aws-viz-plugins';
 import { deflateRaw } from 'pako';
-import { analyse, Analysis, drawPage, Finding, readConfig } from './analyse';
-import { checkPlugin, loadPluginText } from './plugins';
-import { createZip } from './zip';
+import { analyse, Analysis, drawPage, Finding, readConfig } from './analyse.js';
+import { checkPlugin, loadPluginText } from './plugins.js';
+import { createZip } from './zip.js';
 
 const byId = <T extends HTMLElement>(id: string): T => {
   const node = document.getElementById(id);

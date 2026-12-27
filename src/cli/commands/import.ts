@@ -1,11 +1,11 @@
 import * as fs from 'fs';
-import { formatDiagnostics } from '../../core/diagnostics';
-import { IMPORT_CODES, importToPages, importTemplate, ImportResult, parseTemplateText, updateDiagram, writeDrawio } from '../../core/import';
-import { importTerraformState } from '../../core/import/terraform-state';
-import { defaultCatalog } from '../../core/kinds';
-import { AwsCliError, CommandRunner, getStackTemplate, IMPORT_POLICY } from '../../node/aws';
-import { loadConfig, loadPlugins, ProjectError, readProjectFile, resolveInside } from '../../node/project';
-import { Command, CommandContext, EXIT } from '../command';
+import { formatDiagnostics } from '../../core/diagnostics.js';
+import { IMPORT_CODES, importToPages, importTemplate, ImportResult, parseTemplateText, updateDiagram, writeDrawio } from '../../core/import/index.js';
+import { importTerraformState } from '../../core/import/terraform-state.js';
+import { defaultCatalog } from '../../core/kinds/index.js';
+import { AwsCliError, CommandRunner, getStackTemplate, IMPORT_POLICY } from '../../node/aws.js';
+import { loadConfig, loadPlugins, ProjectError, readProjectFile, resolveInside } from '../../node/project.js';
+import { Command, CommandContext, EXIT } from '../command.js';
 
 export const DEFAULT_IMPORT_OUTPUT = 'architecture.drawio';
 

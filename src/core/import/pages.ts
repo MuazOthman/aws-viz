@@ -1,9 +1,9 @@
-import type { Catalog } from '../kinds/registry';
-import { BUCKET, BUS, CLIENT, ENDPOINT, FUNCTION, QUEUE, SCHEDULE, TABLE, TOPIC } from '../kinds/aws/helpers';
-import { compareStrings, shortHash } from '../util';
-import { cellId, DrawioEdge, DrawioPage, DrawioShape, EDGE_STYLE, GENERIC_STYLE, LIKELY_EDGE_STYLE, styleForKind } from './drawio-writer';
-import { layout, LayoutOptions } from './layout';
-import { GENERIC_KIND, ImportedConnection, ImportedResource, ImportResult } from './types';
+import type { Catalog } from '../kinds/registry.js';
+import { BUCKET, BUS, CLIENT, ENDPOINT, FUNCTION, QUEUE, SCHEDULE, TABLE, TOPIC } from '../kinds/aws/helpers.js';
+import { compareStrings, shortHash } from '../util.js';
+import { cellId, DrawioEdge, DrawioPage, DrawioShape, EDGE_STYLE, GENERIC_STYLE, LIKELY_EDGE_STYLE, styleForKind } from './drawio-writer.js';
+import { layout, LayoutOptions } from './layout.js';
+import { GENERIC_KIND, ImportedConnection, ImportedResource, ImportResult } from './types.js';
 
 /** Where a kind likes to sit, left to right, when the arrows leave a choice. */
 const RANK: Record<string, number> = { [CLIENT]: 0, [ENDPOINT]: 1, [SCHEDULE]: 1, [BUS]: 2, [TOPIC]: 2, [QUEUE]: 3, [BUCKET]: 3, [FUNCTION]: 4, [TABLE]: 6, [GENERIC_KIND]: 7 };

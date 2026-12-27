@@ -1,17 +1,17 @@
-import { buildModel } from '../build';
-import { normaliseConfig } from '../config';
-import { applyDiagramEdits } from '../diagram-edit';
-import { Diagnostics } from '../diagnostics';
-import type { Catalog } from '../kinds/registry';
-import { CLIENT } from '../kinds/aws/helpers';
-import type { Diagnostic, DiagramEdit, Rect, Resource } from '../model';
-import { normaliseLabel } from '../names';
-import { parseDrawio } from '../parser/drawio';
-import { compareStrings } from '../util';
-import { edgeXml, escapeAttribute, shapeXml } from './drawio-writer';
-import { drawioEdge, drawioShape, GENERIC_SIZE, shapeCellId, SHAPE_SIZE } from './pages';
-import { importTemplate } from './template';
-import { GENERIC_KIND, ImportedResource, ImportResult } from './types';
+import { buildModel } from '../build.js';
+import { normaliseConfig } from '../config.js';
+import { applyDiagramEdits } from '../diagram-edit.js';
+import { Diagnostics } from '../diagnostics.js';
+import type { Catalog } from '../kinds/registry.js';
+import { CLIENT } from '../kinds/aws/helpers.js';
+import type { Diagnostic, DiagramEdit, Rect, Resource } from '../model.js';
+import { normaliseLabel } from '../names.js';
+import { parseDrawio } from '../parser/drawio.js';
+import { compareStrings } from '../util.js';
+import { edgeXml, escapeAttribute, shapeXml } from './drawio-writer.js';
+import { drawioEdge, drawioShape, GENERIC_SIZE, shapeCellId, SHAPE_SIZE } from './pages.js';
+import { importTemplate } from './template.js';
+import { GENERIC_KIND, ImportedResource, ImportResult } from './types.js';
 
 /** Set on shapes that no longer match anything in the template. They are marked, never deleted. */
 export const UNMATCHED_PROPERTY = 'aws-viz.unmatched';

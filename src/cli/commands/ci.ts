@@ -1,17 +1,17 @@
 import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
-import * as cost from '../../core/cost';
-import { diffModels, formatModelDiff } from '../../core/diff';
-import type { Catalog } from '../../core/kinds';
-import type { AppModel, Diagnostic } from '../../core/model';
-import { changeSetFromModels, pageOrder, renderHtmlReport } from '../../core/render';
-import type { HtmlReportInput } from '../../core/render';
-import { annotations, buildPrComment, decideCheck, DEFAULT_APPROVAL_LABEL, DEFAULT_FAIL_ON, FAIL_ON, formatAnnotations, logLine, parseFailOn, safeUrl, splitFindings, summarise } from '../../core/report';
-import { review } from '../../core/review';
-import { projectAtCommit } from '../../node/base';
-import { loadCatalog, loadConfig, planProject, ProjectError, readDiagram, resolveInside } from '../../node/project';
-import { Command, EXIT, list } from '../command';
+import * as cost from '../../core/cost/index.js';
+import { diffModels, formatModelDiff } from '../../core/diff.js';
+import type { Catalog } from '../../core/kinds/index.js';
+import type { AppModel, Diagnostic } from '../../core/model.js';
+import { changeSetFromModels, pageOrder, renderHtmlReport } from '../../core/render/index.js';
+import type { HtmlReportInput } from '../../core/render/index.js';
+import { annotations, buildPrComment, decideCheck, DEFAULT_APPROVAL_LABEL, DEFAULT_FAIL_ON, FAIL_ON, formatAnnotations, logLine, parseFailOn, safeUrl, splitFindings, summarise } from '../../core/report/index.js';
+import { review } from '../../core/review/index.js';
+import { projectAtCommit } from '../../node/base.js';
+import { loadCatalog, loadConfig, planProject, ProjectError, readDiagram, resolveInside } from '../../node/project.js';
+import { Command, EXIT, list } from '../command.js';
 
 const DEFAULT_OUT = '.aws-viz-report';
 /** The files this command writes, and the only ones. */

@@ -2,19 +2,19 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import * as pako from 'pako';
-import { buildModel } from '../core/build';
-import { normaliseConfig } from '../core/config';
-import { Diagnostics } from '../core/diagnostics';
-import { defaultCatalog } from '../core/kinds';
-import { buildShapeLibrary, drawioFile, DrawEdge, DrawShape, entryXml, LibraryEntry, shapeLibraryEntries, styleForKind } from '../core/library';
-import type { AppModel, Diagnostic } from '../core/model';
-import { parseDrawio, parseStyle } from '../core/parser/drawio';
-import { validateSettings } from '../core/settings';
+import { buildModel } from '../core/build.js';
+import { normaliseConfig } from '../core/config.js';
+import { Diagnostics } from '../core/diagnostics.js';
+import { defaultCatalog } from '../core/kinds/index.js';
+import { buildShapeLibrary, drawioFile, DrawEdge, DrawShape, entryXml, LibraryEntry, shapeLibraryEntries, styleForKind } from '../core/library/index.js';
+import type { AppModel, Diagnostic } from '../core/model.js';
+import { parseDrawio, parseStyle } from '../core/parser/drawio.js';
+import { validateSettings } from '../core/settings.js';
 
 const catalog = defaultCatalog();
 const entries = shapeLibraryEntries(catalog);
 const text = buildShapeLibrary(catalog);
-const FILE = path.join(__dirname, '..', '..', 'shape-library', 'aws-viz.xml');
+const FILE = path.join(import.meta.dirname, '..', '..', 'shape-library', 'aws-viz.xml');
 
 /** Reads the file the way draw.io does: the text of the element is JSON. */
 function readLibrary(xml: string): Array<{ xml: string; w: number; h: number; title: string; aspect: string }> {
@@ -112,7 +112,7 @@ describe('the draw.io shape library', () => {
       expect(catalog.recognise(parseStyle(entry.shapes[0].style))).toEqual({ kind: kind.kind });
     }
     // The styles of the original kinds are the ones the sample diagrams use.
-    const sample = fs.readFileSync(path.join(__dirname, '..', '..', 'Sample Files', 's3-lambda.drawio'), 'utf-8');
+    const sample = fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'Sample Files', 's3-lambda.drawio'), 'utf-8');
     for (const kind of ['aws.lambda.function', 'aws.s3.bucket']) expect(sample).toContain(`style="${styleForKind(catalog.kind(kind)!)}"`);
   });
 

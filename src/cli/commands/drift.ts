@@ -1,12 +1,12 @@
 import * as fs from 'fs';
-import { applyDiagramEdits } from '../../core/diagram-edit';
-import { formatDiagnostics } from '../../core/diagnostics';
-import { DeployedState, detectDrift, DRIFT_ACCEPTED_FILE_NAME, DRIFT_WORKFLOW, DriftReport, formatDriftReport, mergeAccepted, parseAccepted, pruneAccepted, serialiseAccepted } from '../../core/drift';
-import { parseTemplateText } from '../../core/import';
-import { defaultCatalog } from '../../core/kinds';
-import { AwsCliError, CommandRunner, readDeployedState } from '../../node/aws';
-import { loadConfig, loadPlugins, planProject, readProjectFile, resolveInside } from '../../node/project';
-import { Command, EXIT, list } from '../command';
+import { applyDiagramEdits } from '../../core/diagram-edit.js';
+import { formatDiagnostics } from '../../core/diagnostics.js';
+import { DeployedState, detectDrift, DRIFT_ACCEPTED_FILE_NAME, DRIFT_WORKFLOW, DriftReport, formatDriftReport, mergeAccepted, parseAccepted, pruneAccepted, serialiseAccepted } from '../../core/drift/index.js';
+import { parseTemplateText } from '../../core/import/index.js';
+import { defaultCatalog } from '../../core/kinds/index.js';
+import { AwsCliError, CommandRunner, readDeployedState } from '../../node/aws.js';
+import { loadConfig, loadPlugins, planProject, readProjectFile, resolveInside } from '../../node/project.js';
+import { Command, EXIT, list } from '../command.js';
 
 const text = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined);
 

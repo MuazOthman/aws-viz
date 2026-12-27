@@ -2,9 +2,9 @@
  * The `schema` and `response` settings, and where they are accepted. Until they are part of the kinds and
  * rules themselves, `withContractSettings` gives a catalog that accepts them.
  */
-import { Catalog } from '../kinds/registry';
-import { BUS, ENDPOINT, FUNCTION, QUEUE, TOPIC } from '../kinds/aws/helpers';
-import type { SettingSpec } from '../settings';
+import { Catalog } from '../kinds/registry.js';
+import { BUS, ENDPOINT, FUNCTION, QUEUE, TOPIC } from '../kinds/aws/helpers.js';
+import type { SettingSpec } from '../settings.js';
 
 export const SCHEMA_SETTING: SettingSpec = {
   type: 'string',

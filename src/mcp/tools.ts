@@ -1,20 +1,20 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { estimateCost, formatCost } from '../core/cost';
-import { CODES, countBySeverity } from '../core/diagnostics';
-import { formatChangeSet } from '../core/format';
-import { importToDrawio } from '../core/import';
-import { Catalog, defaultCatalog } from '../core/kinds';
-import { Diagnostics } from '../core/diagnostics';
-import type { ChangeSet, Diagnostic, ResourceChange } from '../core/model';
-import type { Plan } from '../core/plan';
-import { formatReview, review } from '../core/review';
-import { checkCapacity, explainArchitecture, formatCapacity, formatFailure, formatWalk, LIMITS, SimulationError, walkEvent, walkFailure, WalkInput } from '../core/simulate';
-import { isPlainObject, sha256, stableStringify } from '../core/util';
-import { readYaml } from '../core/yaml/cfn';
-import { applyPlan } from '../node/apply';
-import { CONFIG_FILE_NAME, loadConfig, planProject, ProjectCatalog, ProjectError, readProjectFile, resolveInside } from '../node/project';
-import { describeConventions, listServices } from './conventions';
+import { estimateCost, formatCost } from '../core/cost/index.js';
+import { CODES, countBySeverity } from '../core/diagnostics.js';
+import { formatChangeSet } from '../core/format.js';
+import { importToDrawio } from '../core/import/index.js';
+import { Catalog, defaultCatalog } from '../core/kinds/index.js';
+import { Diagnostics } from '../core/diagnostics.js';
+import type { ChangeSet, Diagnostic, ResourceChange } from '../core/model.js';
+import type { Plan } from '../core/plan.js';
+import { formatReview, review } from '../core/review/index.js';
+import { checkCapacity, explainArchitecture, formatCapacity, formatFailure, formatWalk, LIMITS, SimulationError, walkEvent, walkFailure, WalkInput } from '../core/simulate/index.js';
+import { isPlainObject, sha256, stableStringify } from '../core/util.js';
+import { readYaml } from '../core/yaml/cfn.js';
+import { applyPlan } from '../node/apply.js';
+import { CONFIG_FILE_NAME, loadConfig, planProject, ProjectCatalog, ProjectError, readProjectFile, resolveInside } from '../node/project.js';
+import { describeConventions, listServices } from './conventions.js';
 
 /** An error whose message is meant for the assistant: it becomes a tool result with `isError`. */
 export class ToolError extends Error {

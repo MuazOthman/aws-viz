@@ -1,10 +1,10 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { FUNCTION, languageOf } from '../../core/kinds/aws/helpers';
-import { checkCapacity, formatCapacity, formatFailure, formatWalk, SimulationError, walkEvent, walkFailure, walkToTest, WalkInput } from '../../core/simulate';
-import { isPlainObject } from '../../core/util';
-import { loadConfig, planProject, ProjectError, resolveInside } from '../../node/project';
-import { Command, CommandContext, EXIT } from '../command';
+import { FUNCTION, languageOf } from '../../core/kinds/aws/helpers.js';
+import { checkCapacity, formatCapacity, formatFailure, formatWalk, SimulationError, walkEvent, walkFailure, walkToTest, WalkInput } from '../../core/simulate/index.js';
+import { isPlainObject } from '../../core/util.js';
+import { loadConfig, planProject, ProjectError, resolveInside } from '../../node/project.js';
+import { Command, CommandContext, EXIT } from '../command.js';
 
 const HELP = `Subcommands:
   event     Follow one event through the diagram: which triggers fire, which filters match.

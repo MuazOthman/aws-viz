@@ -2,16 +2,16 @@
  * Typed event contracts. A shape or an arrow names a JSON Schema file with `schema=events/order-placed.json`;
  * every function that sends or receives that event gets the same generated type and check.
  */
-import type { Config } from '../config';
-import { normaliseConfig } from '../config';
-import { generatedDir } from '../emit/handlers';
-import type { Catalog } from '../kinds/registry';
-import { BUS, ENDPOINT, FUNCTION, languageOf, QUEUE, TOPIC } from '../kinds/aws/helpers';
-import type { AppModel, Connection, Diagnostic, Resource, ShapeRef } from '../model';
-import type { FunctionContract } from '../languages/types';
-import { compareStrings } from '../util';
-import { CONTRACT_RUNTIME } from './runtime';
-import { compileSchema, Compiled, emitTypes, quote, toDescriptor, typeName } from './schema';
+import type { Config } from '../config.js';
+import { normaliseConfig } from '../config.js';
+import { generatedDir } from '../emit/handlers.js';
+import type { Catalog } from '../kinds/registry.js';
+import { BUS, ENDPOINT, FUNCTION, languageOf, QUEUE, TOPIC } from '../kinds/aws/helpers.js';
+import type { AppModel, Connection, Diagnostic, Resource, ShapeRef } from '../model.js';
+import type { FunctionContract } from '../languages/types.js';
+import { compareStrings } from '../util.js';
+import { CONTRACT_RUNTIME } from './runtime.js';
+import { compileSchema, Compiled, emitTypes, quote, toDescriptor, typeName } from './schema.js';
 
 /** Shapes whose `schema` is the event every arrow in and out of them carries. */
 export const CHANNEL_KINDS = [QUEUE, TOPIC, BUS];

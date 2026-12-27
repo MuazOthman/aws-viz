@@ -1,4 +1,4 @@
-import { drawio } from '../testing';
+import { drawio } from '../testing.js';
 
 /** The diagram `aws-viz init` creates: a client, an HTTP route, a function and a table. */
 export const STARTER_DIAGRAM = drawio({

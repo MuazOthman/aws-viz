@@ -1,9 +1,9 @@
-import { Connection, Resource } from '../../model';
-import { parseHttpRoute } from '../../labels';
-import { shortHash } from '../../util';
-import { ConnectionRule, defineConnection, defineKind, ModelContext, Plugin } from '../registry';
-import { BUCKET, CLIENT, ENDPOINT, grant, tagsOf } from './helpers';
-import { DISTRIBUTION, externalOf, problem, pushPolicyStatement } from './common';
+import { Connection, Resource } from '../../model.js';
+import { parseHttpRoute } from '../../labels.js';
+import { shortHash } from '../../util.js';
+import { ConnectionRule, defineConnection, defineKind, ModelContext, Plugin } from '../registry.js';
+import { BUCKET, CLIENT, ENDPOINT, grant, tagsOf } from './helpers.js';
+import { DISTRIBUTION, externalOf, problem, pushPolicyStatement } from './common.js';
 
 // ============================================================================================
 // CloudFront and static sites (E-13)

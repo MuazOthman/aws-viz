@@ -1,8 +1,8 @@
-import type { Config } from '../config';
-import { Diagnostics } from '../diagnostics';
-import { AppModel, Container, Resource } from '../model';
-import { clone, isPlainObject } from '../util';
-import { Template } from './template';
+import type { Config } from '../config.js';
+import { Diagnostics } from '../diagnostics.js';
+import { AppModel, Container, Resource } from '../model.js';
+import { clone, isPlainObject } from '../util.js';
+import { Template } from './template.js';
 
 /**
  * Splits one template into a parent and nested stacks, one for each box with `aws-viz.kind=stack`.

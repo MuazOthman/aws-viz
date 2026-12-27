@@ -1,6 +1,6 @@
 /** Whether the check on a pull request passes, and the annotations GitHub shows next to it. */
-import type { ChangeSet, Diagnostic } from '../model';
-import { stripInvisible } from './escape';
+import type { ChangeSet, Diagnostic } from '../model.js';
+import { stripInvisible } from './escape.js';
 
 export type FailOn = 'errors' | 'warnings' | 'new-findings' | 'stale' | 'stateful-removal';
 export const FAIL_ON: FailOn[] = ['errors', 'warnings', 'new-findings', 'stale', 'stateful-removal'];

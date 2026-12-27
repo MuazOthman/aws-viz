@@ -1,10 +1,10 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { batchQueries, metricDataQueries, MetricQuery, MetricResult, readSpend, spendArguments, TRACE_ID } from '../core/live';
-import type { LiveSpend } from '../core/live';
-import { isPlainObject, sha256 } from '../core/util';
-import { AwsCliError, awsCli, AwsOptions } from './aws';
+import { batchQueries, metricDataQueries, MetricQuery, MetricResult, readSpend, spendArguments, TRACE_ID } from '../core/live/index.js';
+import type { LiveSpend } from '../core/live/index.js';
+import { isPlainObject, sha256 } from '../core/util.js';
+import { AwsCliError, awsCli, AwsOptions } from './aws.js';
 
 /**
  * What `aws-viz live` asks of AWS. As everywhere in aws-viz, it runs the AWS CLI the user already has,

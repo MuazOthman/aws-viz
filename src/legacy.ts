@@ -4,15 +4,15 @@
  */
 import * as fs from 'fs';
 import * as path from 'path';
-import { buildModel } from './core/build';
-import { Config, normaliseConfig } from './core/config';
-import { Diagnostics } from './core/diagnostics';
-import { defaultCatalog } from './core/kinds';
-import type { AppModel } from './core/model';
-import { parseDrawio } from './core/parser/drawio';
-import type { Plan } from './core/plan';
-import { applyPlan } from './node/apply';
-import { planProject, readDiagram, toPosix } from './node/project';
+import { buildModel } from './core/build.js';
+import { Config, normaliseConfig } from './core/config.js';
+import { Diagnostics } from './core/diagnostics.js';
+import { defaultCatalog } from './core/kinds/index.js';
+import type { AppModel } from './core/model.js';
+import { parseDrawio } from './core/parser/drawio.js';
+import type { Plan } from './core/plan.js';
+import { applyPlan } from './node/apply.js';
+import { planProject, readDiagram, toPosix } from './node/project.js';
 
 export type ComponentType = 'Browser' | 'Bucket' | 'EventBus' | 'Function' | 'Queue' | 'ApiEndpoint' | 'Schedule' | 'Table' | 'Topic';
 

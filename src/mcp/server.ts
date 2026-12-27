@@ -2,10 +2,10 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as readline from 'readline';
 import { Writable } from 'stream';
-import type { Catalog } from '../core/kinds';
-import { isPlainObject } from '../core/util';
-import { loadCatalog } from '../node/project';
-import { createTools, runTool, Tool, ToolContext } from './tools';
+import type { Catalog } from '../core/kinds/index.js';
+import { isPlainObject } from '../core/util.js';
+import { loadCatalog } from '../node/project.js';
+import { createTools, runTool, Tool, ToolContext } from './tools.js';
 
 /**
  * A Model Context Protocol server for aws-viz: JSON-RPC 2.0 over stdio, one message per line.
@@ -51,14 +51,6 @@ export interface ServerContext extends ToolContext {
   protocolVersion?: string;
 }
 
-export function packageVersion(): string {
-  try {
-    return (JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'package.json'), 'utf-8')) as { version: string }).version;
-  } catch {
-    return 'unknown';
-  }
-}
-
 export const INSTRUCTIONS =
   'aws-viz turns a draw.io diagram into an AWS SAM application. Work in this order: read describe_conventions; draw or edit the .drawio file; call validate_diagram and fix every error it reports, until none is left; call plan and show the plan to the user; only after the user approves, call generate with the plan\'s inputHash as confirm_hash. ' +
   'Never approve a plan on the user\'s behalf. Removing a resource that holds data is refused here: the user must run the aws-viz command line themselves. ' +
@@ -74,7 +66,7 @@ export function createServer(options: ServerOptions): ServerContext {
     readOnly,
     catalog,
     ...(loaded ? { plugins: loaded } : {}),
-    version: options.version ?? packageVersion(),
+    version: options.version ?? 'unknown',
     tools: createTools(catalog).filter((t) => !readOnly || !t.write),
   };
 }

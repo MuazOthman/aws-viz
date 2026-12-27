@@ -1,13 +1,16 @@
+import { createRequire } from 'module';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { drawio } from '../testing';
-import { planProject } from '../node/project';
-import { review } from '../core/review';
-import { defaultCatalog } from '../core/kinds';
-import { normaliseConfig } from '../core/config';
+import { drawio } from '../testing.js';
+import { planProject } from '../node/project.js';
+import { review } from '../core/review/index.js';
+import { defaultCatalog } from '../core/kinds/index.js';
+import { normaliseConfig } from '../core/config.js';
 
-const example = path.join(__dirname, '..', '..', 'examples', 'plugin-example');
+const require = createRequire(import.meta.url);
+
+const example = path.join(import.meta.dirname, '..', '..', 'examples', 'plugin-example');
 let root: string;
 beforeEach(() => {
   root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'aws-viz-plugin-')));
@@ -46,7 +49,6 @@ describe('plugins (E-06)', () => {
 
   test('its review rule runs with the built-in ones', () => {
     const p = planProject({ root, plugins: true });
-    // oxlint-disable-next-line typescript/no-require-imports
     const catalog = defaultCatalog([require(path.join(root, 'node_modules', 'aws-viz-plugin-example'))]);
     const findings = review({ model: p.model, config: normaliseConfig(undefined), catalog, template: p.template });
     expect(findings.find((d) => d.code === 'EXAMPLE001')?.message).toContain("'Unused'");

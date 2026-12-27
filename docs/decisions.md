@@ -228,6 +228,12 @@ Log groups are left out: they go with the function or service they belong to.
 **D50. `watch --write` stops if a removal can't be avoided.** With SAM, what is no longer drawn stays in the
 templates, nested ones too. CDK and Terraform files are written anew, so there the run is refused (AVZ403).
 
+**D53. The package is made of ES modules.** Node.js 22.13 and later can still `require()` it. The VS Code
+extension bundles it into one CommonJS file, so nothing that `src/index.ts` exports may use top-level `await` or
+`import.meta`; `packaging.spec.ts` checks that. Plugins are loaded with `createRequire`, which takes both module
+formats and keeps the API synchronous. A lint rule refuses `require` and `__dirname`, because TypeScript does
+not report them.
+
 ## Releases and CI
 
 **D36. Beta tags.** `vX.Y.Z-beta.N` publishes to npm under the `next` dist-tag. The workflow file

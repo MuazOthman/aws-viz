@@ -1,17 +1,17 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { main } from '../cli/main';
-import { importCommands } from '../cli/commands/import';
-import type { CommandContext } from '../cli/command';
-import { Diagnostics } from '../core/diagnostics';
-import { IMPORT_CODES, importTemplate, importToDrawio, importToPages, layout, LayoutEdge, LayoutNode, styleForKind, UNMATCHED_PROPERTY, updateDiagram, writeDrawio } from '../core/import';
-import { Catalog } from '../core/kinds';
-import { serverless } from '../core/kinds/aws/serverless';
-import { parseDrawio } from '../core/parser/drawio';
-import { readYaml } from '../core/yaml/cfn';
-import { AwsCliError, CommandRunner, getStackTemplate, IMPORT_POLICY } from '../node/aws';
-import { drawio, memoryProject } from '../testing';
+import { main } from '../cli/main.js';
+import { importCommands } from '../cli/commands/import.js';
+import type { CommandContext } from '../cli/command.js';
+import { Diagnostics } from '../core/diagnostics.js';
+import { IMPORT_CODES, importTemplate, importToDrawio, importToPages, layout, LayoutEdge, LayoutNode, styleForKind, UNMATCHED_PROPERTY, updateDiagram, writeDrawio } from '../core/import/index.js';
+import { Catalog } from '../core/kinds/index.js';
+import { serverless } from '../core/kinds/aws/serverless.js';
+import { parseDrawio } from '../core/parser/drawio.js';
+import { readYaml } from '../core/yaml/cfn.js';
+import { AwsCliError, CommandRunner, getStackTemplate, IMPORT_POLICY } from '../node/aws.js';
+import { drawio, memoryProject } from '../testing.js';
 
 // The nine original kinds only, so that what counts as "no definition" does not change as services are added.
 const catalog = new Catalog().register(serverless);
@@ -292,7 +292,7 @@ describe('writing draw.io', () => {
   });
 
   test('shapes use the AWS styles of the sample diagrams, arrows are orthogonal, and cell IDs come from logical IDs', () => {
-    const dir = path.join(__dirname, '..', '..', 'Sample Files');
+    const dir = path.join(import.meta.dirname, '..', '..', 'Sample Files');
     const sample = fs.readFileSync(path.join(dir, 'web-app1.drawio'), 'utf-8');
     const project = memoryProject({ 'app.drawio': sample });
     project.generate();
@@ -370,7 +370,7 @@ describe('layout', () => {
   });
 
   test('the layout of every sample has no overlaps and is the same on a second run', () => {
-    const dir = path.join(__dirname, '..', '..', 'Sample Files');
+    const dir = path.join(import.meta.dirname, '..', '..', 'Sample Files');
     for (const file of fs.readdirSync(dir).filter((f) => f.endsWith('.drawio'))) {
       const project = memoryProject({ 'app.drawio': fs.readFileSync(path.join(dir, file), 'utf-8') });
       project.generate();

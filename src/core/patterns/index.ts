@@ -3,8 +3,8 @@
  * without errors or warnings. The same text is kept as a file in `Sample Files/patterns/`; a test keeps
  * the two equal, because the engine cannot read files and the published package needs the text inside it.
  */
-import { EDGE_STYLE, styleForShape } from '../library/styles';
-import { drawioFile, DrawEdge, DrawShape } from '../library/xml';
+import { EDGE_STYLE, styleForShape } from '../library/styles.js';
+import { drawioFile, DrawEdge, DrawShape } from '../library/xml.js';
 
 export interface Pattern {
   name: string;

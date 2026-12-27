@@ -1,10 +1,10 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { transpile } from './typescript';
-import type { CommandContext } from '../cli/command';
-import { commands } from '../cli/commands/simulate';
-import { drawio } from '../testing';
+import { transpile } from './typescript.js';
+import type { CommandContext } from '../cli/command.js';
+import { commands } from '../cli/commands/simulate.js';
+import { drawio } from '../testing.js';
 
 const DIAGRAM = drawio({
   shapes: [

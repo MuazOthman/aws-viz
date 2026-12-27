@@ -1,11 +1,11 @@
 /** One self-contained HTML page: the diagram with live numbers on it, and the table behind them. */
-import type { Catalog } from '../kinds/registry';
-import type { AppModel } from '../model';
-import { escapeXml, kindLabel, PageRef } from '../render/shared';
-import { renderSvg, RenderOptions } from '../render/svg';
-import { formatMetric, LiveSnapshot, liveOverlays, shortSeconds, shortSpend } from './metrics';
-import { TracePath, traceOverlays } from './trace';
-import { shortMs } from './metrics';
+import type { Catalog } from '../kinds/registry.js';
+import type { AppModel } from '../model.js';
+import { escapeXml, kindLabel, PageRef } from '../render/shared.js';
+import { renderSvg, RenderOptions } from '../render/svg.js';
+import { formatMetric, LiveSnapshot, liveOverlays, shortSeconds, shortSpend } from './metrics.js';
+import { TracePath, traceOverlays } from './trace.js';
+import { shortMs } from './metrics.js';
 
 export interface LiveHtmlOptions {
   title?: string;

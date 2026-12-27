@@ -1,15 +1,17 @@
+import { createRequire } from 'module';
 import * as path from 'path';
-import { estimateCost } from '../core/cost';
-import { importTemplate } from '../core/import';
-import { importTerraformState } from '../core/import/terraform-state';
-import { ArrowOutcome, defaultCatalog, defineConnection, defineKind, Plugin } from '../core/kinds';
-import { FUNCTION } from '../core/kinds/aws/helpers';
-import { liveOverlays, metricQueries, summarise } from '../core/live';
-import { checkCapacity, walkEvent, walkFailure, walkToTest } from '../core/simulate';
-import { drawio, memoryProject, TestEdge, TestShape } from '../testing';
+import { estimateCost } from '../core/cost/index.js';
+import { importTemplate } from '../core/import/index.js';
+import { importTerraformState } from '../core/import/terraform-state.js';
+import { ArrowOutcome, defaultCatalog, defineConnection, defineKind, Plugin } from '../core/kinds/index.js';
+import { FUNCTION } from '../core/kinds/aws/helpers.js';
+import { liveOverlays, metricQueries, summarise } from '../core/live/index.js';
+import { checkCapacity, walkEvent, walkFailure, walkToTest } from '../core/simulate/index.js';
+import { drawio, memoryProject, TestEdge, TestShape } from '../testing.js';
 
-// oxlint-disable-next-line typescript/no-require-imports
-const places = require(path.join(__dirname, '..', '..', 'examples', 'plugin-example')) as Plugin;
+const require = createRequire(import.meta.url);
+
+const places = require(path.join(import.meta.dirname, '..', '..', 'examples', 'plugin-example')) as Plugin;
 
 /** A stream that calls functions: the other direction from the example, where a plugin's service is the source. */
 const RECORD = { Records: [{ eventSource: 'aws:kinesis', kinesis: { data: 'e30=' } }] };

@@ -2,13 +2,13 @@ import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { drawio, memoryProject, TestPage } from '../testing';
-import type { Plan } from '../core/plan';
+import { drawio, memoryProject, TestPage } from '../testing.js';
+import type { Plan } from '../core/plan.js';
 
 // ---- helpers (each services-*.spec.ts carries its own copy, so the files stand alone) ----------
 const icon = (name: string) => `shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.${name};`;
 const shape = (name: string) => `shape=mxgraph.aws4.${name};`;
-const sampleText = (name: string) => fs.readFileSync(path.join(__dirname, '..', '..', 'Sample Files', 'services', `${name}.drawio`), 'utf8');
+const sampleText = (name: string) => fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'Sample Files', 'services', `${name}.drawio`), 'utf8');
 const projectOf = (page: TestPage) => memoryProject({ 'app.drawio': drawio(page) });
 const planOf = (page: TestPage) => projectOf(page).plan();
 const resources = (p: Plan) => p.template['Resources'] as Record<string, any>;

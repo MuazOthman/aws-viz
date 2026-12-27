@@ -1,5 +1,5 @@
-import { BUS, FUNCTION, QUEUE, TOPIC } from '../../kinds/aws/helpers';
-import { accept, BuiltInRule, find, isExternal, quoteSome } from '../context';
+import { BUS, FUNCTION, QUEUE, TOPIC } from '../../kinds/aws/helpers.js';
+import { accept, BuiltInRule, find, isExternal, quoteSome } from '../context.js';
 
 /** A function connected to more resources than this is reported by AVZ544. */
 export const MAX_CONNECTED_RESOURCES = 6;

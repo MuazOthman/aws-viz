@@ -1,9 +1,9 @@
-import { countBySeverity, sortDiagnostics } from '../../core/diagnostics';
-import { defaultCatalog } from '../../core/kinds';
-import { areaOf, formatReview, review } from '../../core/review';
-import { readYaml } from '../../core/yaml/cfn';
-import { loadConfig, loadPlugins, planProject, ProjectOptions, readProjectFile } from '../../node/project';
-import { Command, EXIT } from '../command';
+import { countBySeverity, sortDiagnostics } from '../../core/diagnostics.js';
+import { defaultCatalog } from '../../core/kinds/index.js';
+import { areaOf, formatReview, review } from '../../core/review/index.js';
+import { readYaml } from '../../core/yaml/cfn.js';
+import { loadConfig, loadPlugins, planProject, ProjectOptions, readProjectFile } from '../../node/project.js';
+import { Command, EXIT } from '../command.js';
 
 const reviewCommand: Command = {
   name: 'review',

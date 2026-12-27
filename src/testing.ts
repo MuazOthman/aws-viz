@@ -3,10 +3,10 @@
  * Not part of the public API.
  */
 import * as pako from 'pako';
-import { normaliseConfig, Config } from './core/config';
-import { defaultCatalog } from './core/kinds';
-import type { Catalog } from './core/kinds';
-import { plan, Plan, PlanInput } from './core/plan';
+import { normaliseConfig, Config } from './core/config.js';
+import { defaultCatalog } from './core/kinds/index.js';
+import type { Catalog } from './core/kinds/index.js';
+import { plan, Plan, PlanInput } from './core/plan.js';
 
 const SHAPES: Record<string, string> = {
   function: 'shape=mxgraph.aws4.lambda_function;',

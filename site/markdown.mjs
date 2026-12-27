@@ -8,10 +8,7 @@
  * document cannot add markup or script to the page. HTML comments are left out. The one exception is an
  * empty named anchor, `<a id="name"></a>`, which the generated reference pages use as link targets. Link targets are limited to http, https, mailto
  * and relative addresses. Not a full CommonMark implementation.
- *
- * CommonJS, so that both site/build.mjs and the tests can load it.
  */
-'use strict';
 
 const escapeHtml = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
@@ -538,4 +535,4 @@ function renderMarkdown(markdown, options = {}) {
   return { html, headings: ctx.headings, title: top ? top.text : undefined };
 }
 
-module.exports = { renderMarkdown, escapeHtml, slugify, safeUrl };
+export { renderMarkdown, escapeHtml, slugify, safeUrl };

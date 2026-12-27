@@ -2,10 +2,10 @@
  * What aws-viz needs to know about a programming language to write Lambda functions in it.
  * TypeScript and Python are defined this way too; a plugin adds others with `languages`.
  */
-import type { Config } from '../config';
-import type { Compiled } from '../contracts/schema';
-import type { ModelContext, SdkSpec, TriggerSpec } from '../kinds/registry';
-import type { Connection, Resource } from '../model';
+import type { Config } from '../config.js';
+import type { Compiled } from '../contracts/schema.js';
+import type { ModelContext, SdkSpec, TriggerSpec } from '../kinds/registry.js';
+import type { Connection, Resource } from '../model.js';
 
 export interface HandlerOutput {
   /** Rewritten on every run; marked "do not edit". */

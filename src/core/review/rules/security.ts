@@ -1,7 +1,7 @@
-import { BUCKET, CLIENT, ENDPOINT, FUNCTION } from '../../kinds/aws/helpers';
-import type { Resource } from '../../model';
-import { isPlainObject, stableStringify } from '../../util';
-import { accept, asList, BuiltInRule, find, isExternal, quoteSome, ReviewContext, setPropertyFix } from '../context';
+import { BUCKET, CLIENT, ENDPOINT, FUNCTION } from '../../kinds/aws/helpers.js';
+import type { Resource } from '../../model.js';
+import { isPlainObject, stableStringify } from '../../util.js';
+import { accept, asList, BuiltInRule, find, isExternal, quoteSome, ReviewContext, setPropertyFix } from '../context.js';
 
 // ---------------------------------------------------------------------------------------------
 // Wildcards

@@ -1,8 +1,8 @@
-import { Connection, Resource } from '../../model';
-import { parseHttpRoute } from '../../labels';
-import { ConnectionRule, defineConnection, defineKind, EmitContext, ModelContext, Plugin } from '../registry';
-import { BUS, ENDPOINT, FUNCTION, QUEUE, TABLE, TOPIC, grant, setEnv, tagsOf } from './helpers';
-import { MODEL, WORKFLOW, emitServiceRole, externalOf, grantsOf, problem, statementOf } from './common';
+import { Connection, Resource } from '../../model.js';
+import { parseHttpRoute } from '../../labels.js';
+import { ConnectionRule, defineConnection, defineKind, EmitContext, ModelContext, Plugin } from '../registry.js';
+import { BUS, ENDPOINT, FUNCTION, QUEUE, TABLE, TOPIC, grant, setEnv, tagsOf } from './helpers.js';
+import { MODEL, WORKFLOW, emitServiceRole, externalOf, grantsOf, problem, statementOf } from './common.js';
 
 // ============================================================================================
 // Step Functions (E-11)

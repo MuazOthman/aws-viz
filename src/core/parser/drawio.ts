@@ -1,8 +1,8 @@
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import * as pako from 'pako';
-import { Diagnostics } from '../diagnostics';
-import { Rect } from '../model';
-import { extractInnerText } from './html';
+import { Diagnostics } from '../diagnostics.js';
+import { Rect } from '../model.js';
+import { extractInnerText } from './html.js';
 
 export interface Cell {
   id: string;

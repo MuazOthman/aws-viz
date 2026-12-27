@@ -1,4 +1,4 @@
-import { drawio, memoryProject } from '../testing';
+import { drawio, memoryProject } from '../testing.js';
 
 test('a function that reads a table gets read actions only, and a second run changes nothing', () => {
   const project = memoryProject({

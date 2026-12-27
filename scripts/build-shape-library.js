@@ -9,27 +9,27 @@
  *
  * Without --dist the sources are loaded through tsx, without type checking, so no build is needed.
  */
-const fs = require('fs');
-const path = require('path');
+import fs from 'fs';
+import path from 'path';
 
-const root = path.join(__dirname, '..');
+const root = path.join(import.meta.dirname, '..');
 const args = process.argv.slice(2);
 const target = path.join(root, 'shape-library', 'aws-viz.xml');
 
-function load() {
+async function load() {
   if (args.includes('--dist')) {
     const built = path.join(root, 'dist', 'core');
     if (!fs.existsSync(path.join(built, 'library', 'index.js'))) {
       console.error('dist/core/library is missing. Run `pnpm build` first, or leave out --dist.');
       process.exit(1);
     }
-    return { library: require(path.join(built, 'library')), kinds: require(path.join(built, 'kinds')) };
+    return { library: await import('../dist/core/library/index.js'), kinds: await import('../dist/core/kinds/index.js') };
   }
-  require('tsx/cjs');
-  return { library: require(path.join(root, 'src', 'core', 'library')), kinds: require(path.join(root, 'src', 'core', 'kinds')) };
+  (await import('tsx/esm/api')).register();
+  return { library: await import('../src/core/library/index.ts'), kinds: await import('../src/core/kinds/index.ts') };
 }
 
-const { library, kinds } = load();
+const { library, kinds } = await load();
 const text = library.buildShapeLibrary(kinds.defaultCatalog());
 const current = fs.existsSync(target) ? fs.readFileSync(target, 'utf-8') : undefined;
 

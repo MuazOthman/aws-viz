@@ -3,9 +3,9 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { XMLValidator } from 'fast-xml-parser';
-import type { CommandContext } from '../cli/command';
-import { commands } from '../cli/commands/render';
-import { drawio } from '../testing';
+import type { CommandContext } from '../cli/command.js';
+import { commands } from '../cli/commands/render.js';
+import { drawio } from '../testing.js';
 
 const BEFORE = drawio({ id: 'main', name: 'Main', shapes: [{ id: 'f', type: 'function', label: 'Get Items', x: 40, y: 40 }, { id: 'b', type: 'bucket', label: 'Old Files', x: 300, y: 40 }], edges: [{ id: 'e1', from: 'f', to: 'b', label: 'write' }] });
 const AFTER = drawio([

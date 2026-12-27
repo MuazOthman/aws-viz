@@ -1,8 +1,8 @@
-import type { Catalog } from '../kinds/registry';
-import { BUCKET, BUS, CLIENT, ENDPOINT, FUNCTION, QUEUE, SCHEDULE, TABLE, TOPIC } from '../kinds/aws/helpers';
-import { kindWord } from '../format';
-import { AppModel, Connection, Resource } from '../model';
-import { createGraph, q } from './graph';
+import type { Catalog } from '../kinds/registry.js';
+import { BUCKET, BUS, CLIENT, ENDPOINT, FUNCTION, QUEUE, SCHEDULE, TABLE, TOPIC } from '../kinds/aws/helpers.js';
+import { kindWord } from '../format.js';
+import { AppModel, Connection, Resource } from '../model.js';
+import { createGraph, q } from './graph.js';
 
 const filterText = (c: Connection): string => {
   const keys = Object.keys(c.filters).sort();

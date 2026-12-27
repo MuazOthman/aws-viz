@@ -9,20 +9,20 @@
  * transform names itself (roles, permissions, triggers), so that moving a deployed stack from SAM to
  * CDK replaces nothing that holds data. `checkSwitch` in `switch.ts` verifies that for two templates.
  */
-import type { Config } from '../../config';
-import { Diagnostics } from '../../diagnostics';
-import type { Catalog } from '../../kinds/registry';
-import { AppModel } from '../../model';
-import { toCamelCase } from '../../names';
-import { isPlainObject } from '../../util';
+import type { Config } from '../../config.js';
+import { Diagnostics } from '../../diagnostics.js';
+import type { Catalog } from '../../kinds/registry.js';
+import { AppModel } from '../../model.js';
+import { toCamelCase } from '../../names.js';
+import { isPlainObject } from '../../util.js';
 import {
   Blueprint, buildBlueprint, cfnToSub, KeySpec, parseSub, RuleSpec, StatementSpec, Sub, SubRef, Unsupported, ENVIRONMENT_DEFAULT,
-} from './blueprint';
-import { commentText, Raw, raw, ts, tsString, tsTemplateText } from './code';
+} from './blueprint.js';
+import { commentText, Raw, raw, ts, tsString, tsTemplateText } from './code.js';
 
-export { checkSwitch } from './switch';
-export type { SwitchReport, SwitchResource } from './switch';
-export type { Unsupported } from './blueprint';
+export { checkSwitch } from './switch.js';
+export type { SwitchReport, SwitchResource } from './switch.js';
+export type { Unsupported } from './blueprint.js';
 
 export interface CdkOutput {
   /** Rewritten on every run; marked "do not edit". */

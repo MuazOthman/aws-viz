@@ -2,8 +2,8 @@ import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { drawio, memoryProject, TestPage } from '../testing';
-import { readYaml } from '../core/yaml/cfn';
+import { drawio, memoryProject, TestPage } from '../testing.js';
+import { readYaml } from '../core/yaml/cfn.js';
 
 const VPC = 'shape=mxgraph.aws4.group;grIcon=mxgraph.aws4.group_vpc;';
 const DB = 'shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.aurora;';

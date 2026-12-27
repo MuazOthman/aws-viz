@@ -1,11 +1,11 @@
 /** The pull request comment: one Markdown text that shows what a change to the diagram does. */
-import { kindWord } from '../format';
-import type { Catalog } from '../kinds/registry';
-import type { AppModel, ChangeSet, Diagnostic, ResourceChange, Severity } from '../model';
-import { renderMermaid } from '../render/mermaid';
-import { OP_SYMBOL } from '../render/shared';
-import { permissionDiff, permissionDiffMarkdown } from '../review/permissions';
-import { codeFence, escapeInline, GITHUB_COMMENT_LIMIT, hardenMarkdown, safeUrl, stripInvisible, utf8Length } from './escape';
+import { kindWord } from '../format.js';
+import type { Catalog } from '../kinds/registry.js';
+import type { AppModel, ChangeSet, Diagnostic, ResourceChange, Severity } from '../model.js';
+import { renderMermaid } from '../render/mermaid.js';
+import { OP_SYMBOL } from '../render/shared.js';
+import { permissionDiff, permissionDiffMarkdown } from '../review/permissions.js';
+import { codeFence, escapeInline, GITHUB_COMMENT_LIMIT, hardenMarkdown, safeUrl, stripInvisible, utf8Length } from './escape.js';
 
 /** First line of every comment. The comment that has it is updated; a second one is never posted. */
 export const COMMENT_MARKER = '<!-- aws-viz-report -->';

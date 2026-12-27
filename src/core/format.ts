@@ -1,7 +1,7 @@
-import { countBySeverity, formatDiagnostics } from './diagnostics';
-import type { Catalog } from './kinds/registry';
-import { AppModel, ChangeSet, Grant, ResourceChange, ValueChange } from './model';
-import { pathOf } from './util';
+import { countBySeverity, formatDiagnostics } from './diagnostics.js';
+import type { Catalog } from './kinds/registry.js';
+import { AppModel, ChangeSet, Grant, ResourceChange, ValueChange } from './model.js';
+import { pathOf } from './util.js';
 
 const SYMBOL: Record<string, string> = { add: '+', update: '~', relabel: '=', remove: '-', replace: '!' };
 

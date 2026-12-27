@@ -1,4 +1,4 @@
-import { Diagnostic, Severity, ShapeRef } from './model';
+import { Diagnostic, Severity, ShapeRef } from './model.js';
 
 /** Every diagnostic code, with its default severity and a one-line meaning. The docs are generated from this. */
 export const CODES: Record<string, { severity: Severity; meaning: string }> = {

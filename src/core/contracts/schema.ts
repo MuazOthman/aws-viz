@@ -10,7 +10,7 @@
  * A schema is untrusted text. Nothing from it is written as code: names and descriptions only ever
  * appear as quoted property names, as comments with their terminators removed, and inside one string.
  */
-import { isPlainObject } from '../util';
+import { isPlainObject } from '../util.js';
 
 export type Node =
   | { k: 'any'; doc?: string }

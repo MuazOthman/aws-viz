@@ -9,8 +9,8 @@
  * Pure: two templates in, a report out.
  */
 
-import { createOnlyChanges, STATEFUL_TYPES } from '../../data-loss';
-import { isPlainObject } from '../../util';
+import { createOnlyChanges, STATEFUL_TYPES } from '../../data-loss.js';
+import { isPlainObject } from '../../util.js';
 
 type Json = Record<string, unknown>;
 

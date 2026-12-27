@@ -2,8 +2,8 @@
  * Spend per resource, from Cost Explorer grouped by the tags CloudFormation puts on what it creates.
  * Pure: builds the arguments of the request and reads its answer.
  */
-import { isPlainObject } from '../util';
-import type { LiveSpend } from './metrics';
+import { isPlainObject } from '../util.js';
+import type { LiveSpend } from './metrics.js';
 
 export const STACK_NAME_TAG = 'aws:cloudformation:stack-name';
 export const LOGICAL_ID_TAG = 'aws:cloudformation:logical-id';

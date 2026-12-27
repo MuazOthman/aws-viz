@@ -1,10 +1,10 @@
-import { normaliseConfig } from '../core/config';
-import { defaultCatalog } from '../core/kinds';
-import type { Diagnostic } from '../core/model';
-import type { Plan } from '../core/plan';
-import { review } from '../core/review';
-import { readYaml } from '../core/yaml/cfn';
-import { drawio, memoryProject, TestPage } from '../testing';
+import { normaliseConfig } from '../core/config.js';
+import { defaultCatalog } from '../core/kinds/index.js';
+import type { Diagnostic } from '../core/model.js';
+import type { Plan } from '../core/plan.js';
+import { review } from '../core/review/index.js';
+import { readYaml } from '../core/yaml/cfn.js';
+import { drawio, memoryProject, TestPage } from '../testing.js';
 
 
 interface RunOptions {

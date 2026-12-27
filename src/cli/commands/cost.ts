@@ -1,8 +1,8 @@
 import { spawnSync } from 'child_process';
-import { costMarkdown, CostEstimate, DEFAULT_COST_REGION, estimateCost, formatCost, formatMoney, loadPrices } from '../../core/cost';
-import { projectAtCommit } from '../../node/base';
-import { planProject } from '../../node/project';
-import { Command, EXIT } from '../command';
+import { costMarkdown, CostEstimate, DEFAULT_COST_REGION, estimateCost, formatCost, formatMoney, loadPrices } from '../../core/cost/index.js';
+import { projectAtCommit } from '../../node/base.js';
+import { planProject } from '../../node/project.js';
+import { Command, EXIT } from '../command.js';
 
 
 function git(cwd: string, args: string[]): { ok: boolean; out: string } {

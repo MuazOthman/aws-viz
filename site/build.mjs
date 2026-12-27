@@ -9,15 +9,15 @@
  * Usage: node site/build.mjs [--out <folder>] [--root <folder with README.md and docs/>] [--strict]
  *        --strict fails on broken links
  */
-import { createRequire } from 'node:module';
+import { renderMarkdown, escapeHtml } from './markdown.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(here, '..');
-const require = createRequire(import.meta.url);
-const { renderMarkdown, escapeHtml } = require('./markdown.cjs');
+
+
 
 /** The pages have no script at all, so the policy is the playground's with scripts switched off. */
 export const DOCS_CSP = "default-src 'none'; script-src 'none'; style-src 'self'; img-src 'self' data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'";

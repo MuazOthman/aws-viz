@@ -1,5 +1,5 @@
-import { Diagnostics } from './diagnostics';
-import { clone, isPlainObject } from './util';
+import { Diagnostics } from './diagnostics.js';
+import { clone, isPlainObject } from './util.js';
 
 export interface LegacyOptions {
   runtimeColorMapping?: Record<string, string>;

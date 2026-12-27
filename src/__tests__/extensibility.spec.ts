@@ -1,17 +1,19 @@
+import { createRequire } from 'module';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import type { Command, CommandContext } from '../cli/command';
-import { commands } from '../cli/commands';
-import { Catalog, defaultCatalog, defineConnection, defineKind, Plugin, RuleEmit } from '../core/kinds';
-import { FUNCTION } from '../core/kinds/aws/helpers';
-import { serverless as awsServerless } from '../core/kinds/aws/serverless';
-import { defineLanguage } from '../core/languages/types';
-import { defineTarget, TargetContext } from '../core/targets';
-import { drawio, memoryProject, TestEdge, TestShape } from '../testing';
+import type { Command, CommandContext } from '../cli/command.js';
+import { commands } from '../cli/commands/index.js';
+import { Catalog, defaultCatalog, defineConnection, defineKind, Plugin, RuleEmit } from '../core/kinds/index.js';
+import { FUNCTION } from '../core/kinds/aws/helpers.js';
+import { serverless as awsServerless } from '../core/kinds/aws/serverless.js';
+import { defineLanguage } from '../core/languages/types.js';
+import { defineTarget, TargetContext } from '../core/targets/index.js';
+import { drawio, memoryProject, TestEdge, TestShape } from '../testing.js';
 
-const EXAMPLES = path.join(__dirname, '..', '..', 'examples');
-// oxlint-disable-next-line typescript/no-require-imports
+const require = createRequire(import.meta.url);
+
+const EXAMPLES = path.join(import.meta.dirname, '..', '..', 'examples');
 const example = (name: string) => require(path.join(EXAMPLES, name)) as Plugin;
 const places = example('plugin-example');
 const java = example('plugin-java');

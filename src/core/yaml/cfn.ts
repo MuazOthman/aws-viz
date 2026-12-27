@@ -1,6 +1,6 @@
 import { Document, isAlias, isMap, isScalar, isSeq, parseDocument, stringify } from 'yaml';
 import type { Node, Pair } from 'yaml';
-import { isPlainObject } from '../util';
+import { isPlainObject } from '../util.js';
 
 export type YamlDoc = Document.Parsed;
 

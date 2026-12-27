@@ -1,9 +1,9 @@
-import type { Catalog } from '../kinds/registry';
-import { QUEUE } from '../kinds/aws/helpers';
-import { AppModel, Connection, Resource } from '../model';
-import { normaliseLabel } from '../names';
-import { compareStrings } from '../util';
-import { LIMITS, SourcedNumber } from './limits';
+import type { Catalog } from '../kinds/registry.js';
+import { QUEUE } from '../kinds/aws/helpers.js';
+import { AppModel, Connection, Resource } from '../model.js';
+import { normaliseLabel } from '../names.js';
+import { compareStrings } from '../util.js';
+import { LIMITS, SourcedNumber } from './limits.js';
 
 /** Raised for input a simulation can't use, such as a name that is not in the diagram. */
 export class SimulationError extends Error {

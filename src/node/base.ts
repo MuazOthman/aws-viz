@@ -1,7 +1,7 @@
 import { spawnSync } from 'child_process';
 import * as path from 'path';
-import { extractDrawioFromPng } from '../core/parser/drawio';
-import { isDiagram, loadConfig, ProjectError } from './project';
+import { extractDrawioFromPng } from '../core/parser/drawio.js';
+import { isDiagram, loadConfig, ProjectError } from './project.js';
 
 const EMPTY_DIAGRAM = '<mxfile><diagram id="empty" name="Page-1"><mxGraphModel><root/></mxGraphModel></diagram></mxfile>';
 

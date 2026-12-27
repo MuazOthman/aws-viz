@@ -1,5 +1,5 @@
-import { defaultCatalog } from '../core/kinds';
-import { drawio, memoryProject, TestPage, TestShape } from '../testing';
+import { defaultCatalog } from '../core/kinds/index.js';
+import { drawio, memoryProject, TestPage, TestShape } from '../testing.js';
 
 const one = (type: string, label: string, props: Record<string, string> = {}): TestPage => ({ shapes: [{ id: 'x', type, label, props }] });
 /** Generates the project from `before`, then plans `after`. */

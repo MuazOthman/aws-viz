@@ -1,7 +1,7 @@
-import type { Catalog } from '../kinds/registry';
-import type { Diagnostic, Severity } from '../model';
-import { compareStrings, isPlainObject, pointerOf } from '../util';
-import { Evidence, GENERIC_KIND, IMPORT_CODES, ImportedConnection, ImportedResource, ImportResult, RawResource } from './types';
+import type { Catalog } from '../kinds/registry.js';
+import type { Diagnostic, Severity } from '../model.js';
+import { compareStrings, isPlainObject, pointerOf } from '../util.js';
+import { Evidence, GENERIC_KIND, IMPORT_CODES, ImportedConnection, ImportedResource, ImportResult, RawResource } from './types.js';
 
 export interface Reference {
   /** Logical ID, parameter name or pseudo parameter. */

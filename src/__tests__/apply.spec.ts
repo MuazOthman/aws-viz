@@ -1,11 +1,11 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { drawio } from '../testing';
-import { applyPlan, ApplyError } from '../node/apply';
-import { planProject, resolveInside } from '../node/project';
-import { main } from '../cli/main';
-import { AWSViz } from '../legacy';
+import { drawio } from '../testing.js';
+import { applyPlan, ApplyError } from '../node/apply.js';
+import { planProject, resolveInside } from '../node/project.js';
+import { main } from '../cli/main.js';
+import { AWSViz } from '../legacy.js';
 
 const diagram = drawio({
   shapes: [{ id: 'f', type: 'function', label: 'Get Items' }, { id: 't', type: 'table', label: 'Items' }],

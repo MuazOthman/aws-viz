@@ -1,13 +1,13 @@
 import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
-import { diffModels, formatModelDiff } from '../../core/diff';
-import { formatChangeSet } from '../../core/format';
-import type { AppModel, ChangeSet } from '../../core/model';
-import { changeSetFromModels, listPages, pageOrder, renderHtmlReport, renderMermaid, renderSvg } from '../../core/render';
-import { projectAtCommit } from '../../node/base';
-import { planProject, readDiagram, resolveInside } from '../../node/project';
-import { Command, EXIT } from '../command';
+import { diffModels, formatModelDiff } from '../../core/diff.js';
+import { formatChangeSet } from '../../core/format.js';
+import type { AppModel, ChangeSet } from '../../core/model.js';
+import { changeSetFromModels, listPages, pageOrder, renderHtmlReport, renderMermaid, renderSvg } from '../../core/render/index.js';
+import { projectAtCommit } from '../../node/base.js';
+import { planProject, readDiagram, resolveInside } from '../../node/project.js';
+import { Command, EXIT } from '../command.js';
 
 const FORMATS = ['svg', 'mermaid', 'html'] as const;
 type Format = (typeof FORMATS)[number];

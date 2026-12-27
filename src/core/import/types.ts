@@ -1,5 +1,5 @@
-import type { Catalog } from '../kinds/registry';
-import type { Diagnostic } from '../model';
+import type { Catalog } from '../kinds/registry.js';
+import type { Diagnostic } from '../model.js';
 
 /** The kind given to a resource aws-viz has no service definition for. It is shown, not managed. */
 export const GENERIC_KIND = 'generic';

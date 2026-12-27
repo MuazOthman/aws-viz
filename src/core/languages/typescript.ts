@@ -1,7 +1,7 @@
-import type { ModelContext } from '../kinds/registry';
-import { uniq } from '../util';
-import { generatedDir, relativeImport } from './describe';
-import { defineLanguage, FunctionDescription, HandlerOutput } from './types';
+import type { ModelContext } from '../kinds/registry.js';
+import { uniq } from '../util.js';
+import { generatedDir, relativeImport } from './describe.js';
+import { defineLanguage, FunctionDescription, HandlerOutput } from './types.js';
 
 const SDK_VERSION = '^3.700.0';
 const HEADER = '// Rewritten by aws-viz on every run. Do not edit: your code belongs in the handler file.\n';

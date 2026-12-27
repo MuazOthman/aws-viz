@@ -1,7 +1,7 @@
-import { emitPython, quote } from '../contracts/schema';
-import { toSnakeCase } from '../names';
-import { compareStrings } from '../util';
-import { defineLanguage, FunctionDescription, HandlerOutput } from './types';
+import { emitPython, quote } from '../contracts/schema.js';
+import { toSnakeCase } from '../names.js';
+import { compareStrings } from '../util.js';
+import { defineLanguage, FunctionDescription, HandlerOutput } from './types.js';
 
 const CONTRACT_HEADER = '# Rewritten by aws-viz on every run. Do not edit: change the schema files instead.\n';
 const HEADER = '# Rewritten by aws-viz on every run. Do not edit: your code belongs in handler.py.\n';

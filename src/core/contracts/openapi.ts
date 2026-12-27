@@ -1,11 +1,11 @@
 /** Writes `openapi.yaml` (OpenAPI 3.0.3) for the HTTP routes of a diagram. aws-viz owns the file. */
 import { stringify } from 'yaml';
-import type { Catalog } from '../kinds/registry';
-import { ENDPOINT } from '../kinds/aws/helpers';
-import { parseHttpRoute } from '../labels';
-import type { AppModel, Connection, Resource } from '../model';
-import { compareStrings } from '../util';
-import { normaliseSchemaPath, schemaOfConnection, schemaOfResource } from './events';
+import type { Catalog } from '../kinds/registry.js';
+import { ENDPOINT } from '../kinds/aws/helpers.js';
+import { parseHttpRoute } from '../labels.js';
+import type { AppModel, Connection, Resource } from '../model.js';
+import { compareStrings } from '../util.js';
+import { normaliseSchemaPath, schemaOfConnection, schemaOfResource } from './events.js';
 
 export interface OpenApiOptions {
   title?: string;

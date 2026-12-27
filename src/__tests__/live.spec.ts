@@ -1,4 +1,4 @@
-import { defaultCatalog } from '../core/kinds';
+import { defaultCatalog } from '../core/kinds/index.js';
 import {
   batchQueries,
   estimateMetricCount,
@@ -18,10 +18,10 @@ import {
   summarise,
   traceOverlays,
   tracePath,
-} from '../core/live';
-import type { AppModel } from '../core/model';
-import { renderSvg } from '../core/render';
-import { drawio, memoryProject, TestPage } from '../testing';
+} from '../core/live/index.js';
+import type { AppModel } from '../core/model.js';
+import { renderSvg } from '../core/render/index.js';
+import { drawio, memoryProject, TestPage } from '../testing.js';
 
 const catalog = defaultCatalog();
 const NOW = '2026-03-14T12:00:30.000Z';

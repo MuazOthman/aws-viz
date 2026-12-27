@@ -7,22 +7,22 @@
  * Usage: node scripts/generate-docs.js [--check]     (needs `pnpm build` first)
  * With --check nothing is written, and the script fails if a file is out of date.
  */
-const fs = require('fs');
-const path = require('path');
+import fs from 'fs';
+import path from 'path';
 
-const root = path.join(__dirname, '..');
-const { defaultCatalog } = require(path.join(root, 'dist', 'core', 'kinds'));
-const { CODES } = require(path.join(root, 'dist', 'core', 'diagnostics'));
-const { settingsToJsonSchema } = require(path.join(root, 'dist', 'core', 'settings'));
+const root = path.join(import.meta.dirname, '..');
+const { defaultCatalog } = (await import('../dist/core/kinds/index.js'));
+const { CODES } = (await import('../dist/core/diagnostics.js'));
+const { settingsToJsonSchema } = (await import('../dist/core/settings.js'));
 let REVIEW_RULES = [];
 try {
-  REVIEW_RULES = require(path.join(root, 'dist', 'core', 'review')).REVIEW_RULES;
+  REVIEW_RULES = (await import('../dist/core/review/index.js')).REVIEW_RULES;
 } catch {
   REVIEW_RULES = [];
 }
 let COST_USAGE = {};
 try {
-  COST_USAGE = require(path.join(root, 'dist', 'core', 'cost')).COST_USAGE;
+  COST_USAGE = (await import('../dist/core/cost/index.js')).COST_USAGE;
 } catch {
   COST_USAGE = {};
 }
@@ -234,7 +234,7 @@ const COMMON = ['logicalId', 'description', 'external', 'tags', 'cost'];
 
 // ---- command line -------------------------------------------------------------------------------
 {
-  const { commands } = require(path.join(root, 'dist', 'cli', 'commands'));
+  const { commands } = await import('../dist/cli/commands/index.js');
   let out = `# Command line\n\n${GENERATED}\nRun any command with \`npx @muazothman/aws-viz <command>\`, or install the package and use \`aws-viz <command>\`.\n\n`;
   out += '| Command | What it does |\n|---|---|\n';
   for (const c of commands) out += `| [\`${c.name}\`](#${c.name}) | ${cell(c.summary)} |\n`;

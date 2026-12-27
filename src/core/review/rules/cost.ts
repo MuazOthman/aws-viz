@@ -1,7 +1,7 @@
-import { BUCKET, FUNCTION, TABLE, runtimeOf } from '../../kinds/aws/helpers';
-import type { Resource } from '../../model';
-import { isPlainObject } from '../../util';
-import { accept, BuiltInRule, isExternal, quoteSome, ReviewContext, setPropertyFix } from '../context';
+import { BUCKET, FUNCTION, TABLE, runtimeOf } from '../../kinds/aws/helpers.js';
+import type { Resource } from '../../model.js';
+import { isPlainObject } from '../../util.js';
+import { accept, BuiltInRule, isExternal, quoteSome, ReviewContext, setPropertyFix } from '../context.js';
 
 /** True when a log group with a retention period belongs to the function. */
 function hasLogRetention(ctx: ReviewContext, fn: Resource): boolean {

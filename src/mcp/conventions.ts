@@ -1,6 +1,6 @@
-import type { Catalog, ConnectionRule, KindDefinition, ShapeMatcher } from '../core/kinds/registry';
-import { COMMON_SETTINGS } from '../core/kinds/registry';
-import type { SettingSpec, SettingsSchema } from '../core/settings';
+import type { Catalog, ConnectionRule, KindDefinition, ShapeMatcher } from '../core/kinds/registry.js';
+import { COMMON_SETTINGS } from '../core/kinds/registry.js';
+import type { SettingSpec, SettingsSchema } from '../core/settings.js';
 
 /** The exact draw.io style that makes a shape of this matcher. Other style keys (colours, fonts) are free. */
 export function styleFor(shape: ShapeMatcher): string {

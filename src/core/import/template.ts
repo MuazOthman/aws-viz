@@ -1,9 +1,9 @@
-import { BUCKET, BUS, ENDPOINT, FUNCTION, QUEUE, TABLE, TOPIC } from '../kinds/aws/helpers';
-import { hookError } from '../kinds/hooks';
-import { compareStrings, deepEqual, isPlainObject } from '../util';
-import { findPolicyConnections, findStrongConnections, findWeakConnections } from './connections';
-import { asList, ImportState, pointer, referencesIn } from './state';
-import { GENERIC_KIND, IMPORT_CODES, ImportedResource, ImportOptions, ImportResult, RawResource } from './types';
+import { BUCKET, BUS, ENDPOINT, FUNCTION, QUEUE, TABLE, TOPIC } from '../kinds/aws/helpers.js';
+import { hookError } from '../kinds/hooks.js';
+import { compareStrings, deepEqual, isPlainObject } from '../util.js';
+import { findPolicyConnections, findStrongConnections, findWeakConnections } from './connections.js';
+import { asList, ImportState, pointer, referencesIn } from './state.js';
+import { GENERIC_KIND, IMPORT_CODES, ImportedResource, ImportOptions, ImportResult, RawResource } from './types.js';
 
 /** A name that can be written as an XML attribute, which is how settings are stored on a shape. */
 export const PROPERTY_NAME = /^[A-Za-z_][A-Za-z0-9_.-]*$/;

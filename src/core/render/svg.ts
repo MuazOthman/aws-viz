@@ -1,8 +1,8 @@
 /** Draws a model as a standalone SVG picture, using the positions of the diagram it came from. */
-import type { Catalog } from '../kinds/registry';
-import type { AppModel, ChangeSet, Connection, Diagnostic, Rect, Resource, ResourceOp, Severity, ShapeRef } from '../model';
-import { compareStrings } from '../util';
-import { ChangeIndex, choosePage, clip, escapeXml, firstLine, Glyph, glyphOf, indexChanges, kindLabel, listPages, OP_ORDER, OP_SYMBOL, OP_WORD, PageRef, usableBounds } from './shared';
+import type { Catalog } from '../kinds/registry.js';
+import type { AppModel, ChangeSet, Connection, Diagnostic, Rect, Resource, ResourceOp, Severity, ShapeRef } from '../model.js';
+import { compareStrings } from '../util.js';
+import { ChangeIndex, choosePage, clip, escapeXml, firstLine, Glyph, glyphOf, indexChanges, kindLabel, listPages, OP_ORDER, OP_SYMBOL, OP_WORD, PageRef, usableBounds } from './shared.js';
 
 export interface RenderOptions {
   /** Draw a page of this diagram file. Default: the first file in sorted order. */

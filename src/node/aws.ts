@@ -1,7 +1,7 @@
 import { execFile } from 'child_process';
-import type { DeployedResource, DeployedState, DeployedStatus, PropertyDifference } from '../core/drift';
-import { deepEqual, isPlainObject } from '../core/util';
-import { readYaml } from '../core/yaml/cfn';
+import type { DeployedResource, DeployedState, DeployedStatus, PropertyDifference } from '../core/drift/index.js';
+import { deepEqual, isPlainObject } from '../core/util.js';
+import { readYaml } from '../core/yaml/cfn.js';
 
 /**
  * Everything aws-viz asks of AWS. It runs the AWS CLI the user already has, with the user's own profile:

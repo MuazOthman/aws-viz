@@ -1,14 +1,14 @@
 import type { Node } from 'typescript/ast';
 import { isIdentifier } from 'typescript/ast/is';
-import { parse as parseTypeScript } from './typescript';
-import { normaliseConfig } from '../core/config';
-import { Diagnostics } from '../core/diagnostics';
-import { emitCdk, CDK_GENERATED_STACK, CdkOptions } from '../core/emit/cdk';
-import { parseSub } from '../core/emit/cdk/blueprint';
-import { ts as print, tsString, tsTemplateText, raw } from '../core/emit/cdk/code';
-import { defaultCatalog, defineKind, defineConnection } from '../core/kinds';
-import type { Catalog } from '../core/kinds';
-import { drawio, memoryProject, TestPage } from '../testing';
+import { parse as parseTypeScript } from './typescript.js';
+import { normaliseConfig } from '../core/config.js';
+import { Diagnostics } from '../core/diagnostics.js';
+import { emitCdk, CDK_GENERATED_STACK, CdkOptions } from '../core/emit/cdk/index.js';
+import { parseSub } from '../core/emit/cdk/blueprint.js';
+import { ts as print, tsString, tsTemplateText, raw } from '../core/emit/cdk/code.js';
+import { defaultCatalog, defineKind, defineConnection } from '../core/kinds/index.js';
+import type { Catalog } from '../core/kinds/index.js';
+import { drawio, memoryProject, TestPage } from '../testing.js';
 
 function cdk(page: TestPage, config?: unknown, catalog: Catalog = defaultCatalog(), options: CdkOptions = {}) {
   const plan = memoryProject({ 'app.drawio': drawio(page) }, config, catalog).plan();

@@ -54,6 +54,8 @@ working; see [docs/migration.md](docs/migration.md).
 
 ### Changed
 
+- Node.js 22.13 or later is needed, and the package is made of ES modules. See
+  [docs/migration.md](docs/migration.md).
 - The default runtime is `nodejs24.x`.
 - New projects use SAM's esbuild support instead of webpack. Adopted projects keep webpack.
 - Node.js 20 or later is needed.

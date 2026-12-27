@@ -67,6 +67,9 @@ fail at start-up until you do one of these:**
 - **WebSocket APIs are recognised from the diagram.** A colour mapping is no longer needed; it still
   works as an override.
 - **Node.js 22.13 or later** is needed to run aws-viz.
+- **The package is made of ES modules.** `require('@muazothman/aws-viz')` still works. A CommonJS TypeScript
+  project with `"module": "node16"` needs `"nodenext"` instead (TypeScript 5.8 or later). Files under `dist/`
+  can no longer be imported on their own.
 
 ## New projects
 

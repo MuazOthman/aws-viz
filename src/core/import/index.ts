@@ -1,19 +1,19 @@
-import { readYaml } from '../yaml/cfn';
-import { writeDrawio } from './drawio-writer';
-import type { LayoutOptions } from './layout';
-import { importToPages } from './pages';
-import { importTemplate } from './template';
-import { IMPORT_CODES, ImportOptions, ImportResult } from './types';
+import { readYaml } from '../yaml/cfn.js';
+import { writeDrawio } from './drawio-writer.js';
+import type { LayoutOptions } from './layout.js';
+import { importToPages } from './pages.js';
+import { importTemplate } from './template.js';
+import { IMPORT_CODES, ImportOptions, ImportResult } from './types.js';
 
-export * from './types';
-export { importTemplate } from './template';
-export { layout, LAYOUT_DEFAULTS } from './layout';
-export type { LayoutEdge, LayoutNode, LayoutOptions, LayoutPage, LayoutResult, PlacedNode } from './layout';
-export { writeDrawio, styleForKind, escapeAttribute, GENERIC_STYLE, EDGE_STYLE, LIKELY_EDGE_STYLE } from './drawio-writer';
-export type { DrawioEdge, DrawioPage, DrawioShape } from './drawio-writer';
-export { importToPages, drawioShape, drawioEdge, shapeCellId, edgeCellId, SHAPE_SIZE, GENERIC_SIZE } from './pages';
-export { updateDiagram, UNMATCHED_PROPERTY, UNMATCHED_STYLE } from './update';
-export type { UpdateOptions, UpdateResult } from './update';
+export * from './types.js';
+export { importTemplate } from './template.js';
+export { layout, LAYOUT_DEFAULTS } from './layout.js';
+export type { LayoutEdge, LayoutNode, LayoutOptions, LayoutPage, LayoutResult, PlacedNode } from './layout.js';
+export { writeDrawio, styleForKind, escapeAttribute, GENERIC_STYLE, EDGE_STYLE, LIKELY_EDGE_STYLE } from './drawio-writer.js';
+export type { DrawioEdge, DrawioPage, DrawioShape } from './drawio-writer.js';
+export { importToPages, drawioShape, drawioEdge, shapeCellId, edgeCellId, SHAPE_SIZE, GENERIC_SIZE } from './pages.js';
+export { updateDiagram, UNMATCHED_PROPERTY, UNMATCHED_STYLE } from './update.js';
+export type { UpdateOptions, UpdateResult } from './update.js';
 
 /** Reads the text of a template: JSON (as the AWS CLI returns it) or YAML with CloudFormation tags. */
 export function parseTemplateText(text: string): { value: unknown; errors: string[] } {

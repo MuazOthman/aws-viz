@@ -2,8 +2,8 @@
  * Expected usage, written on shapes as `cost.<name>=<value>`: what the names are for each kind,
  * and how the values are read. The table is data, so the documentation is generated from it.
  */
-import { BUCKET, BUS, ENDPOINT, FUNCTION, QUEUE, SCHEDULE, TABLE, TOPIC } from '../kinds/aws/helpers';
-import type { Catalog } from '../kinds/registry';
+import { BUCKET, BUS, ENDPOINT, FUNCTION, QUEUE, SCHEDULE, TABLE, TOPIC } from '../kinds/aws/helpers.js';
+import type { Catalog } from '../kinds/registry.js';
 
 /** A month is 730 hours everywhere in the estimate (8,760 hours a year / 12). */
 export const HOURS_PER_MONTH = 730;

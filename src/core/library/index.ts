@@ -6,14 +6,14 @@
  * XML of an `mxGraphModel`. draw.io accepts that XML as it is, or deflated and base64-encoded.
  */
 import * as pako from 'pako';
-import type { Catalog, KindDefinition } from '../kinds/registry';
-import { COMMON_SETTINGS } from '../kinds/registry';
-import { EDGE_STYLE, styleForKind } from './styles';
-import { DrawEdge, DrawShape, graphModel, xmlAttribute } from './xml';
+import type { Catalog, KindDefinition } from '../kinds/registry.js';
+import { COMMON_SETTINGS } from '../kinds/registry.js';
+import { EDGE_STYLE, styleForKind } from './styles.js';
+import { DrawEdge, DrawShape, graphModel, xmlAttribute } from './xml.js';
 
-export { styleForKind, styleForShape, EDGE_STYLE } from './styles';
-export { drawioFile, graphModel, cellLines, xmlAttribute } from './xml';
-export type { DrawShape, DrawEdge, DrawPage } from './xml';
+export { styleForKind, styleForShape, EDGE_STYLE } from './styles.js';
+export { drawioFile, graphModel, cellLines, xmlAttribute } from './xml.js';
+export type { DrawShape, DrawEdge, DrawPage } from './xml.js';
 
 export interface LibraryEntry {
   /** The name draw.io shows under the entry. */

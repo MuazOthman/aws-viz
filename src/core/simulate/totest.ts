@@ -1,7 +1,7 @@
-import { SAMPLE_EVENTS } from '../emit/handlers';
-import { FUNCTION } from '../kinds/aws/helpers';
-import { clone, isPlainObject } from '../util';
-import type { Walk, WalkStep } from './walk';
+import { SAMPLE_EVENTS } from '../emit/handlers.js';
+import { FUNCTION } from '../kinds/aws/helpers.js';
+import { clone, isPlainObject } from '../util.js';
+import type { Walk, WalkStep } from './walk.js';
 
 export interface WalkToTestOptions {
   /** Folder of the handlers, relative to the project. Default `src/handlers` (config `handlers.directory`). */

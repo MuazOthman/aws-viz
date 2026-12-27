@@ -1,8 +1,8 @@
-import { BUCKET, BUS, ENDPOINT, FUNCTION, QUEUE, TABLE, TOPIC, runtimeOf, timeoutOf } from '../../kinds/aws/helpers';
-import { RUNTIME_REFERENCE_DATE } from '../../kinds/aws/serverless';
-import type { Catalog } from '../../kinds/registry';
-import type { Connection, Resource } from '../../model';
-import { accept, BuiltInRule, components, find, isExternal, quoteSome, ReviewContext, setPropertyFix, shortestCycle } from '../context';
+import { BUCKET, BUS, ENDPOINT, FUNCTION, QUEUE, TABLE, TOPIC, runtimeOf, timeoutOf } from '../../kinds/aws/helpers.js';
+import { RUNTIME_REFERENCE_DATE } from '../../kinds/aws/serverless.js';
+import type { Catalog } from '../../kinds/registry.js';
+import type { Connection, Resource } from '../../model.js';
+import { accept, BuiltInRule, components, find, isExternal, quoteSome, ReviewContext, setPropertyFix, shortestCycle } from '../context.js';
 
 /** `retired` or `soon` (within a year of the reference date), as AVZ210 judges it. */
 export function runtimeState(runtime: string, catalog: Catalog): { state: 'retired' | 'soon'; end: string } | undefined {

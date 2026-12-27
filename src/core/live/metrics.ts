@@ -4,11 +4,11 @@
  * Pure: this file builds the queries and reads the results. Calling AWS is done by `src/node/live.ts`,
  * with the user's own AWS CLI. Nothing here reads the clock: `now` is always given.
  */
-import { BUCKET, BUS, ENDPOINT, FUNCTION, QUEUE, TABLE, TOPIC } from '../kinds/aws/helpers';
-import { hookError } from '../kinds/hooks';
-import type { Catalog } from '../kinds/registry';
-import type { KindLive } from '../kinds/hooks';
-import type { AppModel, Resource } from '../model';
+import { BUCKET, BUS, ENDPOINT, FUNCTION, QUEUE, TABLE, TOPIC } from '../kinds/aws/helpers.js';
+import { hookError } from '../kinds/hooks.js';
+import type { Catalog } from '../kinds/registry.js';
+import type { KindLive } from '../kinds/hooks.js';
+import type { AppModel, Resource } from '../model.js';
 
 export type MetricUnit = 'count' | 'ms' | 'seconds' | 'units';
 

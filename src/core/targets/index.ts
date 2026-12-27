@@ -1,8 +1,8 @@
-import { emitCdk } from '../emit/cdk';
-import { emitTerraform } from '../emit/terraform';
-import { defineTarget } from './types';
+import { emitCdk } from '../emit/cdk/index.js';
+import { emitTerraform } from '../emit/terraform/index.js';
+import { defineTarget } from './types.js';
 
-export * from './types';
+export * from './types.js';
 
 export const sam = defineTarget({
   name: 'sam',

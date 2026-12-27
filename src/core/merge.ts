@@ -1,7 +1,7 @@
-import { isIntrinsic } from './emit/template';
-import { Conflict, ValueChange } from './model';
-import { clone, deepEqual, getAt, isPlainObject, pathOf, pointerOf } from './util';
-import type { Edit } from './yaml/edit';
+import { isIntrinsic } from './emit/template.js';
+import { Conflict, ValueChange } from './model.js';
+import { clone, deepEqual, getAt, isPlainObject, pathOf, pointerOf } from './util.js';
+import type { Edit } from './yaml/edit.js';
 
 /**
  * The three-way comparison from section 4.6 of the plan. For each value aws-viz manages it compares

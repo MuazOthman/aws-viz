@@ -1,13 +1,13 @@
-import type { Config } from '../config';
-import { createContext } from '../context';
-import type { Diagnostics } from '../diagnostics';
-import { buildBlueprint, UNSUPPORTED_CODE } from '../emit/cdk/blueprint';
-import type { SamOutput } from '../emit/sam';
-import { languageOf, runtimeOf } from '../kinds/aws/helpers';
-import type { Catalog } from '../kinds/registry';
-import type { AppModel } from '../model';
-import { clone } from '../util';
-import type { TargetContext, TargetDefinition } from './types';
+import type { Config } from '../config.js';
+import { createContext } from '../context.js';
+import type { Diagnostics } from '../diagnostics.js';
+import { buildBlueprint, UNSUPPORTED_CODE } from '../emit/cdk/blueprint.js';
+import type { SamOutput } from '../emit/sam.js';
+import { languageOf, runtimeOf } from '../kinds/aws/helpers.js';
+import type { Catalog } from '../kinds/registry.js';
+import type { AppModel } from '../model.js';
+import { clone } from '../util.js';
+import type { TargetContext, TargetDefinition } from './types.js';
 
 /** Everything a target may look at. The template is a copy, so a target can take it apart. */
 export function createTargetContext(target: TargetDefinition, model: AppModel, config: Config, catalog: Catalog, diagnostics: Diagnostics, sam: SamOutput, read: (path: string) => string | undefined): TargetContext {

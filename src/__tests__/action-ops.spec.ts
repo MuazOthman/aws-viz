@@ -4,9 +4,9 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { parse } from 'yaml';
-import { defaultCatalog } from '../core/kinds';
-import { ALARM_SETTINGS, alarmResources, dashboardBody, DEPLOY_ROLE_VARIABLE, emitAlarms, OIDC_TRUST_POLICY, PIPELINE_ACTIONS, PIPELINE_EXPLANATION, PIPELINE_PATH, pipelineTemplate } from '../core/ops';
-import { drawio, memoryProject } from '../testing';
+import { defaultCatalog } from '../core/kinds/index.js';
+import { ALARM_SETTINGS, alarmResources, dashboardBody, DEPLOY_ROLE_VARIABLE, emitAlarms, OIDC_TRUST_POLICY, PIPELINE_ACTIONS, PIPELINE_EXPLANATION, PIPELINE_PATH, pipelineTemplate } from '../core/ops/index.js';
+import { drawio, memoryProject } from '../testing.js';
 
 const catalog = defaultCatalog();
 

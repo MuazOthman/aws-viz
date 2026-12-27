@@ -12,17 +12,16 @@ import { pathToFileURL } from 'url';
 import * as vm from 'vm';
 import * as esbuild from 'esbuild';
 import * as pako from 'pako';
-import { defaultCatalog, normaliseConfig, plan } from '../index';
+import { defaultCatalog, normaliseConfig, plan } from '../index.js';
 
-const ROOT = path.resolve(__dirname, '..', '..');
+const ROOT = path.resolve(import.meta.dirname, '..', '..');
 const BUILD = path.join(ROOT, 'playground', 'build.mjs');
 /** Budget for aws-viz.js, minified, not compressed. The same number as ENGINE_BUDGET_BYTES in playground/build.mjs. */
 const ENGINE_BUDGET_BYTES = 800 * 1024;
 const NODE_BUILTINS = ['fs', 'path', 'child_process', 'os', 'crypto', 'http', 'https', 'net', 'url', 'util', 'stream', 'zlib', 'buffer', 'events', 'module', 'process'];
 
 // A computed path: playground/ is outside the TypeScript project of src/.
-// oxlint-disable-next-line typescript/no-require-imports
-const zip = require(path.join(ROOT, 'playground', 'src', 'zip.ts')) as {
+const zip = (await import(path.join(ROOT, 'playground', 'src', 'zip.ts'))) as {
   createZip(files: Record<string, string | Uint8Array>, options?: { deflateRaw?: (d: Uint8Array) => Uint8Array }): Uint8Array;
   crc32(data: Uint8Array): number;
   safeZipName(name: string): string | undefined;

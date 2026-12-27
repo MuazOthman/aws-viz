@@ -1,12 +1,12 @@
 /** Properties that must always hold (section 11.3 of the plan), checked with random diagrams. */
 import * as fc from 'fast-check';
-import { compressDrawio, drawio, memoryProject, TestEdge, TestPage, TestShape } from '../testing';
-import { parseDrawio } from '../core/parser/drawio';
-import { Diagnostics } from '../core/diagnostics';
-import { applyEdits, Edit } from '../core/yaml/edit';
-import { readYaml } from '../core/yaml/cfn';
-import { parseLabel } from '../core/labels';
-import { toLogicalId } from '../core/names';
+import { compressDrawio, drawio, memoryProject, TestEdge, TestPage, TestShape } from '../testing.js';
+import { parseDrawio } from '../core/parser/drawio.js';
+import { Diagnostics } from '../core/diagnostics.js';
+import { applyEdits, Edit } from '../core/yaml/edit.js';
+import { readYaml } from '../core/yaml/cfn.js';
+import { parseLabel } from '../core/labels.js';
+import { toLogicalId } from '../core/names.js';
 
 const RUNS = Number(process.env['FC_RUNS'] ?? 60);
 const TYPES = ['function', 'table', 'bucket', 'queue', 'topic', 'bus', 'schedule', 'endpoint', 'client', 'box', 'shape=mxgraph.aws4.something_else;'];

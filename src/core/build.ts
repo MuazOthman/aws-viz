@@ -1,14 +1,14 @@
-import type { Config } from './config';
-import { createContext } from './context';
-import { Diagnostics } from './diagnostics';
-import type { Catalog, ConnectionRule, KindDefinition } from './kinds/registry';
-import { isHttpRoute, isS3Event, isWebSocketRouteKey, parseLabel } from './labels';
-import type { LockFile } from './lock';
-import { AppModel, Connection, Container, Resource, SettingSource, ShapeRef } from './model';
-import { normaliseLabel, toLogicalId, uniqueName } from './names';
-import type { Cell, Page, ParsedDiagram } from './parser/drawio';
-import { validateSettings } from './settings';
-import { compareStrings, isPlainObject, nearest, shortHash, uniq } from './util';
+import type { Config } from './config.js';
+import { createContext } from './context.js';
+import { Diagnostics } from './diagnostics.js';
+import type { Catalog, ConnectionRule, KindDefinition } from './kinds/registry.js';
+import { isHttpRoute, isS3Event, isWebSocketRouteKey, parseLabel } from './labels.js';
+import type { LockFile } from './lock.js';
+import { AppModel, Connection, Container, Resource, SettingSource, ShapeRef } from './model.js';
+import { normaliseLabel, toLogicalId, uniqueName } from './names.js';
+import type { Cell, Page, ParsedDiagram } from './parser/drawio.js';
+import { validateSettings } from './settings.js';
+import { compareStrings, isPlainObject, nearest, shortHash, uniq } from './util.js';
 
 export interface BuildInput {
   diagrams: ParsedDiagram[];

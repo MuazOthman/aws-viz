@@ -1,13 +1,13 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import type { CommandContext } from '../cli/command';
-import { liveCommands } from '../cli/commands/live';
-import { defaultCatalog } from '../core/kinds';
-import { LiveSnapshot, metricQueries, MetricQuery, TracePath } from '../core/live';
-import { AwsCliError, CommandRunner } from '../node/aws';
-import { getMetricData, getSpend, getTrace, LIVE_BATCH_SIZE, LIVE_POLICY, liveCacheFile, readLiveCache, resolvePhysicalIds, writeLiveCache } from '../node/live';
-import { drawio, memoryProject } from '../testing';
+import type { CommandContext } from '../cli/command.js';
+import { liveCommands } from '../cli/commands/live.js';
+import { defaultCatalog } from '../core/kinds/index.js';
+import { LiveSnapshot, metricQueries, MetricQuery, TracePath } from '../core/live/index.js';
+import { AwsCliError, CommandRunner } from '../node/aws.js';
+import { getMetricData, getSpend, getTrace, LIVE_BATCH_SIZE, LIVE_POLICY, liveCacheFile, readLiveCache, resolvePhysicalIds, writeLiveCache } from '../node/live.js';
+import { drawio, memoryProject } from '../testing.js';
 
 // Nothing here calls AWS. The runner is a fake, and its JSON is shaped like the output of the AWS CLI.
 

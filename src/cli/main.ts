@@ -1,11 +1,11 @@
-#!/usr/bin/env node
 import * as fs from 'fs';
 import * as path from 'path';
 import * as readline from 'readline';
 import { parseArgs } from 'util';
-import { ProjectError } from '../node/project';
-import { Command, CommandContext, EXIT } from './command';
-import { commands } from './commands';
+import { ProjectError } from '../node/project.js';
+import { packageVersion } from '../node/version.js';
+import { Command, CommandContext, EXIT } from './command.js';
+import { commands } from './commands/index.js';
 
 const GLOBAL_FLAGS = {
   cwd: { type: 'string', short: 'C', doc: 'Project folder. Defaults to the current folder.', value: 'folder' },
@@ -23,18 +23,10 @@ export interface Io {
   answer?: (question: string) => Promise<boolean>;
 }
 
-function version(): string {
-  try {
-    return (JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'package.json'), 'utf-8')) as { version: string }).version;
-  } catch {
-    return 'unknown';
-  }
-}
-
 function overview(): string {
   const width = Math.max(...commands.map((c) => c.name.length));
   return (
-    `aws-viz ${version()}: plan and generate AWS applications from a draw.io diagram\n\nUsage: aws-viz <command> [options]\n\nCommands:\n` +
+    `aws-viz ${packageVersion()}: plan and generate AWS applications from a draw.io diagram\n\nUsage: aws-viz <command> [options]\n\nCommands:\n` +
     commands.map((c) => `  ${c.name.padEnd(width)}  ${c.summary}`).join('\n') +
     `\n\nRun 'aws-viz <command> --help' for the options of a command.\nExit codes: 0 success, 1 problems in the diagram, 2 changes pending, 3 conflicts, 4 internal error.\n`
   );
@@ -55,7 +47,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
     return EXIT.ok;
   }
   if (name === '--version' || name === '-V' || name === 'version') {
-    io.out(`${version()}\n`);
+    io.out(`${packageVersion()}\n`);
     return EXIT.ok;
   }
   const command = commands.find((c) => c.name === name);
@@ -122,22 +114,4 @@ export async function main(argv: string[], io: Io): Promise<number> {
     io.err(`aws-viz failed unexpectedly: ${(e as Error).stack ?? String(e)}\nPlease report this at https://github.com/MuazOthman/aws-viz/issues\n`);
     return EXIT.internal;
   }
-}
-
-if (require.main === module) {
-  main(process.argv.slice(2), {
-    out: (t) => process.stdout.write(t),
-    err: (t) => process.stderr.write(t),
-    isTTY: Boolean(process.stdout.isTTY && process.stdin.isTTY),
-    env: process.env,
-    cwd: process.cwd(),
-  }).then(
-    (code) => {
-      process.exitCode = code;
-    },
-    (e) => {
-      process.stderr.write(`${String(e)}\n`);
-      process.exitCode = EXIT.internal;
-    },
-  );
 }

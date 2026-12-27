@@ -1,4 +1,4 @@
-import { drawio, memoryProject } from '../testing';
+import { drawio, memoryProject } from '../testing.js';
 
 const diagram = drawio({
   shapes: [{ id: 'e', type: 'endpoint', label: 'GET /items' }, { id: 'f', type: 'function', label: 'Get Items' }, { id: 't', type: 'table', label: 'Items' }],

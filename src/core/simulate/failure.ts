@@ -1,10 +1,10 @@
-import { hookError } from '../kinds/hooks';
-import type { Catalog } from '../kinds/registry';
-import { BUCKET, BUS, CLIENT, ENDPOINT, FUNCTION, QUEUE, SCHEDULE, TABLE, TOPIC } from '../kinds/aws/helpers';
-import { kindWord } from '../format';
-import { AppModel, Connection, Resource } from '../model';
-import { createGraph, dlqOf, documented, maxReceivesOf, namedDlq, q, retentionOf, sourced, visibilityOf } from './graph';
-import { DISCLAIMER, LIMITS, LIMITS_NOTE, SourcedNumber } from './limits';
+import { hookError } from '../kinds/hooks.js';
+import type { Catalog } from '../kinds/registry.js';
+import { BUCKET, BUS, CLIENT, ENDPOINT, FUNCTION, QUEUE, SCHEDULE, TABLE, TOPIC } from '../kinds/aws/helpers.js';
+import { kindWord } from '../format.js';
+import { AppModel, Connection, Resource } from '../model.js';
+import { createGraph, dlqOf, documented, maxReceivesOf, namedDlq, q, retentionOf, sourced, visibilityOf } from './graph.js';
+import { DISCLAIMER, LIMITS, LIMITS_NOTE, SourcedNumber } from './limits.js';
 
 /** The documented behaviour each line of a failure report applies. `source` says where to check it. */
 export const FAILURE_RULES = {

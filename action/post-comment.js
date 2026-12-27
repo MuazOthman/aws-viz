@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-'use strict';
 /**
  * Creates or updates the one aws-viz comment on a pull request.
  *
@@ -19,6 +18,8 @@
  * The files are data. Nothing in them is run, used as a path, or put in a command.
  */
 
+import nodeFs, { realpathSync } from 'fs';
+import nodePath from 'path';
 const MARKER = '<!-- aws-viz-report -->';
 /** GitHub refuses a longer comment. */
 const MAX_COMMENT = 65536;
@@ -67,7 +68,7 @@ function validate(input) {
  * Reads one of the known files of the artifact. The name must be one of `FILES`: a name from anywhere
  * else is refused, as is anything that is not a plain file directly in the folder (a link, a folder).
  */
-function readArtifactFile(dir, name, fs = require('fs'), path = require('path')) {
+function readArtifactFile(dir, name, fs = nodeFs, path = nodePath) {
   if (!Object.values(FILES).includes(name)) throw new RefusedError(`'${String(name).slice(0, 40)}' is not a file of the report.`);
   const full = path.join(dir, name);
   let stat;
@@ -83,7 +84,7 @@ function readArtifactFile(dir, name, fs = require('fs'), path = require('path'))
 
 function apiBase(url) {
   const base = (url || 'https://api.github.com').replace(/\/+$/, '');
-  if (!/^https:\/\/[A-Za-z0-9.-]+(:\d+)?(\/[A-Za-z0-9._\/-]*)?$/.test(base)) throw new RefusedError('GITHUB_API_URL is not an https address.');
+  if (!/^https:\/\/[A-Za-z0-9.-]+(:\d+)?(\/[A-Za-z0-9._/-]*)?$/.test(base)) throw new RefusedError('GITHUB_API_URL is not an https address.');
   return base;
 }
 
@@ -149,8 +150,8 @@ async function postComment(options) {
 
 /** Reads the environment and the files, checks them, and posts. */
 async function main(env, deps = {}) {
-  const fs = deps.fs || require('fs');
-  const path = deps.path || require('path');
+  const fs = deps.fs || nodeFs;
+  const path = deps.path || nodePath;
   const dir = env.ARTIFACT_DIR;
   if (!dir) throw new RefusedError('ARTIFACT_DIR is not set.');
   const comment = readArtifactFile(dir, FILES.comment, fs, path);
@@ -174,9 +175,9 @@ async function main(env, deps = {}) {
   });
 }
 
-module.exports = { MARKER, MAX_COMMENT, MAX_FILE_BYTES, FILES, UNTRUSTED_NOTE, RefusedError, parsePrNumber, validate, readArtifactFile, postComment, main };
+export { MARKER, MAX_COMMENT, MAX_FILE_BYTES, FILES, UNTRUSTED_NOTE, RefusedError, parsePrNumber, validate, readArtifactFile, postComment, main };
 
-if (require.main === module) {
+if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
   main(process.env).then(
     (result) => {
       // Fixed words only: nothing from the report is printed.

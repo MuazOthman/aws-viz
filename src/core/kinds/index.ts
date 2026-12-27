@@ -1,22 +1,22 @@
-import { withContractSettings } from '../contracts/settings';
-import { Catalog, Plugin } from './registry';
-import { network } from './aws/network';
-import { serverless } from './aws/serverless';
-import { appsync } from './aws/appsync';
-import { bedrock } from './aws/bedrock';
-import { cloudfront } from './aws/cloudfront';
-import { cognito } from './aws/cognito';
-import { ecs } from './aws/ecs';
-import { eventing } from './aws/eventing';
-import { kinesis } from './aws/kinesis';
-import { secrets } from './aws/secrets';
-import { stepFunctions } from './aws/stepfunctions';
-import { python } from '../languages/python';
-import { typescript } from '../languages/typescript';
-import { cdk, sam, terraform } from '../targets';
+import { withContractSettings } from '../contracts/settings.js';
+import { Catalog, Plugin } from './registry.js';
+import { network } from './aws/network.js';
+import { serverless } from './aws/serverless.js';
+import { appsync } from './aws/appsync.js';
+import { bedrock } from './aws/bedrock.js';
+import { cloudfront } from './aws/cloudfront.js';
+import { cognito } from './aws/cognito.js';
+import { ecs } from './aws/ecs.js';
+import { eventing } from './aws/eventing.js';
+import { kinesis } from './aws/kinesis.js';
+import { secrets } from './aws/secrets.js';
+import { stepFunctions } from './aws/stepfunctions.js';
+import { python } from '../languages/python.js';
+import { typescript } from '../languages/typescript.js';
+import { cdk, sam, terraform } from '../targets/index.js';
 
-export * from './registry';
-export type * from './hooks';
+export * from './registry.js';
+export type * from './hooks.js';
 
 /** The languages and frameworks built into aws-viz. They use the same definitions a plugin does. */
 export const builtInOutputs: Plugin = { name: 'aws-viz-outputs', languages: [typescript, python], targets: [sam, cdk, terraform] };

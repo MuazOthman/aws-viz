@@ -1,14 +1,14 @@
-import type { Config } from '../config';
-import { createContext } from '../context';
-import { Diagnostics } from '../diagnostics';
-import { FUNCTION, languageOf } from '../kinds/aws/helpers';
-import type { Catalog } from '../kinds/registry';
-import { describeFunction } from '../languages/describe';
-import type { FunctionDescription, HandlerOutput } from '../languages/types';
-import { AppModel } from '../model';
+import type { Config } from '../config.js';
+import { createContext } from '../context.js';
+import { Diagnostics } from '../diagnostics.js';
+import { FUNCTION, languageOf } from '../kinds/aws/helpers.js';
+import type { Catalog } from '../kinds/registry.js';
+import { describeFunction } from '../languages/describe.js';
+import type { FunctionDescription, HandlerOutput } from '../languages/types.js';
+import { AppModel } from '../model.js';
 
-export { generatedDir, SAMPLE_EVENTS } from '../languages/describe';
-export type { HandlerOutput } from '../languages/types';
+export { generatedDir, SAMPLE_EVENTS } from '../languages/describe.js';
+export type { HandlerOutput } from '../languages/types.js';
 
 /** Works out every handler file for the model. Pure: returns contents, writes nothing. */
 export function emitHandlers(model: AppModel, config: Config, catalog: Catalog): HandlerOutput {

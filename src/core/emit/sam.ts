@@ -1,13 +1,13 @@
-import type { Config } from '../config';
-import { createContext, createEmitContext } from '../context';
-import { Diagnostics } from '../diagnostics';
-import type { Catalog } from '../kinds/registry';
-import { DEFAULT_MEMORY, DEFAULT_TIMEOUT, defaultRuntimeOf, FUNCTION } from '../kinds/aws/helpers';
-import { AppModel } from '../model';
-import { alarmResources } from '../ops/alarms';
-import { parseDuration } from '../settings';
-import { clone, isPlainObject } from '../util';
-import { Template, TemplateBuilder } from './template';
+import type { Config } from '../config.js';
+import { createContext, createEmitContext } from '../context.js';
+import { Diagnostics } from '../diagnostics.js';
+import type { Catalog } from '../kinds/registry.js';
+import { DEFAULT_MEMORY, DEFAULT_TIMEOUT, defaultRuntimeOf, FUNCTION } from '../kinds/aws/helpers.js';
+import { AppModel } from '../model.js';
+import { alarmResources } from '../ops/alarms.js';
+import { parseDuration } from '../settings.js';
+import { clone, isPlainObject } from '../util.js';
+import { Template, TemplateBuilder } from './template.js';
 
 export interface SamOutput {
   template: Template;

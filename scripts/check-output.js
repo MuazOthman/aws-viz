@@ -12,13 +12,13 @@
  *   --strict   Fail if a check cannot run, instead of only saying so. CI uses it.
  * Needs `pnpm build` first, and the Python tools (pip install -r scripts/requirements.txt) on the PATH.
  */
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
-const { spawnSync } = require('child_process');
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { spawnSync } from 'child_process';
 
-const root = path.join(__dirname, '..');
-const lib = require(path.join(root, 'dist'));
+const root = path.join(import.meta.dirname, '..');
+const lib = await import('../dist/index.js');
 const args = process.argv.slice(2);
 const strict = args.includes('--strict');
 const skipProject = args.includes('--skip-project');
@@ -131,7 +131,7 @@ function projectChecks(dir, failures, name) {
   const bin = (tool) => path.join(sharedModules, 'node_modules', '.bin', tool);
   const tsc = run(bin('tsc'), ['--noEmit', '-p', '.'], { cwd: dir });
   if (!tsc.ok) failures.push(`${name}: the generated project does not type-check:\n${tsc.out.slice(0, 3000)}`);
-  const entries = Object.values(JSON.parse(run('python3', [path.join(__dirname, 'sam_transform.py'), path.join(dir, 'template.yaml')]).stdout || '{}').Resources || {})
+  const entries = Object.values(JSON.parse(run('python3', [path.join(import.meta.dirname, 'sam_transform.py'), path.join(dir, 'template.yaml')]).stdout || '{}').Resources || {})
     .filter((r) => r.Type === 'AWS::Lambda::Function')
     .map((r) => (r.Metadata && r.Metadata.BuildProperties ? r.Metadata.BuildProperties.EntryPoints : []))
     .flat();
@@ -176,7 +176,7 @@ function main() {
         if (errors.length > 0) failures.push(`${name}: cfn-lint errors:\n${errors.join('\n')}`);
       }
       if (sam.ok) {
-        const r = run('python3', [path.join(__dirname, 'sam_transform.py'), template]);
+        const r = run('python3', [path.join(import.meta.dirname, 'sam_transform.py'), template]);
         let transformed;
         try {
           transformed = JSON.parse(r.stdout);

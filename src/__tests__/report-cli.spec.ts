@@ -2,12 +2,12 @@ import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import type { CommandContext } from '../cli/command';
-import { commands, REPORT_FILES } from '../cli/commands/ci';
-import { COMMENT_MARKER, DEFAULT_APPROVAL_LABEL } from '../core/report';
-import { applyPlan } from '../node/apply';
-import { planProject } from '../node/project';
-import { drawio } from '../testing';
+import type { CommandContext } from '../cli/command.js';
+import { commands, REPORT_FILES } from '../cli/commands/ci.js';
+import { COMMENT_MARKER, DEFAULT_APPROVAL_LABEL } from '../core/report/index.js';
+import { applyPlan } from '../node/apply.js';
+import { planProject } from '../node/project.js';
+import { drawio } from '../testing.js';
 
 const BEFORE = drawio({ id: 'main', name: 'Main', shapes: [{ id: 'f', type: 'function', label: 'Get Items' }, { id: 'b', type: 'bucket', label: 'Old Files' }], edges: [{ id: 'e1', from: 'f', to: 'b', label: 'write' }] });
 const AFTER = drawio({ id: 'main', name: 'Main', shapes: [{ id: 'f', type: 'function', label: 'Get Items' }, { id: 't', type: 'table', label: 'Items @octocat </details>' }], edges: [{ id: 'e1', from: 'f', to: 't', label: 'read' }] });
@@ -242,7 +242,7 @@ describe('aws-viz ci report', () => {
   });
 
   it('with --plugins, every part of the report knows them, and one that cannot be loaded fails the check', async () => {
-    fs.cpSync(path.join(__dirname, '..', '..', 'examples', 'plugin-example'), path.join(dir, 'places'), { recursive: true });
+    fs.cpSync(path.join(import.meta.dirname, '..', '..', 'examples', 'plugin-example'), path.join(dir, 'places'), { recursive: true });
     fs.writeFileSync(path.join(dir, 'aws-viz.config.json'), JSON.stringify({ version: 1, plugins: ['./places'] }));
     fs.writeFileSync(path.join(dir, 'app.drawio'), drawio({ shapes: [{ id: 'f', type: 'function', label: 'Find', props: { 'cost.requests': '1M/month' } }, { id: 'p', type: 'box', label: 'Places', props: { 'aws-viz.kind': 'example.location.placeindex' } }, { id: 'q', type: 'box', label: 'Unused', props: { 'aws-viz.kind': 'example.location.placeindex' } }], edges: [{ id: 'e', from: 'f', to: 'p' }] }));
     await run({ base: 'HEAD', 'fail-on': ['none'], plugins: true });

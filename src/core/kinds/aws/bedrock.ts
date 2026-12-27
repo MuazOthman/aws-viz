@@ -1,7 +1,7 @@
-import { Resource } from '../../model';
-import { ConnectionRule, defineConnection, defineKind, ModelContext, Plugin } from '../registry';
-import { FUNCTION, grant, setEnv } from './helpers';
-import { MODEL, WORKFLOW } from './common';
+import { Resource } from '../../model.js';
+import { ConnectionRule, defineConnection, defineKind, ModelContext, Plugin } from '../registry.js';
+import { FUNCTION, grant, setEnv } from './helpers.js';
+import { MODEL, WORKFLOW } from './common.js';
 
 // ============================================================================================
 // Bedrock (E-20)

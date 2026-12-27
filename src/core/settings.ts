@@ -1,4 +1,4 @@
-import { nearest } from './util';
+import { nearest } from './util.js';
 
 /**
  * A small schema language for settings on shapes and options on arrows.

@@ -9,14 +9,14 @@
  * State files hold secrets. Nothing marked sensitive is copied, environment variables and tags whose name
  * or value looks like a secret are left out, and plain boxes carry a name and a type only.
  */
-import { hookError } from '../kinds/hooks';
-import type { TerraformImport } from '../kinds/hooks';
-import type { Catalog } from '../kinds/registry';
-import { toLogicalId } from '../names';
-import { compareStrings, isPlainObject } from '../util';
-import { importTemplate } from './template';
-import { GENERIC_KIND, IMPORT_CODES, ImportOptions, ImportResult } from './types';
-import type { Diagnostic } from '../model';
+import { hookError } from '../kinds/hooks.js';
+import type { TerraformImport } from '../kinds/hooks.js';
+import type { Catalog } from '../kinds/registry.js';
+import { toLogicalId } from '../names.js';
+import { compareStrings, isPlainObject } from '../util.js';
+import { importTemplate } from './template.js';
+import { GENERIC_KIND, IMPORT_CODES, ImportOptions, ImportResult } from './types.js';
+import type { Diagnostic } from '../model.js';
 
 type Json = Record<string, unknown>;
 

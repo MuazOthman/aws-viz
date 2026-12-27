@@ -3,7 +3,7 @@
  * The strings for the nine original kinds are the ones in the sample diagrams; the others are the styles
  * draw.io's own AWS palette gives those shapes.
  */
-import type { KindDefinition, ShapeMatcher } from '../kinds/registry';
+import type { KindDefinition, ShapeMatcher } from '../kinds/registry.js';
 
 const AWS = 'mxgraph.aws4.';
 const strip = (name: string) => (name.startsWith(AWS) ? name.slice(AWS.length) : name);

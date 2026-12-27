@@ -1,4 +1,4 @@
-import { compareStrings } from '../util';
+import { compareStrings } from '../util.js';
 
 /**
  * A small layered layout, written for aws-viz so that importing needs no layout library.

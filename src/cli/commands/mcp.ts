@@ -1,5 +1,6 @@
-import { serveStdio } from '../../mcp/server';
-import { Command, EXIT } from '../command';
+import { serveStdio } from '../../mcp/server.js';
+import { packageVersion } from '../../node/version.js';
+import { Command, EXIT } from '../command.js';
 
 export const mcp: Command = {
   name: 'mcp',
@@ -27,7 +28,7 @@ Example configuration (.mcp.json):
   },
   async run(ctx) {
     // Standard output carries only protocol messages, so nothing is printed through ctx.out.
-    await serveStdio({ cwd: ctx.cwd, readOnly: ctx.flags['read-only'] === true, plugins: ctx.flags['plugins'] === true });
+    await serveStdio({ cwd: ctx.cwd, readOnly: ctx.flags['read-only'] === true, plugins: ctx.flags['plugins'] === true, version: packageVersion() });
     return EXIT.ok;
   },
 };

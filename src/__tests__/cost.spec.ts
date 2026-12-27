@@ -1,7 +1,7 @@
-import { costMarkdown, costOverlays, COST_USAGE, estimateCost, formatCost, loadPrices, missingPrices, parseUsage, Price, PriceData, REQUIRED_PRICES, UNVERIFIED_PRICES_WARNING } from '../core/cost';
-import { defaultCatalog } from '../core/kinds';
-import type { AppModel } from '../core/model';
-import { drawio, memoryProject, TestEdge, TestShape } from '../testing';
+import { costMarkdown, costOverlays, COST_USAGE, estimateCost, formatCost, loadPrices, missingPrices, parseUsage, Price, PriceData, REQUIRED_PRICES, UNVERIFIED_PRICES_WARNING } from '../core/cost/index.js';
+import { defaultCatalog } from '../core/kinds/index.js';
+import type { AppModel } from '../core/model.js';
+import { drawio, memoryProject, TestEdge, TestShape } from '../testing.js';
 
 /**
  * A fixed price table with round numbers, so the expected values below can be worked out by hand

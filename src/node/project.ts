@@ -1,11 +1,12 @@
 import * as fs from 'fs';
+import { createRequire } from 'module';
 import * as path from 'path';
-import { Config, normaliseConfig } from '../core/config';
-import { Diagnostics } from '../core/diagnostics';
-import { Catalog, defaultCatalog, Plugin } from '../core/kinds';
-import { extractDrawioFromPng } from '../core/parser/drawio';
-import { plan, Plan, PlanInput } from '../core/plan';
-import type { Diagnostic } from '../core/model';
+import { Config, normaliseConfig } from '../core/config.js';
+import { Diagnostics } from '../core/diagnostics.js';
+import { Catalog, defaultCatalog, Plugin } from '../core/kinds/index.js';
+import { extractDrawioFromPng } from '../core/parser/drawio.js';
+import { plan, Plan, PlanInput } from '../core/plan.js';
+import type { Diagnostic } from '../core/model.js';
 
 export const CONFIG_FILE_NAME = 'aws-viz.config.json';
 const DIAGRAM_EXTENSIONS = ['.drawio', '.dio', '.drawio.svg', '.drawio.png', '.drawio.xml'];
@@ -109,9 +110,7 @@ export function loadPlugins(root: string, names: string[], trusted: boolean): { 
       continue;
     }
     try {
-      const resolved = require.resolve(name, { paths: [root] });
-      // oxlint-disable-next-line typescript/no-require-imports
-      const mod = require(resolved) as { default?: Plugin } & Plugin;
+      const mod = createRequire(path.join(path.resolve(root), 'package.json'))(name) as { default?: Plugin } & Plugin;
       const plugin = mod.default ?? mod;
       if (!plugin || typeof plugin.name !== 'string') throw new Error('it does not export a plugin');
       plugins.push(plugin);

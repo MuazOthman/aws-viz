@@ -1,7 +1,7 @@
 import { isMap, isScalar, isSeq } from 'yaml';
 import type { Node, Pair, YAMLMap, YAMLSeq } from 'yaml';
-import { clone, deepEqual, isPlainObject } from '../util';
-import { emitLines, emitYaml, keyText, nodeToJs, pairLines, readYaml, YamlDoc } from './cfn';
+import { clone, deepEqual, isPlainObject } from '../util.js';
+import { emitLines, emitYaml, keyText, nodeToJs, pairLines, readYaml, YamlDoc } from './cfn.js';
 
 /**
  * Edits to a YAML file that leave everything else byte-for-byte the same.

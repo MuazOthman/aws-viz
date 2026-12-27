@@ -1,19 +1,19 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import type { CommandContext } from '../cli/command';
-import { commands } from '../cli/commands/review';
-import { normaliseConfig } from '../core/config';
-import { applyDiagramEdits } from '../core/diagram-edit';
-import { CODES } from '../core/diagnostics';
-import { defaultCatalog } from '../core/kinds';
-import type { ReviewRule } from '../core/kinds';
-import type { Diagnostic } from '../core/model';
-import { areaOf, formatReview, groupByArea, review, REVIEW_CODES, REVIEW_RULES } from '../core/review';
-import { readYaml } from '../core/yaml/cfn';
-import { drawio, memoryProject, TestPage } from '../testing';
+import type { CommandContext } from '../cli/command.js';
+import { commands } from '../cli/commands/review.js';
+import { normaliseConfig } from '../core/config.js';
+import { applyDiagramEdits } from '../core/diagram-edit.js';
+import { CODES } from '../core/diagnostics.js';
+import { defaultCatalog } from '../core/kinds/index.js';
+import type { ReviewRule } from '../core/kinds/index.js';
+import type { Diagnostic } from '../core/model.js';
+import { areaOf, formatReview, groupByArea, review, REVIEW_CODES, REVIEW_RULES } from '../core/review/index.js';
+import { readYaml } from '../core/yaml/cfn.js';
+import { drawio, memoryProject, TestPage } from '../testing.js';
 
-const SAMPLES = path.join(__dirname, '..', '..', 'Sample Files');
+const SAMPLES = path.join(import.meta.dirname, '..', '..', 'Sample Files');
 
 function run(page: TestPage, config: unknown = undefined, catalog = defaultCatalog()): Diagnostic[] {
   const p = memoryProject({ 'app.drawio': drawio(page) }, config, catalog).plan();

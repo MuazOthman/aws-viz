@@ -3,7 +3,7 @@
  * `scripts/update-prices.js` from the public AWS price list, and ship with the package,
  * so an estimate needs no network and gives the same answer every time.
  */
-import { GENERATED_PRICES } from './prices.generated';
+import { GENERATED_PRICES } from './prices.generated.js';
 
 /** One price, with where it came from so it can be checked against the price list. */
 export interface Price {

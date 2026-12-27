@@ -1,4 +1,4 @@
-import { extractInnerText } from '../core/parser/html';
+import { extractInnerText } from '../core/parser/html.js';
 
 describe('extractInnerText', () => {
   it.each([

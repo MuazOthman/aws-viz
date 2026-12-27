@@ -1,5 +1,5 @@
-import { Connection, Grant, Resource, Severity } from '../../model';
-import type { EmitContext, ModelContext } from '../registry';
+import { Connection, Grant, Resource, Severity } from '../../model.js';
+import type { EmitContext, ModelContext } from '../registry.js';
 
 /** Kinds added in 0.2. The nine original kinds are named in helpers.ts. */
 export const WORKFLOW = 'aws.stepfunctions.workflow';

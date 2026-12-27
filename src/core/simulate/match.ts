@@ -1,4 +1,4 @@
-import { isPlainObject } from '../util';
+import { isPlainObject } from '../util.js';
 
 /** The result of testing one filter against one event. */
 export interface Match {

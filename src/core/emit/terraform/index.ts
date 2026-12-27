@@ -8,16 +8,16 @@
  * Permissions come from `Connection.grants`, as in every output: one `aws_iam_role_policy` per grant,
  * with exactly its actions and resources.
  */
-import type { Config } from '../../config';
-import { Diagnostics } from '../../diagnostics';
-import { createContext } from '../../context';
-import type { Catalog, ModelContext, TerraformEmitContext } from '../../kinds/registry';
-import { AppModel } from '../../model';
-import { toSnakeCase } from '../../names';
-import { Blueprint, buildBlueprint, ENVIRONMENT_DEFAULT, parseSub, StatementSpec, Sub, SubRef, Unsupported, UNSUPPORTED_CODE } from '../cdk/blueprint';
-import { attr, Block, block, call, Expr, expr, HclValue, hclName, hclValue, Item, nested, template, writeFile } from './hcl';
+import type { Config } from '../../config.js';
+import { Diagnostics } from '../../diagnostics.js';
+import { createContext } from '../../context.js';
+import type { Catalog, ModelContext, TerraformEmitContext } from '../../kinds/registry.js';
+import { AppModel } from '../../model.js';
+import { toSnakeCase } from '../../names.js';
+import { Blueprint, buildBlueprint, ENVIRONMENT_DEFAULT, parseSub, StatementSpec, Sub, SubRef, Unsupported, UNSUPPORTED_CODE } from '../cdk/blueprint.js';
+import { attr, Block, block, call, Expr, expr, HclValue, hclName, hclValue, Item, nested, template, writeFile } from './hcl.js';
 
-export type { Unsupported } from '../cdk/blueprint';
+export type { Unsupported } from '../cdk/blueprint.js';
 
 export interface TerraformOutput {
   /** Rewritten on every run; marked "do not edit". */

@@ -1,8 +1,8 @@
 /** Writes a model as a Mermaid flowchart, for places that draw Mermaid: pull request comments, wikis. */
-import type { Catalog } from '../kinds/registry';
-import type { AppModel, ChangeSet, Container, ResourceOp } from '../model';
-import { compareStrings } from '../util';
-import { clip, firstLine, Glyph, glyphOf, indexChanges, kindLabel, OP_SYMBOL } from './shared';
+import type { Catalog } from '../kinds/registry.js';
+import type { AppModel, ChangeSet, Container, ResourceOp } from '../model.js';
+import { compareStrings } from '../util.js';
+import { clip, firstLine, Glyph, glyphOf, indexChanges, kindLabel, OP_SYMBOL } from './shared.js';
 
 export interface MermaidOptions {
   /** Mark resources by what the change set does to them. */

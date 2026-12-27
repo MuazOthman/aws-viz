@@ -1,10 +1,10 @@
 /** Describes a function for the languages: what invokes it, what it uses, and a sample event. */
-import type { Config } from '../config';
-import { BUCKET, BUS, ENDPOINT, FUNCTION, QUEUE, SCHEDULE, TABLE, TOPIC } from '../kinds/aws/helpers';
-import type { ModelContext, TriggerSpec } from '../kinds/registry';
-import type { Connection, Resource } from '../model';
-import { toCamelCase } from '../names';
-import type { FunctionDescription, FunctionTarget, FunctionTrigger } from './types';
+import type { Config } from '../config.js';
+import { BUCKET, BUS, ENDPOINT, FUNCTION, QUEUE, SCHEDULE, TABLE, TOPIC } from '../kinds/aws/helpers.js';
+import type { ModelContext, TriggerSpec } from '../kinds/registry.js';
+import type { Connection, Resource } from '../model.js';
+import { toCamelCase } from '../names.js';
+import type { FunctionDescription, FunctionTarget, FunctionTrigger } from './types.js';
 
 export function generatedDir(config: Config): string {
   const dir = config.handlers.directory;

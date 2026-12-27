@@ -1,6 +1,6 @@
-import { drawio, memoryProject, TestPage } from '../testing';
-import { parseLock, serialiseLock } from '../core/lock';
-import { Diagnostics } from '../core/diagnostics';
+import { drawio, memoryProject, TestPage } from '../testing.js';
+import { parseLock, serialiseLock } from '../core/lock.js';
+import { Diagnostics } from '../core/diagnostics.js';
 
 const page = (over: Partial<TestPage> = {}): TestPage => ({
   id: 'p1',

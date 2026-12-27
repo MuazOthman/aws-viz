@@ -1,10 +1,10 @@
-import { Connection, Container, Intent, Resource, Severity } from '../../model';
-import { SettingsSchema } from '../../settings';
-import { isPlainObject, shortHash } from '../../util';
-import { ConnectionRule, defineConnection, defineKind, EmitContext, ModelContext, Plugin, VerbSpec } from '../registry';
-import { BUCKET, BUS, CLIENT, QUEUE, TABLE, TOPIC, grant, tagsOf } from './helpers';
-import { SECRET, externalOf, grantsOf, pairId, problem, statementOf } from './common';
-import { DATABASE, ECS_SERVICE, LOAD_BALANCER, fargateDependencies, isExternal, publicDependencies, publicSubnetIds, securityGroupOf, subnetIds, vpcId, vpcOf, vpcRef } from './network';
+import { Connection, Container, Intent, Resource, Severity } from '../../model.js';
+import { SettingsSchema } from '../../settings.js';
+import { isPlainObject, shortHash } from '../../util.js';
+import { ConnectionRule, defineConnection, defineKind, EmitContext, ModelContext, Plugin, VerbSpec } from '../registry.js';
+import { BUCKET, BUS, CLIENT, QUEUE, TABLE, TOPIC, grant, tagsOf } from './helpers.js';
+import { SECRET, externalOf, grantsOf, pairId, problem, statementOf } from './common.js';
+import { DATABASE, ECS_SERVICE, LOAD_BALANCER, fargateDependencies, isExternal, publicDependencies, publicSubnetIds, securityGroupOf, subnetIds, vpcId, vpcOf, vpcRef } from './network.js';
 
 // ============================================================================================
 // ECS on Fargate behind an Application Load Balancer (E-19)

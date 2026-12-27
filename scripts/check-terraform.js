@@ -15,10 +15,9 @@
  * releases.hashicorp.com and github.com/opentofu into the scratch folder (AWS_VIZ_CHECK_DIR, default:
  * <tmp>/aws-viz-check). If neither can be had, only step 1 runs, and the script says so and fails.
  */
-'use strict';
-const fs = require('fs');
-const path = require('path');
-const { loadEngine, diagrams, run, SCRATCH } = require('./check-cdk.js');
+import fs, { realpathSync } from 'fs';
+import path from 'path';
+import { loadEngine, diagrams, run, SCRATCH } from './check-cdk.js';
 
 const WORK = path.join(SCRATCH, 'tf-check');
 const BIN = path.join(WORK, 'bin');
@@ -211,5 +210,5 @@ function main() {
   process.exitCode = failed ? 1 : 0;
 }
 
-module.exports = { structure };
-if (require.main === module) main();
+export { structure };
+if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) main();

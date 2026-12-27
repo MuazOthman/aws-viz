@@ -1,9 +1,9 @@
-import type { Severity } from '../model';
-import type { BuiltInRule, ReviewArea, RuleStatus } from './context';
-import { clarityRules } from './rules/clarity';
-import { costRules } from './rules/cost';
-import { reliabilityRules } from './rules/reliability';
-import { securityRules } from './rules/security';
+import type { Severity } from '../model.js';
+import type { BuiltInRule, ReviewArea, RuleStatus } from './context.js';
+import { clarityRules } from './rules/clarity.js';
+import { costRules } from './rules/cost.js';
+import { reliabilityRules } from './rules/reliability.js';
+import { securityRules } from './rules/security.js';
 
 /** Every built-in review rule, in code order. */
 export const BUILT_IN_RULES: BuiltInRule[] = [...securityRules, ...reliabilityRules, ...costRules, ...clarityRules];

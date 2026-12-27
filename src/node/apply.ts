@@ -1,8 +1,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import type { Plan } from '../core/plan';
-import { sha256 } from '../core/util';
-import { ProjectError, readProjectFile, resolveInside } from './project';
+import type { Plan } from '../core/plan.js';
+import { sha256 } from '../core/util.js';
+import { ProjectError, readProjectFile, resolveInside } from './project.js';
 
 export class ApplyError extends ProjectError {
   constructor(readonly code: string, message: string, hint?: string) {

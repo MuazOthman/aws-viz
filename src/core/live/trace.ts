@@ -2,10 +2,10 @@
  * Follows one request through the diagram, from an X-Ray trace.
  * Pure: takes the output of `aws xray batch-get-traces` as data.
  */
-import { BUCKET, BUS, ENDPOINT, FUNCTION, QUEUE, TABLE, TOPIC } from '../kinds/aws/helpers';
-import type { AppModel, Resource } from '../model';
-import { isPlainObject } from '../util';
-import { HTTP_API_LOGICAL_ID, shortMs } from './metrics';
+import { BUCKET, BUS, ENDPOINT, FUNCTION, QUEUE, TABLE, TOPIC } from '../kinds/aws/helpers.js';
+import type { AppModel, Resource } from '../model.js';
+import { isPlainObject } from '../util.js';
+import { HTTP_API_LOGICAL_ID, shortMs } from './metrics.js';
 
 export interface TraceStep {
   /** 1 for the first stop of the request, and so on. */

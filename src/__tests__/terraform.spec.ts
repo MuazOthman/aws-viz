@@ -1,14 +1,13 @@
-import { normaliseConfig } from '../core/config';
-import { Diagnostics } from '../core/diagnostics';
-import { emitTerraform } from '../core/emit/terraform';
-import { attr, block, expr, hclName, hclString, hclValue, nested, template, writeBlock } from '../core/emit/terraform/hcl';
-import { defaultCatalog, defineKind } from '../core/kinds';
-import type { Catalog } from '../core/kinds';
-import { drawio, memoryProject, TestPage } from '../testing';
+import { normaliseConfig } from '../core/config.js';
+import { Diagnostics } from '../core/diagnostics.js';
+import { emitTerraform } from '../core/emit/terraform/index.js';
+import { attr, block, expr, hclName, hclString, hclValue, nested, template, writeBlock } from '../core/emit/terraform/hcl.js';
+import { defaultCatalog, defineKind } from '../core/kinds/index.js';
+import type { Catalog } from '../core/kinds/index.js';
+import { drawio, memoryProject, TestPage } from '../testing.js';
 
 // The structure check of scripts/check-terraform.js: strings closed, braces balanced.
-// oxlint-disable-next-line typescript/no-require-imports
-const { structure } = require('../../scripts/check-terraform.js') as { structure(text: string, file: string): string[] };
+const { structure } = (await import(new URL('../../scripts/check-terraform.js', import.meta.url).href)) as { structure(text: string, file: string): string[] };
 
 function terraform(page: TestPage, config?: unknown, catalog: Catalog = defaultCatalog()) {
   const plan = memoryProject({ 'app.drawio': drawio(page) }, config, catalog).plan();

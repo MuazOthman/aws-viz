@@ -2,13 +2,22 @@
   "name": "@muazothman/aws-viz",
   "version": "0.0.0",
   "description": "Terraform for diagrams: plan and generate AWS applications from a draw.io file",
-  "main": "dist/index.js",
-  "types": "dist/index.d.ts",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./schema/*": "./schema/*",
+    "./package.json": "./package.json"
+  },
   "scripts": {
     "test": "vitest run",
     "test-with-coverage": "vitest run --coverage",
     "typecheck": "tsc --noEmit && tsc -p playground/tsconfig.json",
-    "lint": "tsc --noEmit && tsc -p playground/tsconfig.json && oxlint src",
+    "lint": "tsc --noEmit && tsc -p playground/tsconfig.json && oxlint src scripts action playground site",
     "build": "pnpm run clean && tsc -p tsconfig.build.json && node scripts/postbuild.js",
     "clean": "rimraf dist",
     "check:output": "node scripts/check-output.js",
@@ -41,7 +50,7 @@
     "yaml": "^2"
   },
   "bin": {
-    "aws-viz": "dist/cli/main.js"
+    "aws-viz": "dist/cli/bin.js"
   },
   "files": [
     "LICENSE",

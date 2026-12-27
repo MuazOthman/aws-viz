@@ -1,9 +1,9 @@
-import { Connection, Resource } from '../../model';
-import { parseHttpRoute } from '../../labels';
-import { nearest } from '../../util';
-import { ConnectionRule, defineConnection, defineKind, ModelContext, Plugin } from '../registry';
-import { ENDPOINT, FUNCTION, grant, tagsOf, words } from './helpers';
-import { USERPOOL, WORKFLOW, externalOf, problem } from './common';
+import { Connection, Resource } from '../../model.js';
+import { parseHttpRoute } from '../../labels.js';
+import { nearest } from '../../util.js';
+import { ConnectionRule, defineConnection, defineKind, ModelContext, Plugin } from '../registry.js';
+import { ENDPOINT, FUNCTION, grant, tagsOf, words } from './helpers.js';
+import { USERPOOL, WORKFLOW, externalOf, problem } from './common.js';
 
 // ============================================================================================
 // Cognito user pools (E-12)

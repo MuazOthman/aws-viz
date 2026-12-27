@@ -1,12 +1,12 @@
 import type { Node, StringLiteral } from 'typescript/ast';
 import { isCallExpression, isIdentifier, isImportDeclaration, isNewExpression, isTaggedTemplateExpression } from 'typescript/ast/is';
-import { parse, transpile } from './typescript';
-import { defaultCatalog } from '../core/kinds';
+import { parse, transpile } from './typescript.js';
+import { defaultCatalog } from '../core/kinds/index.js';
 import {
   checkCapacity, explainArchitecture, formatCapacity, formatFailure, formatWalk, LIMITS, matchEventPattern, matchHttpRoute, matchS3Key, matchSnsFilter,
   parseDurationMs, parseRate, scheduleRate, SimulationError, Walk, walkEvent, walkFailure, walkToTest,
-} from '../core/simulate';
-import { drawio, memoryProject, TestEdge, TestShape } from '../testing';
+} from '../core/simulate/index.js';
+import { drawio, memoryProject, TestEdge, TestShape } from '../testing.js';
 
 const catalog = defaultCatalog();
 const modelOf = (shapes: TestShape[], edges: TestEdge[] = []) => memoryProject({ 'app.drawio': drawio({ shapes, edges }) }).plan().model;

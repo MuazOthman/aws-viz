@@ -1,13 +1,13 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { importToDrawio } from '../core/import';
-import { defaultCatalog } from '../core/kinds';
-import { LOCK_FILE_NAME } from '../core/lock';
-import type { AppModel } from '../core/model';
-import { normaliseLabel } from '../core/names';
-import { stableStringify } from '../core/util';
-import { readYaml } from '../core/yaml/cfn';
-import { drawio, memoryProject, TestPage } from '../testing';
+import { importToDrawio } from '../core/import/index.js';
+import { defaultCatalog } from '../core/kinds/index.js';
+import { LOCK_FILE_NAME } from '../core/lock.js';
+import type { AppModel } from '../core/model.js';
+import { normaliseLabel } from '../core/names.js';
+import { stableStringify } from '../core/util.js';
+import { readYaml } from '../core/yaml/cfn.js';
+import { drawio, memoryProject, TestPage } from '../testing.js';
 
 /**
  * The round trip: diagram → template (the engine) → diagram (import) → model, compared with the first model.
@@ -25,7 +25,7 @@ import { drawio, memoryProject, TestPage } from '../testing';
  *  K5  `async=true` on a function-to-function arrow is used only by handler code, so it does not come back.
  */
 const catalog = defaultCatalog();
-const SAMPLES = path.join(__dirname, '..', '..', 'Sample Files');
+const SAMPLES = path.join(import.meta.dirname, '..', '..', 'Sample Files');
 
 interface Comparable {
   resources: string[];
