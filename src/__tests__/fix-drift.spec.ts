@@ -216,3 +216,18 @@ test('a policy added by hand is listed, without counting as drift', async () => 
   expect(r.out).toContain('+ /Resources/GetItems/Properties/Policies: AdministratorAccess');
   expect(r.out).not.toContain('Everything agrees.');
 });
+
+test('--apply does not edit a diagram that is not UTF-8', async () => {
+  generate(page());
+  edit('template.yaml', 'MemorySize: 256', 'MemorySize: 512');
+  const before = Buffer.concat([Buffer.from('<!-- Caf\xe9 -->\n', 'latin1'), fs.readFileSync(file('app.drawio'))]);
+  fs.writeFileSync(file('app.drawio'), before);
+  const { differences } = await report({});
+  const id = differences.find((d) => d.choices.some((c) => c.edits))!.id;
+  await expect(invoke({ apply: [id] })).rejects.toThrow(/AVZ422.*app\.drawio/);
+  expect(fs.readFileSync(file('app.drawio')).equals(before)).toBe(true);
+  // The same edit goes through once the file is UTF-8.
+  fs.writeFileSync(file('app.drawio'), before.toString('latin1'));
+  expect((await invoke({ apply: [id] })).out).toContain('memory=512');
+  expect(read('app.drawio')).toContain('Caf\u00e9');
+});

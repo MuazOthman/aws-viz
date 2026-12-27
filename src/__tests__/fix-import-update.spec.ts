@@ -147,3 +147,20 @@ describe('files', () => {
     expect((await invoke({ update: 'app.drawio' })).code).toBe(1);
   });
 });
+
+test('a diagram that is not UTF-8 is not updated', async () => {
+  const project = memoryProject({ 'app.drawio': drawio(page('Orders')) });
+  project.generate();
+  write(project.files);
+  const template = read('template.yaml').replace('Resources:\n', 'Resources:\n  Jobs:\n    Type: AWS::SQS::Queue\n');
+  write({ 'template.yaml': template });
+  const file = path.join(dir, 'app.drawio');
+  const before = Buffer.concat([Buffer.from('<!-- Caf\xe9 -->\n', 'latin1'), fs.readFileSync(file)]);
+  fs.writeFileSync(file, before);
+  await expect(invoke({ update: 'app.drawio' })).rejects.toThrow(/AVZ422.*app\.drawio/);
+  expect(fs.readFileSync(file).equals(before)).toBe(true);
+  // The same update goes through once the file is UTF-8.
+  fs.writeFileSync(file, before.toString('latin1'));
+  expect((await invoke({ update: 'app.drawio' })).code).toBe(0);
+  expect(read('app.drawio')).toContain('Jobs');
+});

@@ -23,6 +23,28 @@ describe('the plan lists changes that belong to no shape', () => {
     expect(text(p)).not.toContain('No resource changes');
   });
 
+  test.each(['sam', 'cdk', 'terraform'])('target %s: a NAT gateway in a box that was there', (target) => {
+    const box = (nat: string): TestPage => ({ shapes: [{ id: 'v', type: 'box', label: 'Net', props: { 'aws-viz.kind': 'aws.vpc', nat }, width: 400, height: 400 }, { id: 'f', type: 'function', label: 'Worker', parent: 'v' }] });
+    const project = memoryProject({ 'app.drawio': drawio(box('false')) }, { target });
+    project.generate();
+    project.files['app.drawio'] = drawio(box('true'));
+    const p = project.plan();
+    expect(text(p)).toContain('  + NetNatGateway: new (AWS::EC2::NatGateway)\n');
+    expect(text(p)).not.toContain('No resource changes');
+    project.generate();
+    project.files['app.drawio'] = drawio(box('false'));
+    expect(text(project.plan())).toContain('  - NetNatGateway: removed\n');
+  });
+
+  test('a value for one environment', () => {
+    const config = (memory: number) => ({ environments: { dev: {}, prod: { resources: { Worker: { memory } } } } });
+    const project = memoryProject({ 'app.drawio': drawio(worker) }, config(512));
+    project.generate();
+    const shown = text(withConfig(project, config(1024)).plan());
+    expect(shown).toContain('  ~ Mappings.Environments.prod.WorkerMemorySize 512 → 1024\n');
+    expect(shown).not.toContain('No resource changes');
+  });
+
   test('CORS, and an API that comes or goes', () => {
     const project = memoryProject({ 'app.drawio': drawio(worker) });
     project.generate();
