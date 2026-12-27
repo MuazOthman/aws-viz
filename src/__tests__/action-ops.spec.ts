@@ -28,7 +28,7 @@ describe('pipelineTemplate', () => {
 
   it('checks the generated files, tests, builds once and deploys to each environment in order', () => {
     const build = steps('build').map((s) => s.run ?? s.uses);
-    expect(build).toEqual([PIPELINE_ACTIONS.checkout, PIPELINE_ACTIONS.setupNode, 'npm ci', 'npx --yes @muazothman/aws-viz@1.2.3 generate --check', 'npm test --if-present', PIPELINE_ACTIONS.setupSam, 'sam build', PIPELINE_ACTIONS.uploadArtifact]);
+    expect(build).toEqual([PIPELINE_ACTIONS.checkout, PIPELINE_ACTIONS.setupNode, 'npm ci', 'npx --yes @muazothman/aws-viz@1.2.3 generate --check', 'npm test --if-present', PIPELINE_ACTIONS.setupSam, 'PATH="$PATH:$PWD/node_modules/.bin" sam build', PIPELINE_ACTIONS.uploadArtifact]);
     expect(workflow.jobs['deploy-dev'].needs).toBe('build');
     expect(workflow.jobs['deploy-prod'].needs).toBe('deploy-dev');
     for (const env of ['dev', 'prod']) {
@@ -39,7 +39,7 @@ describe('pipelineTemplate', () => {
       expect(deploy.run).toContain('--stack-name "$STACK_NAME-$ENVIRONMENT"');
       expect(deploy.run).toContain('--parameter-overrides "EnvironmentName=$ENVIRONMENT"');
       expect(deploy.run).not.toContain('\n');
-      expect(steps(`deploy-${env}`).some((s) => s.run === 'sam build' || s.uses?.startsWith('actions/checkout'))).toBe(false);
+      expect(steps(`deploy-${env}`).some((s) => s.run?.includes('sam build') || s.uses?.startsWith('actions/checkout'))).toBe(false);
     }
     expect(workflow.env).toEqual({ AWS_REGION: 'eu-west-1', STACK_NAME: 'orders' });
     expect(workflow.concurrency).toEqual({ group: 'deploy', 'cancel-in-progress': false });

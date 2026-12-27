@@ -440,9 +440,12 @@ const deploy: Command = {
       ctx.err("The generated files are out of date. Run 'aws-viz generate' first.\n");
       return exitCodeFor(p) !== EXIT.ok ? exitCodeFor(p) : EXIT.pending;
     }
+    // `sam build` looks for esbuild on the PATH, and it is in the project's packages.
+    const pathName = Object.keys(ctx.env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
+    const env = { ...ctx.env, [pathName]: [ctx.env[pathName], path.join(ctx.cwd, 'node_modules', '.bin')].filter(Boolean).join(path.delimiter) };
     const run = (cmd: string, args: string[], capture = false) => {
       ctx.out(`$ ${cmd} ${args.join(' ')}\n`);
-      return spawnSync(cmd, args, { cwd: ctx.cwd, stdio: capture ? ['inherit', 'pipe', 'inherit'] : 'inherit', encoding: 'utf-8', env: ctx.env, shell: process.platform === 'win32' });
+      return spawnSync(cmd, args, { cwd: ctx.cwd, stdio: capture ? ['inherit', 'pipe', 'inherit'] : 'inherit', encoding: 'utf-8', env, shell: process.platform === 'win32' });
     };
     const template = loadConfig(ctx.cwd).config.template;
     const build = run('sam', ['build', '--template', template]);

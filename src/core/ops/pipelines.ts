@@ -1,5 +1,6 @@
 /** A deployment workflow for the project aws-viz generates (GitHub Actions, credentials through OIDC). */
 import { NODE_MAJOR, WORKFLOW_ACTIONS } from '../emit/versions.js';
+import { samBuildArguments } from '../targets/index.js';
 
 export interface PipelineOptions {
   /** Environments in the order they are deployed, for example ['dev', 'prod']. Each is a GitHub environment. */
@@ -12,6 +13,18 @@ export interface PipelineOptions {
   nodeVersion?: number;
   /** Version of @muazothman/aws-viz that checks the generated files. Default: the newest. */
   awsVizVersion?: string;
+  /** The SAM template, relative to the project. Default 'template.yaml'. */
+  template?: string;
+  /** The project has npm packages to install and npm scripts to test with. Default true. */
+  npm?: boolean;
+  /** Python versions of the functions, such as ['3.15']. `sam build` needs each of them. Default: none. */
+  python?: string[];
+  /** Folder of the handlers, for the packages of Python functions. Default 'src/handlers'. */
+  handlersDirectory?: string;
+  /** The template has nested stacks, which need one more capability. */
+  nestedStacks?: boolean;
+  /** Load the plugins the config names when the generated files are checked. */
+  plugins?: boolean;
 }
 
 export { WORKFLOW_ACTIONS as PIPELINE_ACTIONS };
@@ -95,6 +108,10 @@ export function pipelineTemplate(kind: 'github', options: PipelineOptions): Reco
   const node = options.nodeVersion ?? NODE_MAJOR;
   if (!Number.isInteger(node) || node < 18 || node > 99) throw new Error('The Node.js version must be a major version, such as 26.');
   const version = options.awsVizVersion === undefined ? '' : `@${checked('The aws-viz version', options.awsVizVersion, /^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/)}`;
+  const template = checked('The template', options.template ?? 'template.yaml', /^[A-Za-z0-9_./][A-Za-z0-9_./ -]*$/);
+  const handlers = checked('The folder of the handlers', options.handlersDirectory ?? 'src/handlers', /^[A-Za-z0-9_./][A-Za-z0-9_./ -]*$/);
+  const python = (options.python ?? []).map((v) => checked('The Python version', v, /^3\.\d{1,2}$/));
+  const npm = options.npm !== false;
   const A = WORKFLOW_ACTIONS;
 
   const lines: string[] = [
@@ -133,17 +150,29 @@ export function pipelineTemplate(kind: 'github', options: PipelineOptions): Reco
     `      - uses: ${A.setupNode}`,
     '        with:',
     `          node-version: ${node}`,
-    '      - name: Install dependencies',
-    '        run: npm ci',
+    ...(python.length > 0 ? [`      - uses: ${A.setupPython}`, '        with:', '          python-version: |', ...python.map((v) => `            ${v}`)] : []),
+    ...(npm ? ['      - name: Install dependencies', '        run: npm ci'] : []),
     '      - name: Check that the generated files match the diagram',
-    `        run: npx --yes @muazothman/aws-viz${version} generate --check`,
-    '      - name: Test',
-    '        run: npm test --if-present',
+    `        run: npx --yes @muazothman/aws-viz${version} generate --check${options.plugins ? ' --plugins' : ''}`,
+    ...(npm ? ['      - name: Test', '        run: npm test --if-present'] : []),
+    ...(python.length > 0
+      ? [
+          '      - name: Test the Python functions',
+          '        run: |',
+          '          python -m pip install pytest boto3',
+          `          for file in "${handlers}"/*/requirements.txt; do`,
+          '            if [ -f "$file" ]; then python -m pip install -r "$file"; fi',
+          '          done',
+          '          # Exit code 5 means that there are no tests.',
+          '          python -m pytest || [ $? -eq 5 ]',
+        ]
+      : []),
     `      - uses: ${A.setupSam}`,
     '        with:',
     '          use-installer: true',
     '      - name: Build',
-    '        run: sam build',
+    // SAM looks for esbuild on the PATH, and it is one of the project's packages.
+    `        run: ${npm ? 'PATH="$PATH:$PWD/node_modules/.bin" ' : ''}sam ${samBuildArguments(template).join(' ')}`,
     `      - uses: ${A.uploadArtifact}`,
     '        with:',
     '          name: sam-build',
@@ -182,7 +211,7 @@ export function pipelineTemplate(kind: 'github', options: PipelineOptions): Reco
       '          --template-file .aws-sam/build/template.yaml',
       '          --stack-name "$STACK_NAME-$ENVIRONMENT"',
       '          --parameter-overrides "EnvironmentName=$ENVIRONMENT"',
-      '          --capabilities CAPABILITY_IAM',
+      `          --capabilities CAPABILITY_IAM${options.nestedStacks ? ' CAPABILITY_AUTO_EXPAND' : ''}`,
       '          --resolve-s3',
       '          --no-confirm-changeset',
       '          --no-fail-on-empty-changeset',

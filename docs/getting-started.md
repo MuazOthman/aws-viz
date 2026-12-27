@@ -92,6 +92,12 @@ CloudFormation change set with `sam deploy`, shows it, and asks before going on.
 would replace or delete anything that holds data, it says so separately. aws-viz never holds
 credentials: this uses your own SAM CLI and AWS CLI profile.
 
+`npx aws-viz pipeline` writes a GitHub Actions workflow that does the same on every push. It fits the project
+as it is now: write it again (delete the file first) after you add functions in another language, or stack boxes.
+
+If `sam build` by itself says `Cannot find esbuild`, your project has `esbuild` under `devDependencies`, which
+SAM does not install. Move it to `dependencies`, or use `npm run build`.
+
 ## 5. Keep it true
 
 Add this to your CI. It fails when someone changes the diagram without regenerating, or the reverse:
