@@ -236,8 +236,10 @@ export function walkFailure(model: AppModel, catalog: Catalog, input: FailureInp
     for (const c of g.inc(broken)) {
       const src = g.resource(c.from);
       if (src.kind === FUNCTION) {
-        add([src, broken], c, 'sdk-call', {
-          summary: `${q(src.label)} calls ${q(broken.label)}, which is unavailable, so the call fails.`,
+        const summary = `${q(src.label)} calls ${q(broken.label)}, which is unavailable, so the call fails.`;
+        // A rule from the catalog says what becomes of the call. The function fails either way.
+        if (!fromCatalog([src, broken], c, src, broken, summary)) add([src, broken], c, 'sdk-call', {
+          summary,
           retries: `The AWS SDK makes ${sourced(attempts)} per call.`,
           saved: 'Nothing here; see the lines for what invokes the function.',
           lost: 'Depends on what invokes the function (next lines).',

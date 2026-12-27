@@ -10,6 +10,7 @@ import { kindWord } from '../format.js';
 import { clone, isPlainObject } from '../util.js';
 import { createGraph, dlqOf, documented, Graph, maxReceivesOf, namedDlq, q, retentionOf, sourced } from './graph.js';
 import { DISCLAIMER } from './limits.js';
+import { eventOf, onBus, s3Notification, snsEnvelope } from './payloads.js';
 import { matchEventPattern, matchHttpRoute, matchS3Event, matchS3Key, matchSnsFilter, messageAttributes } from './match.js';
 
 export type Outcome = 'delivered' | 'filtered-out' | 'not-triggered';
@@ -48,7 +49,10 @@ export interface WalkStep {
   event?: Record<string, unknown>;
   /** For a step that invokes a function: the kind of event the function receives (a key of SAMPLE_EVENTS). */
   trigger?: string;
-  /** The event a function receives according to the rule that adds the arrow, when it is not one of SAMPLE_EVENTS. */
+  /**
+   * The event a function receives according to the rule that adds the arrow, or because of what the message came
+   * through (a topic wraps it, for example), when it is not one of SAMPLE_EVENTS.
+   */
   sample?: Record<string, unknown>;
 }
 
@@ -88,6 +92,8 @@ export const MAX_STEPS = 500;
 interface Payload {
   known: boolean;
   data: Record<string, unknown>;
+  /** When the content is not known, what AWS puts around it: `data` as it would be, with sample values. */
+  shape?: Record<string, unknown>;
   /** Set when a function writes to a bucket under a prefix: all that is known about the key. */
   keyPrefix?: string;
 }
@@ -134,7 +140,9 @@ export function deliveryOf(c: Connection, g: Graph): Delivery {
   const hook = g.catalog.rule(from.kind, to.kind)?.simulate;
   if (hook?.delivery) {
     try {
-      return hook.delivery(c, from, to);
+      const d = hook.delivery(c, from, to);
+      if (!isPlainObject(d) || !['sync', 'async', 'poll', 'stream'].includes(d.mode)) throw new Error('it gave no delivery with a mode');
+      return d;
     } catch (e) {
       return { mode: 'async', retries: `not known: the plugin failed (${hookError(e)})` };
     }
@@ -198,12 +206,16 @@ export function deliveryOf(c: Connection, g: Graph): Delivery {
 }
 
 function decide(c: Connection, from: Resource, to: Resource, payload: Payload, g: Graph): Decision {
-  const same: Payload = { known: payload.known, data: payload.data };
+  const same: Payload = { known: payload.known, data: payload.data, ...(payload.shape ? { shape: payload.shape } : {}) };
+  /** The payload in the form in which AWS hands it on. */
+  const wrapped = (wrap: (data: Record<string, unknown>) => Record<string, unknown>): Payload =>
+    payload.known ? { known: true, data: wrap(payload.data) } : { known: false, data: {}, shape: wrap(payload.shape ?? {}) };
   const hook = g.catalog.rule(from.kind, to.kind)?.simulate;
   if (hook?.follow) {
     try {
       const d = hook.follow(c, payload.known ? clone(payload.data) : undefined, from, to);
       const outcome = d.outcome ?? 'delivered';
+      if (!['delivered', 'filtered-out', 'not-triggered'].includes(outcome) || typeof d.reason !== 'string') throw new Error('it gave no outcome with a reason');
       const next: Payload = d.event ? { known: true, data: clone(d.event) } : same;
       return { outcome, reason: d.reason, ...(d.assumed ? { assumed: true } : {}), ...(outcome === 'delivered' && d.event ? { received: d.event } : {}), ...(outcome === 'delivered' && !d.ends ? { next } : {}) };
     } catch (e) {
@@ -269,6 +281,8 @@ function decide(c: Connection, from: Resource, to: Resource, payload: Payload, g
       const onward: Payload =
         to.kind === BUS && payload.known
           ? { known: true, data: { source: 'aws.s3', 'detail-type': /Removed/.test(eventName) ? 'Object Deleted' : /Restore/.test(eventName) ? 'Object Restore Completed' : 'Object Created', detail: { bucket: { name: from.logicalId }, object: { key: key ?? '' } } } }
+          : to.kind === QUEUE ? wrapped((data) => ({ body: s3Notification(from.logicalId, data) }))
+          : to.kind === TOPIC ? wrapped((data) => ({ subject: 'Amazon S3 Notification', message: s3Notification(from.logicalId, data) }))
           : same;
       if (key !== undefined) {
         const m = matchS3Key(key, prefix, suffix);
@@ -281,16 +295,20 @@ function decide(c: Connection, from: Resource, to: Resource, payload: Payload, g
       return { outcome: 'delivered', assumed: true, reason: `The object key is not known, so it is assumed to match${prefix ? ` prefix ${JSON.stringify(prefix)}` : ''}${prefix && suffix ? ' and' : ''}${suffix ? ` suffix ${JSON.stringify(suffix)}` : ''}. Pass { "key": "..." } to test a key.`, next: onward };
     }
     case TOPIC: {
-      if (Object.keys(c.filters).length === 0) return { outcome: 'delivered', reason: 'The subscription has no filter, so it receives every message.', next: same };
-      if (!payload.known) return { outcome: 'delivered', assumed: true, reason: `The message comes from a function. ${unknownNote} to pass the filter policy.`, next: same };
+      // Several arrows to one queue are one subscription, so raw=true on any of them holds for all.
+      const raw = g.out(from).some((x) => x.to === to.id && x.options['raw'] === true);
+      const next = to.kind === QUEUE && !raw ? wrapped((data) => ({ body: snsEnvelope(from.logicalId, data) })) : same;
+      if (Object.keys(c.filters).length === 0) return { outcome: 'delivered', reason: 'The subscription has no filter, so it receives every message.', next };
+      if (!payload.known) return { outcome: 'delivered', assumed: true, reason: `The message comes from a function. ${unknownNote} to pass the filter policy.`, next };
       const m = matchSnsFilter(c.filters, messageAttributes(payload.data));
-      return m.matches ? { outcome: 'delivered', reason: m.reason, next: same } : { outcome: 'filtered-out', reason: m.reason };
+      return m.matches ? { outcome: 'delivered', reason: m.reason, next } : { outcome: 'filtered-out', reason: m.reason };
     }
     case BUS: {
+      const next = to.kind === QUEUE ? wrapped((data) => ({ body: onBus(data) })) : to.kind === TOPIC ? wrapped((data) => ({ message: onBus(data) })) : same;
       if (Object.keys(c.filters).length === 0) return { outcome: 'not-triggered', reason: 'The arrow has no filter, so no working rule exists for it (aws-viz reports AVZ305).' };
-      if (!payload.known) return { outcome: 'delivered', assumed: true, reason: `The event comes from a function. ${unknownNote} to match the rule.`, next: same };
+      if (!payload.known) return { outcome: 'delivered', assumed: true, reason: `The event comes from a function. ${unknownNote} to match the rule.`, next };
       const m = matchEventPattern(c.filters, payload.data);
-      return m.matches ? { outcome: 'delivered', reason: m.reason, next: same } : { outcome: 'filtered-out', reason: m.reason };
+      return m.matches ? { outcome: 'delivered', reason: m.reason, next } : { outcome: 'filtered-out', reason: m.reason };
     }
     case QUEUE:
       if (to.kind !== FUNCTION) break;
@@ -341,6 +359,7 @@ export function walkEvent(model: AppModel, catalog: Catalog, input: WalkInput): 
     else if (d.outcome === 'delivered' && payload.known) step.event = clone(payload.data);
     if (to.kind === FUNCTION) {
       step.trigger = triggerKey(c, from);
+      if (d.outcome === 'delivered' && !payload.known && payload.shape && !d.received) step.sample = eventOf(step.trigger, payload.shape, from.label) as Record<string, unknown>;
       const trigger = catalog.rule(from.kind, to.kind)?.trigger;
       if (trigger) {
         try {

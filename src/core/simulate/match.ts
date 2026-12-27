@@ -14,30 +14,57 @@ const show = (v: unknown): string => {
 const pairs = (filters: Record<string, string[]>): string =>
   Object.keys(filters).sort().map((k) => `${k}=${filters[k].join('|')}`).join(', ');
 
+/** A value found in an event, with the items of lists that lead to it: `detail.findings` → 2. */
+interface Found {
+  value: unknown;
+  at: Map<string, number>;
+}
+
+/** Every value at a path. A list on the way stands for each of its items, as in EventBridge. */
+function valuesAt(event: unknown, path: string[]): Found[] {
+  let found: Found[] = [{ value: event, at: new Map() }];
+  const open = (list: Found[], where: string): Found[] =>
+    list.flatMap(({ value, at }) => (Array.isArray(value) ? open(value.map((item, i) => ({ value: item, at: new Map([...at, [`${where}#${at.size}`, i]]) })), where) : [{ value, at }]));
+  path.forEach((part, i) => {
+    found = open(found, path.slice(0, i).join('.')).flatMap(({ value, at }) => (isPlainObject(value) && value[part] !== undefined && value[part] !== null ? [{ value: value[part], at }] : []));
+  });
+  return found;
+}
+
+/** True when both were found in the same item of every list they share. */
+const sameItems = (a: Map<string, number>, b: Map<string, number>): boolean => [...a].every(([list, i]) => (b.get(list) ?? i) === i);
+
 /**
  * Tests an EventBridge event against the pattern aws-viz writes for an arrow's filters.
  * Every key must match (AND); a key matches when the event's value equals one of the listed values
  * (OR). `detail.x.y` reaches into the event's detail. An array in the event matches when any of its
- * items does. Values are compared as text, the way the pattern is written: the text "5" does not
+ * items does; keys that reach into an array of objects must all match in the same object. Values are compared as text, the way the pattern is written: the text "5" does not
  * match the number 5.
  */
 export function matchEventPattern(filters: Record<string, string[]>, event: Record<string, unknown>): Match {
   const keys = Object.keys(filters).sort();
   if (keys.length === 0) return { matches: false, reason: 'The rule has no filter, so it matches nothing.' };
+  const hitsByKey: Found[][] = [];
   for (const key of keys) {
     const path = key.startsWith('detail.') ? key.split('.') : [key];
-    let value: unknown = event;
-    for (const part of path) value = isPlainObject(value) ? value[part] : undefined;
+    const found = valuesAt(event, path);
     const wanted = filters[key];
-    if (value === undefined || value === null) return { matches: false, reason: `The event has no '${key}'; the rule wants ${wanted.map(show).join(' or ')}.` };
-    const candidates = Array.isArray(value) ? value : [value];
-    if (candidates.some((v) => typeof v === 'string' && wanted.includes(v))) continue;
+    if (found.length === 0) return { matches: false, reason: `The event has no '${key}'; the rule wants ${wanted.map(show).join(' or ')}.` };
+    const hits = found.filter(({ value }) => (Array.isArray(value) ? value : [value]).some((v) => typeof v === 'string' && wanted.includes(v)));
+    if (hits.length > 0) {
+      hitsByKey.push(hits);
+      continue;
+    }
+    const value = found.length === 1 ? found[0].value : found.map((x) => x.value);
+    const candidates = found.flatMap((x) => (Array.isArray(x.value) ? x.value : [x.value]));
     const sameText = candidates.find((v) => typeof v !== 'string' && !isPlainObject(v) && wanted.includes(String(v)));
     if (sameText !== undefined) {
       return { matches: false, reason: `'${key}' is the ${typeof sameText} ${show(sameText)} in the event, but the rule holds the text ${show(String(sameText))}. EventBridge compares types, so it does not match.` };
     }
     return { matches: false, reason: `'${key}' is ${show(value)} in the event; the rule wants ${wanted.map(show).join(' or ')}.` };
   }
+  const together = (i: number, at: Map<string, number>): boolean => i === hitsByKey.length || hitsByKey[i].some((hit) => sameItems(at, hit.at) && together(i + 1, new Map([...at, ...hit.at])));
+  if (!together(0, new Map())) return { matches: false, reason: `Every part of ${pairs(filters)} is in the event, but not in one item of the list. EventBridge wants them in the same item.` };
   return { matches: true, reason: `The rule matches: ${pairs(filters)}.` };
 }
 
