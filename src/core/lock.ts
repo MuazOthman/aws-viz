@@ -110,6 +110,18 @@ export function parseLock(text: string | undefined, diagnostics?: Diagnostics): 
   return lock;
 }
 
+const recorded = new WeakMap<object, Record<string, unknown>>();
+
+/** Keeps what the lock file recorded at hand for the emitters of `model`, so that a name already in use stays as it is. */
+export function rememberRecorded(model: object, lock: LockFile): void {
+  recorded.set(model, Object.assign(allGenerated(lock), ...Object.values(lock.stacks ?? {})));
+}
+
+/** The value written at a JSON pointer in the last run, in the main template or a nested one. */
+export function recordedValue(model: object, pointer: string): unknown {
+  return recorded.get(model)?.[pointer];
+}
+
 /** Every template value recorded in the lock, in one map. */
 export function allGenerated(lock: LockFile | undefined): Record<string, unknown> {
   const out: Record<string, unknown> = {};

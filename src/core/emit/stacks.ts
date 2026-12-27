@@ -2,6 +2,7 @@ import type { Config } from '../config.js';
 import { Diagnostics } from '../diagnostics.js';
 import { AppModel, Container, Resource } from '../model.js';
 import { clone, isPlainObject } from '../util.js';
+import { dependencyGraph, findCycles } from './graph.js';
 import { Template } from './template.js';
 
 /**
@@ -24,7 +25,8 @@ export function stackFileName(rootFile: string, stackId: string): string {
   return dot > 0 ? `${rootFile.slice(0, dot)}.${stackId}${rootFile.slice(dot)}` : `${rootFile}.${stackId}`;
 }
 
-function stackOf(r: Resource, model: AppModel): Container | undefined {
+/** The stack box a resource is drawn in. Undefined: it belongs to the parent. */
+export function stackOf(r: Resource, model: AppModel): Container | undefined {
   const byId = new Map(model.containers.map((c) => [c.id, c]));
   let c = r.containerId ? byId.get(r.containerId) : undefined;
   for (let depth = 0; c && depth < 20; depth++) {
@@ -140,7 +142,6 @@ export function splitStacks(template: Template, owners: Record<string, string>, 
   const childParams = new Map<string, Record<string, unknown>>(); // stack id → Parameters
   const childInputs = new Map<string, Record<string, unknown>>(); // stack id → values passed by the parent
   const childOutputs = new Map<string, Record<string, unknown>>();
-  const dependsOn = new Map<string, Set<string>>();
   const ensure = <T>(map: Map<string, T>, key: string, make: () => T): T => map.get(key) ?? map.set(key, make()).get(key)!;
   /** What the stack `to` (undefined = parent) writes to refer to `ref`, which lives in `from`. */
   const exportFrom = (from: string, ref: Reference): unknown => {
@@ -168,7 +169,6 @@ export function splitStacks(template: Template, owners: Record<string, string>, 
       const param = parameterName(ref);
       ensure(childParams, here, (): Record<string, unknown> => ({}))[param] = { Type: 'String' };
       ensure(childInputs, here, (): Record<string, unknown> => ({}))[param] = there === undefined ? original(ref) : exportFrom(there, ref);
-      if (there !== undefined) ensure(dependsOn, here, () => new Set()).add(there);
       return param;
     }) as Record<string, unknown>;
     if (here === undefined) newResources[name] = rewritten;
@@ -198,16 +198,6 @@ export function splitStacks(template: Template, owners: Record<string, string>, 
   };
   for (const name of Object.keys(newResources)) newResources[name] = fromParent(newResources[name]) as Record<string, unknown>;
   if (isPlainObject(template['Outputs'])) template['Outputs'] = fromParent(template['Outputs']);
-
-  // Two stacks that each need something from the other can't be deployed.
-  for (const [a, set] of dependsOn) {
-    for (const b of set) {
-      if (dependsOn.get(b)?.has(a) && a < b) {
-        const label = (id: string) => stacks.find((s) => s.id === id)?.label || stackIds.get(id);
-        diagnostics.add({ code: 'AVZ213', message: `The stacks '${label(a)}' and '${label(b)}' each use something from the other, so neither can be deployed first.`, hint: 'Move the resources that depend on each other into the same stack box.', shapes: stacks.filter((s) => s.id === a || s.id === b).flatMap((s) => s.shapes) });
-      }
-    }
-  }
 
   const fileNames = new Set<string>();
   for (const s of stacks) {
@@ -260,6 +250,24 @@ export function splitStacks(template: Template, owners: Record<string, string>, 
     if (!newResources[from] || !newResources[to] || uses(to, from)) continue;
     const list = ([] as unknown[]).concat(newResources[from]['DependsOn'] ?? []);
     if (!list.includes(to)) newResources[from]['DependsOn'] = [...list, to];
+  }
+  // Stacks that need each other can't be deployed, whether directly or through other stacks and what is outside any.
+  // A loop that is there without the boxes too is reported as AVZ351.
+  const unsplit = findCycles(dependencyGraph(resources)).map((loop) => new Set(loop.map((name) => (home.get(name) === undefined ? name : stackIds.get(home.get(name)!)!))));
+  const boxes = new Map(stacks.map((s) => [stackIds.get(s.id)!, s]));
+  for (const loop of findCycles(dependencyGraph(newResources))) {
+    if (unsplit.some((names) => loop.every((name) => names.has(name)))) continue;
+    const inLoop = loop.slice(1);
+    const named = (name: string) => `'${boxes.get(name)?.label || (owners[name] && byId.get(owners[name])?.label) || name}'`;
+    diagnostics.add({
+      code: 'AVZ213',
+      message:
+        inLoop.length === 2 && inLoop.every((name) => boxes.has(name))
+          ? `The stacks ${[...inLoop].sort().map(named).join(' and ')} each use something from the other, so neither can be deployed first.`
+          : `${loop.map((name) => (boxes.has(name) ? `the stack ${named(name)}` : named(name))).join(' → ').replace(/^t/, 'T')} need each other, so none of them can be deployed first.`,
+      hint: 'Move the resources that depend on each other into the same stack box.',
+      shapes: inLoop.flatMap((name) => boxes.get(name)?.shapes ?? byId.get(owners[name])?.shapes ?? []),
+    });
   }
   template['Resources'] = newResources;
   return result;

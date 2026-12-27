@@ -17,7 +17,7 @@ export class TemplateBuilder {
   readonly template: Template = {};
   /** Logical ID in the template → Resource.id in the model. */
   readonly owners: Record<string, string> = {};
-  /** Logical IDs that two different resources were written under: [logical ID, Resource.id of the first, of the second]. */
+  /** Logical IDs that two different resources, or two arrows of one, were written under: [logical ID, Resource.id of the first, of the second]. */
   readonly clashes: Array<[string, string | undefined, string | undefined]> = [];
 
   /** Deep-merges `value` into the template at `path`. */
@@ -37,7 +37,8 @@ export class TemplateBuilder {
 
   /** Adds or extends a resource, and records which model resource owns it. */
   resource(ownerId: string, logicalId: string, body: Record<string, unknown>): void {
-    if (this.has(logicalId) && this.owners[logicalId] !== ownerId) this.clash(logicalId, ownerId);
+    // Parts of one resource add up. Two parts that disagree are two resources with one name.
+    if (this.has(logicalId) && (this.owners[logicalId] !== ownerId || disagree(this.get(['Resources', logicalId]), body))) this.clash(logicalId, ownerId);
     this.owners[logicalId] ??= ownerId;
     this.merge(['Resources', logicalId], body);
   }
@@ -70,6 +71,12 @@ export class TemplateBuilder {
   has(logicalId: string): boolean {
     return this.get(['Resources', logicalId]) !== undefined;
   }
+}
+
+/** True when `b` has another value than `a` in a place where both have one. */
+function disagree(a: unknown, b: unknown): boolean {
+  if (isPlainObject(a) && isPlainObject(b) && !isIntrinsic(a) && !isIntrinsic(b)) return Object.keys(b).some((k) => k in a && disagree(a[k], b[k]));
+  return !deepEqual(a, b);
 }
 
 function mergeValues(a: unknown, b: unknown): unknown {

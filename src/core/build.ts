@@ -3,7 +3,7 @@ import { createContext } from './context.js';
 import { Diagnostics } from './diagnostics.js';
 import type { Catalog, ConnectionRule, KindDefinition } from './kinds/registry.js';
 import { isHttpRoute, isS3Event, isWebSocketRouteKey, parseLabel } from './labels.js';
-import type { LockFile } from './lock.js';
+import { LockFile, rememberRecorded } from './lock.js';
 import { AppModel, Connection, Container, Resource, SettingSource, ShapeRef } from './model.js';
 import { normaliseLabel, toLogicalId, uniqueName } from './names.js';
 import type { Cell, Page, ParsedDiagram } from './parser/drawio.js';
@@ -74,6 +74,7 @@ export function buildModel(input: BuildInput): AppModel {
     unused: [],
     stats: { files: diagrams.length, pages: 0, shapes: 0, arrows: 0 },
   };
+  if (lock) rememberRecorded(model, lock);
 
   // ---- 1. Recognise every shape -------------------------------------------------------------
   const candidates = new Map<string, Candidate>();
