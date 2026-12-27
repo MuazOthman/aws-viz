@@ -4,9 +4,10 @@ import * as path from 'path';
 import { Config, normaliseConfig } from '../core/config.js';
 import { Diagnostics } from '../core/diagnostics.js';
 import { Catalog, defaultCatalog, Plugin } from '../core/kinds/index.js';
-import { extractDrawioFromPng } from '../core/parser/drawio.js';
+import { embedDrawioInPng, extractDrawioFromPng } from '../core/parser/drawio.js';
 import { plan, Plan, PlanInput } from '../core/plan.js';
 import type { Diagnostic } from '../core/model.js';
+import { sha256 } from '../core/util.js';
 
 export const CONFIG_FILE_NAME = 'aws-viz.config.json';
 const DIAGRAM_EXTENSIONS = ['.drawio', '.dio', '.drawio.svg', '.drawio.png', '.drawio.xml'];
@@ -61,6 +62,11 @@ export function readDiagram(full: string): string {
     return xml;
   }
   return fs.readFileSync(full, 'utf-8');
+}
+
+/** Writes a diagram file from the text `readDiagram` gives. In a `.drawio.png` only the embedded diagram is replaced, not the picture. */
+export function writeDiagram(full: string, text: string): void {
+  fs.writeFileSync(full, full.toLowerCase().endsWith('.png') ? embedDrawioInPng(new Uint8Array(fs.readFileSync(full)), text) : text);
 }
 
 /** True for a file name draw.io diagrams have. */
@@ -172,6 +178,10 @@ export function planProject(options: ProjectOptions): Plan {
   const loadedPlugins = givenCatalog ? { plugins: [], diagnostics: pluginDiagnostics ?? [] } : loadPlugins(root, config.plugins, usePlugins === true);
   const catalog = givenCatalog ?? defaultCatalog(loadedPlugins.plugins);
   const result = plan({ ...rest, diagrams, config, catalog, read });
+  if (!givenConfig) {
+    const text = read(CONFIG_FILE_NAME);
+    result.inputs[CONFIG_FILE_NAME] = text === undefined ? null : sha256(text);
+  }
   const extra = [...loaded.diagnostics, ...loadedPlugins.diagnostics];
   if (extra.length > 0) {
     result.changeSet.diagnostics = [...extra, ...result.changeSet.diagnostics];
