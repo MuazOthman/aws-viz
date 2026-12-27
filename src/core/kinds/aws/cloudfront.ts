@@ -51,6 +51,28 @@ export function behavioursOf(d: Resource, ctx: ModelContext): { all: Behaviour[]
   return { all, contenders, ...(fallback ? { fallback } : {}) };
 }
 
+/** `/assets/images/*` comes before `/assets/*`: CloudFront uses the first pattern that matches. */
+function isNarrower(path: string, other: string): boolean {
+  const wildcard = (p: string) => p.search(/[*?]/);
+  if (wildcard(other) < 0) return false;
+  const fixed = wildcard(path) < 0 ? path : path.slice(0, wildcard(path));
+  const otherFixed = other.slice(0, wildcard(other));
+  if (!fixed.startsWith(otherFixed)) return false;
+  return fixed.length > otherFixed.length || (path !== other && (wildcard(path) < 0 || path.length > other.length));
+}
+
+/** Names of access controls and functions are unique in an account, so the stack's own ID is part of them. */
+const accountName = (logicalId: string) => ({ 'Fn::Join': ['-', ['avz', shortHash(logicalId, 8), { 'Fn::Select': [2, { 'Fn::Split': ['/', { Ref: 'AWS::StackId' }] }] }]] });
+
+/** Answers every path that names no file with the start page. */
+const spaCode = (root: string) => `function handler(event) {
+  var request = event.request;
+  var name = request.uri.substring(request.uri.lastIndexOf('/') + 1);
+  if (name.indexOf('.') === -1) request.uri = ${JSON.stringify(`/${root}`)};
+  return request;
+}
+`;
+
 const distribution = defineKind({
   kind: DISTRIBUTION,
   title: 'CloudFront distribution',
@@ -61,7 +83,7 @@ const distribution = defineKind({
   settings: {
     priceClass: { type: 'string', enum: ['100', '200', 'all'], default: '100', doc: 'Which edge locations are used: 100 is North America and Europe, all is everywhere.' },
     defaultRoot: { type: 'string', default: 'index.html', doc: 'Object served for the root URL, when the default origin is a bucket.' },
-    spa: { type: 'boolean', doc: 'Serve /index.html for paths that do not exist, for single-page applications.' },
+    spa: { type: 'boolean', doc: 'Serve /index.html for paths that do not exist, for single-page applications. With an API on the same distribution: for paths of the default bucket whose last part has no dot, so errors of the API stay errors.' },
     domain: { type: 'string', pattern: '^[A-Za-z0-9*.-]+$', doc: 'Your own domain name. Needs certificate.', example: 'www.example.com' },
     certificate: { type: 'string', pattern: '^arn:[a-z-]+:acm:us-east-1:', doc: 'ARN of an ACM certificate in us-east-1 for the domain.' },
   },
@@ -100,12 +122,11 @@ const distribution = defineKind({
         if (origins.some((o) => o['Id'] === b.origin)) continue;
         if (b.target.kind === BUCKET) {
           const oac = `${r.logicalId}${b.target.logicalId}AccessControl`;
-          // Names of access controls are unique in an account, so the stack's own ID is part of it.
           ctx.t.resource(r.id, oac, {
             Type: 'AWS::CloudFront::OriginAccessControl',
             Properties: {
               OriginAccessControlConfig: {
-                Name: { 'Fn::Join': ['-', ['avz', shortHash(oac, 8), { 'Fn::Select': [2, { 'Fn::Split': ['/', { Ref: 'AWS::StackId' }] }] }]] },
+                Name: accountName(oac),
                 Description: `Lets ${r.logicalId} read ${b.target.logicalId}`,
                 OriginAccessControlOriginType: 's3',
                 SigningBehavior: 'always',
@@ -161,12 +182,28 @@ const distribution = defineKind({
       const others: Array<Record<string, unknown>> = [];
       for (const b of all) {
         if (b === fallback || b.path === undefined || others.some((o) => o['PathPattern'] === b.path)) continue;
-        others.push({ PathPattern: b.path, ...behaviour(b) });
+        const path = b.path;
+        const at = others.findIndex((o) => isNarrower(path, String(o['PathPattern'])));
+        others.splice(at < 0 ? others.length : at, 0, { PathPattern: path, ...behaviour(b) });
       }
       if (others.length > 0) config['CacheBehaviors'] = others;
       if (fallback.target.kind === BUCKET) {
         config['DefaultRootObject'] = s['defaultRoot'];
-        if (s['spa'] === true) {
+        if (s['spa'] === true && all.some((b) => b.target.kind === ENDPOINT)) {
+          // Error responses apply to the whole distribution, so an error of the API would become a page. Only the
+          // paths of the default origin are rewritten instead.
+          const rewrite = `${r.logicalId}SpaRewrite`;
+          ctx.t.resource(r.id, rewrite, {
+            Type: 'AWS::CloudFront::Function',
+            Properties: {
+              Name: accountName(rewrite),
+              AutoPublish: true,
+              FunctionConfig: { Comment: `Serves the start page of ${r.logicalId} for paths without a file`, Runtime: 'cloudfront-js-2.0' },
+              FunctionCode: spaCode(String(s['defaultRoot'])),
+            },
+          });
+          (config['DefaultCacheBehavior'] as Record<string, unknown>)['FunctionAssociations'] = [{ EventType: 'viewer-request', FunctionARN: { 'Fn::GetAtt': [rewrite, 'FunctionARN'] } }];
+        } else if (s['spa'] === true) {
           // A private bucket answers 403 for a key that does not exist.
           config['CustomErrorResponses'] = [403, 404].map((ErrorCode) => ({ ErrorCode, ResponseCode: 200, ResponsePagePath: `/${s['defaultRoot']}` }));
         }
