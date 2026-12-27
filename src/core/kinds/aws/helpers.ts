@@ -33,6 +33,17 @@ export function languageOf(r: Resource, ctx: Lookup): LanguageDefinition | undef
   return preferred?.matches(runtime) ? preferred : ctx.catalog.languages.find((l) => l.matches(runtime));
 }
 
+/** A path of the project as the template has to write it: SAM reads paths relative to the template's folder. */
+export function fromTemplate(template: string, path: string): string {
+  const folders: string[] = [];
+  for (const part of template.split(/[\\/]+/).slice(0, -1)) {
+    if (part === '..') folders.pop();
+    else if (part !== '' && part !== '.') folders.push(part);
+  }
+  if (folders.length === 0) return path;
+  return '../'.repeat(folders.length) + path.replace(/^(\.\/)+/, '');
+}
+
 export const DEFAULT_TIMEOUT = 29;
 export const DEFAULT_MEMORY = 128;
 

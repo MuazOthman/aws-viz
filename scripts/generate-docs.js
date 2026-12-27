@@ -142,6 +142,8 @@ const COMMON = ['logicalId', 'description', 'external', 'tags', 'cost'];
     AVZ410: "Add `aws-sdk` to dependencies and remove it from `externals` in webpack.config.ts, or move the handlers to AWS SDK v3.",
     AVZ411: 'Correct `aws-viz.config.json`. Its schema gives completion in most editors.',
     AVZ412: 'Install the plugin in the project, and pass `--plugins` (plugins run code, so they are off by default). For the GitHub Action, the MCP server and the playground, see [Loading plugins](../extending.md#loading-plugins).',
+    AVZ433: 'Rename one of the shapes, or give one a different `logicalId`. If the project is only ever used where upper and lower case differ in file names (Linux), you can turn the rule off.',
+    AVZ434: 'Run `aws-viz generate` once with the new target, stop every workflow that runs SAM, and delete the template when you no longer need it. aws-viz notes in the lock file how the HTTP API is described, so deleting it does not change the API.',
     AVZ703: 'This comes from a plugin. Report the message to its author. The service is listed without a price, and is not in the total.',
   };
   const review = new Map(REVIEW_RULES.map((r) => [r.code, r]));
@@ -191,7 +193,7 @@ const COMMON = ['logicalId', 'description', 'external', 'tags', 'cost'];
       version: { const: 1, description: 'Version of this file format.' },
       diagrams: { type: 'array', items: { type: 'string' }, description: 'The diagram files, relative to this file. Defaults to every diagram in the folder.' },
       target: { anyOf: [{ enum: catalog.targets.map((t) => t.name) }, { type: 'string' }], description: 'What to generate. A plugin can add others.' },
-      template: { type: 'string', description: 'Name of the template file. Default: template.yaml.' },
+      template: { type: 'string', description: 'The template file, relative to the project folder. Default: template.yaml. In a subfolder, the paths in it are written relative to that folder, as SAM reads them.' },
       handlers: {
         type: 'object',
         additionalProperties: false,

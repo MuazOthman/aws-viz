@@ -11,7 +11,7 @@ and will not touch.
 | `src/generated/**` | aws-viz | Always rewritten; marked "do not edit" |
 | `src/handlers/**` | You | Created once, never changed again |
 | `package.json` | Shared | Missing entries are added; nothing is changed or removed |
-| `tsconfig.json`, `.gitignore` | You | Created once by `init` |
+| `tsconfig.json`, `.gitignore` | You | Created once by `init`. After changing `handlers.directory`, change `include` too |
 | `aws-viz.lock.json` | aws-viz | Always rewritten |
 
 Handlers are split in two for this reason. Your file holds your code. The generated file holds the

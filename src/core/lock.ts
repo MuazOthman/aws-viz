@@ -22,7 +22,11 @@ export type LockFileEntry = { owner: 'user'; scaffoldHash: string } | { owner: '
 export interface LockFile {
   lockVersion: 1;
   diagrams: string[];
-  project: { build: 'esbuild' | 'webpack' };
+  project: {
+    build: 'esbuild' | 'webpack';
+    /** How the CDK app describes the HTTP API. Changing it would give a deployed API a new address. */
+    httpApi?: 'routes' | 'openapi';
+  };
   resources: Record<string, LockResource>;
   /** Template values that belong to no single resource: globals, parameters, outputs. */
   shared: { generated: Record<string, unknown> };
@@ -70,6 +74,8 @@ export function parseLock(text: string | undefined, diagnostics?: Diagnostics): 
   const lock = emptyLock();
   if (Array.isArray(raw['diagrams'])) lock.diagrams = raw['diagrams'].filter((d): d is string => typeof d === 'string');
   if (isPlainObject(raw['project']) && raw['project']['build'] === 'webpack') lock.project.build = 'webpack';
+  const httpApi = isPlainObject(raw['project']) ? raw['project']['httpApi'] : undefined;
+  if (httpApi === 'routes' || httpApi === 'openapi') lock.project.httpApi = httpApi;
   if (isPlainObject(raw['resources'])) {
     for (const [id, value] of Object.entries(raw['resources'])) {
       if (!isPlainObject(value) || typeof value['kind'] !== 'string' || typeof value['logicalId'] !== 'string') {

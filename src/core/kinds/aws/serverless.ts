@@ -7,7 +7,7 @@ import { busRuleId, s3DeliveryStatement } from './common.js';
 import { Catalog, ConnectionRule, defineConnection, defineKind, EmitContext, KindDefinition, ModelContext, Plugin } from '../registry.js';
 import {
   BUCKET, BUS, CLIENT, ENDPOINT, FUNCTION, QUEUE, SCHEDULE, TABLE, TOPIC,
-  eventKey, eventPattern, grant, languageOf, namedQueue, runtimeOf, setEnv, setEvent, tagsOf, timeoutOf, words,
+  eventKey, eventPattern, fromTemplate, grant, languageOf, namedQueue, runtimeOf, setEnv, setEvent, tagsOf, timeoutOf, words,
 } from './helpers.js';
 
 /** The date runtime retirement is judged against. Fixed per release so the same input gives the same output. */
@@ -68,7 +68,7 @@ const lambdaFunction = defineKind({
       const code = languageOf(r, ctx)?.artifact(r, ctx.config).sam
         // A runtime no language knows. The folder is packaged as it is.
         ?? (ctx.config.build === 'webpack' ? { codeUri: `build/${r.logicalId}`, handler: `${r.logicalId}.Handler` } : { codeUri: `${dir}/`, handler: 'handler.handler' });
-      props['CodeUri'] = code.codeUri;
+      props['CodeUri'] = fromTemplate(ctx.config.template, code.codeUri);
       props['Handler'] = code.handler;
       if (code.metadata) body['Metadata'] = code.metadata;
       if (own('runtime')) props['Runtime'] = s['runtime'];

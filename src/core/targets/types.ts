@@ -34,6 +34,8 @@ export interface TargetContext extends ModelContext {
   artifactOf(fn: Resource): CodeArtifact;
   /** Reads a file of the project. */
   read(path: string): string | undefined;
+  /** The `httpApi` this target returned last time, from the lock file. */
+  httpApi?: 'routes' | 'openapi';
   /** Reports a part of the diagram this target leaves out (AVZ413). Nothing may be left out silently. */
   unsupported(message: string, on: Array<Resource | Connection>, hint?: string): void;
 }
@@ -47,6 +49,11 @@ export interface TargetOutput {
   dependencies?: Record<string, string>;
   devDependencies?: Record<string, string>;
   scripts?: Record<string, string>;
+  /**
+   * How the HTTP API is described, for a target where that is a choice: separate routes, or one OpenAPI document.
+   * Kept in the lock file, because CloudFormation creates the API again, under another address, when it changes.
+   */
+  httpApi?: 'routes' | 'openapi';
 }
 
 export interface TargetDefinition {

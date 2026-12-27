@@ -10,7 +10,7 @@ import { clone } from '../util.js';
 import type { TargetContext, TargetDefinition } from './types.js';
 
 /** Everything a target may look at. The template is a copy, so a target can take it apart. */
-export function createTargetContext(target: TargetDefinition, model: AppModel, config: Config, catalog: Catalog, diagnostics: Diagnostics, sam: SamOutput, read: (path: string) => string | undefined): TargetContext {
+export function createTargetContext(target: TargetDefinition, model: AppModel, config: Config, catalog: Catalog, diagnostics: Diagnostics, sam: SamOutput, read: (path: string) => string | undefined, httpApi?: TargetContext['httpApi']): TargetContext {
   const base = createContext(model, config, catalog, diagnostics);
   return {
     ...base,
@@ -24,6 +24,7 @@ export function createTargetContext(target: TargetDefinition, model: AppModel, c
       return languageOf(fn, base)?.artifact(fn, config) ?? { sam: { codeUri: `${folder}/`, handler: 'handler.handler' }, code: { folder, handler: 'handler.handler' } };
     },
     read,
+    ...(httpApi ? { httpApi } : {}),
     unsupported: (message, on, hint) => base.diag(UNSUPPORTED_CODE, message, on, hint),
   };
 }

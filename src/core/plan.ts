@@ -4,7 +4,7 @@ import { emitContracts, emitOpenApi, mayWriteOpenApi, OPENAPI_FILE } from './con
 import { findDataLoss, resourcesWithData } from './data-loss.js';
 import { Deployed } from './diff.js';
 import { Diagnostics } from './diagnostics.js';
-import { emitHandlers, PROJECT_FILES } from './emit/handlers.js';
+import { emitHandlers, projectFiles } from './emit/handlers.js';
 import { emitSam } from './emit/sam.js';
 import { createTargetContext } from './targets/context.js';
 import { splitStacks } from './emit/stacks.js';
@@ -225,7 +225,8 @@ export function plan(input: PlanInput): Plan {
     applyEnvironments(sam.template, perEnvironment, diagnostics);
   }
   const withData = resourcesWithData(clone(sam.template), catalog);
-  const split = splitStacks(sam.template, sam.owners, model, config, diagnostics);
+  // A target without nested stacks puts everything in one, whatever boxes are drawn.
+  const split = splitStacks(sam.template, sam.owners, target.stacks ? model : { ...model, containers: model.containers.filter((c) => c.kind !== 'stack') }, config, diagnostics);
   const desired = flattenTemplate(sam.template);
 
   // ---- template.yaml ------------------------------------------------------------------------
@@ -238,6 +239,11 @@ export function plan(input: PlanInput): Plan {
   const currentValue = current && !templateBroken ? current.value : undefined;
   const adopted = lock === undefined && isPlainObject(currentValue) && Object.keys(currentValue).length > 0;
   let base = allGenerated(lock);
+  /** For a target with one stack: nested stacks the lock file still has, whose resources move into it. */
+  const dissolved = target.stacks ? [] : Object.entries(lock?.stacks ?? {});
+  for (const [, values] of dissolved) {
+    base = { ...base, ...Object.fromEntries(Object.entries(values).filter(([pointer]) => pathOf(pointer)[0] === 'Resources')) };
+  }
   const resourceNames = new Set(model.resources.map((r) => r.logicalId));
   if (adopted) {
     // No lock file: treat what is in the template now as the starting point, so the plan shows each correction.
@@ -422,15 +428,21 @@ export function plan(input: PlanInput): Plan {
   // Moving a stateful resource between stacks makes CloudFormation delete it and create an empty one.
   const previousLocation: Record<string, string> = {};
   for (const pointer of Object.keys(base)) if (pathOf(pointer)[0] === 'Resources') previousLocation[pathOf(pointer)[1]] = config.template;
-  for (const [file, values] of Object.entries(lock?.stacks ?? {})) for (const pointer of Object.keys(values)) if (pathOf(pointer)[0] === 'Resources') previousLocation[pathOf(pointer)[1]] = file;
+  for (const [file, values] of Object.entries(lock?.stacks ?? {})) {
+    // Without its template on disk, the stack was only ever drawn: a target without nested stacks wrote the lock file.
+    if (!target.stacks && read(file) === undefined) continue;
+    for (const pointer of Object.keys(values)) if (pathOf(pointer)[0] === 'Resources') previousLocation[pathOf(pointer)[1]] = file;
+  }
   for (const r of model.resources) {
     const was = previousLocation[r.logicalId];
     const now = split.location[r.logicalId];
     if (!was || !now || was === now || !catalog.kind(r.kind)?.stateful || allowed(r.label, r.logicalId)) continue;
     diagnostics.add({
       code: 'AVZ404',
-      message: `'${r.label}' would move from ${was} to ${now}. CloudFormation would delete it and create an empty one in the other stack.`,
-      hint: `Leave it where it is, or confirm with --allow-remove ${r.logicalId} and move the data yourself.`,
+      message: target.stacks
+        ? `'${r.label}' would move from ${was} to ${now}. CloudFormation would delete it and create an empty one in the other stack.`
+        : `'${r.label}' is in the nested stack of ${was}, and target '${target.name}' puts everything in one stack. A new, empty one would be created there, and the nested stack would be deleted.`,
+      hint: `${target.stacks ? 'Leave it where it is' : 'Keep the target you have'}, or confirm with --allow-remove ${r.logicalId} and move the data yourself.`,
       shapes: r.shapes,
     });
   }
@@ -523,7 +535,7 @@ export function plan(input: PlanInput): Plan {
   const ownerOf = (logicalId: string) => sam.owners[logicalId] ?? Object.entries(lockResources).find(([, v]) => v.logicalId === logicalId)?.[0];
   const stackGrants = (stacks: Record<string, Record<string, unknown>> | undefined) => Object.values(stacks ?? {}).flatMap((values) => grantsFromBase(values, ownerOf));
   // A stack that is no longer drawn stays as it was when this run removes nothing.
-  const stacks = { ...(input.noRemove ? lock?.stacks : {}), ...stackBases };
+  const stacks = { ...(input.noRemove && target.stacks ? lock?.stacks : {}), ...stackBases };
   const before = [...grantsFromBase(base, ownerOf), ...stackGrants(lock?.stacks)];
   const after = [...grantsFromBase(merge.newBase, ownerOf), ...stackGrants(stacks)];
   const beforeKeys = new Set(before.map(grantKey));
@@ -559,7 +571,8 @@ export function plan(input: PlanInput): Plan {
   for (const [file, f] of Object.entries(stackFiles)) if (merges && !templateBroken && f.next !== undefined) put(file, f.next, 'shared', f.text);
   // A nested stack that is no longer drawn loses its template file.
   for (const [file, recorded] of Object.entries(lock?.stacks ?? {})) {
-    if (file in split.children || input.noRemove) continue;
+    // Without nested stacks in this target the files are left over, like the SAM template itself.
+    if (file in split.children || input.noRemove || !target.stacks) continue;
     const existing = read(file);
     if (existing === undefined) continue;
     // Resources someone added by hand would go with it, and no shape says so.
@@ -587,7 +600,10 @@ export function plan(input: PlanInput): Plan {
   const handlers = emitHandlers(model, config, catalog);
   // Other targets replace the SAM template with their own files. The template is still built above,
   // because the plan (resources, permissions, conflicts) is worked out from it.
-  const output = target.emit(createTargetContext(target, model, config, catalog, diagnostics, sam, read));
+  const output = target.emit(createTargetContext(target, model, config, catalog, diagnostics, sam, read, lock?.project.httpApi));
+  // A SAM template describes its API as a document itself, so with SAM there is nothing to remember.
+  const httpApi = output.httpApi ?? (merges ? undefined : lock?.project.httpApi);
+  if (httpApi) newLock.project.httpApi = httpApi;
   for (const part of ['generated', 'scaffolds', 'dependencies', 'devDependencies', 'scripts'] as const) Object.assign(handlers[part], output[part]);
   if (!target.stacks && model.containers.some((c) => c.kind === 'stack')) {
     diagnostics.add({ code: 'AVZ413', severity: 'warning', message: `Stack boxes are not used by target '${target.name}'; everything goes into one stack.`, shapes: model.containers.filter((c) => c.kind === 'stack').flatMap((c) => c.shapes) });
@@ -603,6 +619,18 @@ export function plan(input: PlanInput): Plan {
       hint: "Give them one value for every environment, or use target 'sam'.",
     });
   }
+  if (!merges && isPlainObject(currentValue) && ([] as unknown[]).concat(currentValue['Transform'] ?? []).some((t) => String(t).startsWith('AWS::Serverless-'))) {
+    // The generated-files check does not look at it, so an old workflow could go on deploying it.
+    diagnostics.add({
+      code: 'AVZ434',
+      file: config.template,
+      message: `${config.template} is a SAM template, and target '${target.name}' does not update it. 'sam build' and 'sam deploy' would deploy an outdated application.`,
+      hint:
+        output.httpApi && !lock?.project.httpApi
+          ? "Keep it until 'aws-viz generate' has run, which notes how the HTTP API is described. Then stop every workflow that runs SAM, and delete it."
+          : 'Stop every workflow that runs SAM. When you no longer need the file, delete it.',
+    });
+  }
   const contracts = emitContracts(model, catalog, read, { config });
   diagnostics.addAll(contracts.diagnostics);
   Object.assign(handlers.generated, contracts.generated);
@@ -610,6 +638,20 @@ export function plan(input: PlanInput): Plan {
   if (openApi !== '') {
     if (lock?.files[OPENAPI_FILE]?.owner === 'aws-viz' || mayWriteOpenApi(read(OPENAPI_FILE))) handlers.generated[OPENAPI_FILE] = openApi;
     else diagnostics.add({ code: 'AVZ626', severity: 'warning', file: OPENAPI_FILE, message: `${OPENAPI_FILE} exists and was not written by aws-viz, so it is left as it is.`, hint: 'Move or rename your file if you want aws-viz to write the routes of the diagram there.' });
+  }
+  const paths = new Map<string, string>();
+  const clashes: string[] = [];
+  for (const path of [...Object.keys(handlers.generated), ...Object.keys(handlers.scaffolds)].sort()) {
+    const same = paths.get(path.toLowerCase());
+    paths.set(path.toLowerCase(), path);
+    if (same !== undefined && same !== path) clashes.push(`${same} and ${path}`);
+  }
+  if (clashes.length > 0) {
+    diagnostics.add({
+      code: 'AVZ433',
+      message: `Files would have names that differ only in upper and lower case: ${clashes.join(', ')}. On macOS and Windows they are one file, so one would overwrite the other.`,
+      hint: 'Rename one of the shapes, or set a different logicalId on it.',
+    });
   }
   for (const path of Object.keys(handlers.generated).sort()) {
     const content = handlers.generated[path];
@@ -659,10 +701,10 @@ export function plan(input: PlanInput): Plan {
     if (merged !== undefined) put('package.json', merged, 'shared', pkgText);
   }
   if (input.scaffoldProject !== false) {
-    if (npm && config.build !== 'webpack' && read('tsconfig.json') === undefined) put('tsconfig.json', PROJECT_FILES['tsconfig.json'], 'user', undefined);
+    if (npm && config.build !== 'webpack' && read('tsconfig.json') === undefined) put('tsconfig.json', projectFiles(config)['tsconfig.json'], 'user', undefined);
     if ((npm ? config.build !== 'webpack' : functions.length > 0) && read('.gitignore') === undefined) {
       const lines = uniq(languages.flatMap((l) => l.gitignore ?? []));
-      put('.gitignore', PROJECT_FILES['.gitignore'] + lines.map((l) => `${l}\n`).join(''), 'user', undefined);
+      put('.gitignore', projectFiles(config)['.gitignore'] + lines.map((l) => `${l}\n`).join(''), 'user', undefined);
     }
   }
 
