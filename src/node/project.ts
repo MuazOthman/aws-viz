@@ -94,6 +94,16 @@ export function readDiagramForEdit(root: string, relative: string): string | und
 
 /** Reads a diagram file as text, unwrapping `.drawio.png`. */
 export function readDiagram(full: string): string {
+  try {
+    return diagramFrom(full);
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (e instanceof ProjectError || typeof code !== 'string') throw e;
+    throw new ProjectError(`AVZ423: '${path.basename(full)}' could not be read (${code}), so nothing was done.`, code === 'EISDIR' ? 'It is a folder, not a diagram. Rename it, or name the diagram to use.' : 'Check who owns the file and its permissions, then run the command again.');
+  }
+}
+
+function diagramFrom(full: string): string {
   if (full.toLowerCase().endsWith('.png')) {
     const xml = extractDrawioFromPng(new Uint8Array(fs.readFileSync(full)));
     if (xml === undefined) throw new ProjectError(`'${path.basename(full)}' is a PNG without an embedded draw.io diagram.`, 'Export it from draw.io with "Include a copy of my diagram" turned on.');

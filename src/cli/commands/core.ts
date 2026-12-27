@@ -7,7 +7,9 @@ import { diagnosticsToJson, formatDiagnostics } from '../../core/diagnostics.js'
 import { diffModels, formatModelDiff } from '../../core/diff.js';
 import { formatChangeSet, summariseDiagnostics } from '../../core/format.js';
 import { defaultCatalog } from '../../core/kinds/index.js';
+import { ENDPOINT, FUNCTION } from '../../core/kinds/aws/helpers.js';
 import { LOCK_FILE_NAME } from '../../core/lock.js';
+import type { Resource } from '../../core/model.js';
 import { toLogicalId } from '../../core/names.js';
 import type { Plan } from '../../core/plan.js';
 import { applyPlan } from '../../node/apply.js';
@@ -214,8 +216,15 @@ const init: Command = {
   },
 };
 
-function writeLockOnly(ctx: CommandContext, what: string): number {
-  const p = planProject({ ...projectOptions(ctx), adoptOnly: true });
+/** Whether the routes of an HTTP endpoint are in the template: it is an event of each function its arrows lead to. Undefined if it has none. */
+function hasRoute(p: Plan, r: Resource, recorded: Array<Record<string, unknown>>): boolean | undefined {
+  const functions = p.model.connections.filter((c) => c.from === r.id).flatMap((c) => p.model.resources.filter((x) => x.id === c.to && x.kind === FUNCTION).map((fn) => ({ fn, event: c.eventName ?? `${r.logicalId}Api` })));
+  if (functions.length === 0) return undefined;
+  return functions.every(({ fn, event }) => recorded.some((values) => Object.keys(values).some((k) => k.startsWith(`/Resources/${fn.logicalId}/Properties/Events/${event}/`))));
+}
+
+function writeLockOnly(ctx: CommandContext, what: string, repair = false): number {
+  const p = planProject({ ...projectOptions(ctx), adoptOnly: true, repair });
   const errors = p.changeSet.diagnostics.filter((d) => d.severity === 'error' && !['AVZ403', 'AVZ404', 'AVZ405'].includes(d.code));
   if (errors.length > 0) {
     ctx.err(formatDiagnostics(errors) + '\n');
@@ -225,8 +234,9 @@ function writeLockOnly(ctx: CommandContext, what: string): number {
   const notes = p.changeSet.diagnostics.filter((d) => ['AVZ406', 'AVZ410', 'AVZ427'].includes(d.code));
   // Shapes that create no resource of their own, such as a route, are not in the template by name.
   const recorded = [...Object.values(p.lock.resources).map((r) => r.generated), ...Object.values(p.lock.stacks ?? {})];
-  const drawn = p.model.resources.filter((r) => !p.catalog.kind(r.kind)?.virtual && r.settings['external'] === undefined);
-  const pending = drawn.filter((r) => !recorded.some((values) => `/Resources/${r.logicalId}/Type` in values));
+  const isRoute = (r: Resource) => r.kind === ENDPOINT && r.settings['apiType'] === 'http';
+  const drawn = p.model.resources.filter((r) => !p.catalog.kind(r.kind)?.virtual && r.settings['external'] === undefined && !(isRoute(r) && hasRoute(p, r, recorded) === undefined));
+  const pending = drawn.filter((r) => (isRoute(r) ? !hasRoute(p, r, recorded) : !recorded.some((values) => `/Resources/${r.logicalId}/Type` in values)));
   ctx.out(`${what} ${LOCK_FILE_NAME}: ${drawn.length - pending.length} of the ${drawn.length} resources in the diagram ${drawn.length - pending.length === 1 ? 'is' : 'are'} in the template. Nothing else was changed.\n`);
   if (pending.length > 0) ctx.out(`Not in the template yet: ${pending.map((r) => r.logicalId).join(', ')}.\n`);
   if (notes.length > 0) ctx.out(formatDiagnostics(notes) + '\n');
@@ -258,7 +268,7 @@ const lock: Command = {
       ctx.err("Nothing to do. Use 'aws-viz lock --repair' to rebuild the lock file.\n");
       return EXIT.problems;
     }
-    return writeLockOnly(ctx, 'Rebuilt');
+    return writeLockOnly(ctx, 'Rebuilt', true);
   },
 };
 

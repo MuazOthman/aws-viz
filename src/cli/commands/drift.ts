@@ -5,9 +5,9 @@ import { acceptanceKey, DeployedState, detectDrift, DRIFT_ACCEPTED_FILE_NAME, DR
 import { parseTemplateText } from '../../core/import/index.js';
 import { Diagnostics } from '../../core/diagnostics.js';
 import { defaultCatalog } from '../../core/kinds/index.js';
-import { LOCK_FILE_NAME, parseLock } from '../../core/lock.js';
+import { LOCK_FILE_NAME, parseLock, recordedDiagrams } from '../../core/lock.js';
 import { AwsCliError, CommandRunner, readDeployedState } from '../../node/aws.js';
-import { loadConfig, loadPlugins, planProject, readDiagramForEdit, readProjectFile, resolveInside, writeDiagram } from '../../node/project.js';
+import { diagramPath, loadConfig, loadPlugins, planProject, readDiagramForEdit, readProjectFile, resolveInside, writeDiagram } from '../../node/project.js';
 import { Command, EXIT, list } from '../command.js';
 
 const text = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined);
@@ -72,12 +72,17 @@ export function driftCommands(deps: { run?: CommandRunner; sleep?: (ms: number) 
         }
       }
 
+      // The template comes from all diagrams of the project. What only the others draw was not removed from anything.
+      const named = ctx.args.map((file) => diagramPath(ctx.cwd, file));
+      const recorded = named.length > 0 ? parseLock(readProjectFile(ctx.cwd, LOCK_FILE_NAME), new Diagnostics()) : undefined;
+      const others = (recorded ? recordedDiagrams(recorded) : []).filter((file) => !named.includes(file) && readProjectFile(ctx.cwd, file) !== undefined);
       const compute = (): { report: DriftReport; errors: string } => {
-        const plan = planProject({ root: ctx.cwd, catalog, ...(ctx.args.length > 0 ? { diagrams: ctx.args } : {}) });
+        const plan = planProject({ root: ctx.cwd, catalog, ...(ctx.args.length > 0 ? { diagrams: [...named, ...others] } : {}) });
         const stored = parseAccepted(readProjectFile(ctx.cwd, DRIFT_ACCEPTED_FILE_NAME));
         const templateText = readProjectFile(ctx.cwd, templatePath);
         const report = detectDrift({ plan, catalog, templatePath, nestedTexts, mergesTemplate: merges, accepted: stored.accepted, ...(templateText !== undefined ? { templateText } : {}), ...(deployed ? { deployed } : {}) });
         report.notes.push(...stored.problems);
+        if (others.length > 0) report.notes.push(`${others.join(', ')} ${others.length === 1 ? 'was' : 'were'} read too, because the template is made from every diagram of the project.`);
         // Conflicts are drift, and are in the report. Other errors mean the diagram itself needs fixing first.
         const errors = plan.changeSet.diagnostics.filter((d) => d.severity === 'error' && d.code !== 'AVZ402');
         return { report, errors: errors.length > 0 ? formatDiagnostics(errors) : '' };
