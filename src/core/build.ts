@@ -75,22 +75,30 @@ function looksSecret(key: string, value: string): boolean {
 
 /** Secrets in the config would reach the template just as those on a shape would. */
 function checkConfigSecrets(config: Config, diagnostics: Diagnostics): void {
+  const checkValue = (k: string, v: unknown, where: string) => {
+    if ((typeof v !== 'string' && typeof v !== 'number') || !looksSecret(k, String(v))) return;
+    diagnostics.add({
+      code: 'AVZ207',
+      file: 'aws-viz.config.json',
+      message: `aws-viz.config.json, ${where}: '${k}' looks like it contains a secret.`,
+      hint: 'Keep secrets out of the config. Store the value in Secrets Manager or Parameter Store and refer to it by name.',
+    });
+  };
   const check = (values: Record<string, unknown>, where: string) => {
-    for (const [k, v] of Object.entries(flattenSettings(values))) {
-      if ((typeof v !== 'string' && typeof v !== 'number') || !looksSecret(k, String(v))) continue;
-      diagnostics.add({
-        code: 'AVZ207',
-        file: 'aws-viz.config.json',
-        message: `aws-viz.config.json, ${where}: '${k}' looks like it contains a secret.`,
-        hint: 'Keep secrets out of the config. Store the value in Secrets Manager or Parameter Store and refer to it by name.',
-      });
-    }
+    for (const [k, v] of Object.entries(flattenSettings(values))) checkValue(k, v, where);
+  };
+  /** The legacy options are pieces of the template, so a value can be at any depth. */
+  const checkDeep = (value: unknown, path: string[], where: string) => {
+    if (Array.isArray(value)) for (const v of value) checkDeep(v, path, where);
+    else if (isPlainObject(value)) for (const [k, v] of Object.entries(value)) checkDeep(v, [...path, k], where);
+    else checkValue(path.join('.'), value, where);
   };
   for (const [kind, values] of Object.entries(config.defaults)) check(values, `defaults for ${kind}`);
   for (const [name, environment] of Object.entries(config.environments)) {
     for (const [kind, values] of Object.entries(environment.defaults ?? {})) check(values, `environment ${name}, defaults for ${kind}`);
     for (const [resource, values] of Object.entries(environment.resources ?? {})) check(values, `environment ${name}, ${resource}`);
   }
+  for (const key of ['additionalGlobalEnvironmentVariables', 'globals'] as const) checkDeep(config.legacy[key], [], `legacy.${key}`);
 }
 
 /** Shapes of one kind with the same key are one resource. A route is its method and path, whose case counts. */

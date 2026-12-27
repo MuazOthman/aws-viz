@@ -64,6 +64,9 @@ describe('defaults in the config', () => {
     [{ defaults: { [FUNCTION]: { env: { DB_PASSWORD: 'hunter2secret' } } } }],
     [{ environments: { prod: { defaults: { [FUNCTION]: { env: { DB_PASSWORD: 'hunter2secret' } } } } } }],
     [{ environments: { prod: { resources: { GetItems: { 'env.DB_PASSWORD': 'hunter2secret' } } } } }],
+    [{ legacy: { additionalGlobalEnvironmentVariables: { DB_PASSWORD: 'hunter2secret' } } }],
+    [{ legacy: { globals: { Function: { Environment: { Variables: { DB_PASSWORD: 'hunter2secret' } } } } } }],
+    [{ codeGeneratorOptions: { additionalGlobalEnvironmentVariables: { DB_PASSWORD: 'hunter2secret' } } }],
   ])('a secret stops generation: %j', (config) => {
     const p = plan(fn(), config);
     expect(errors(p).filter((e) => e.startsWith('AVZ207'))).toHaveLength(1);
@@ -74,6 +77,11 @@ describe('defaults in the config', () => {
   test('a reference to a secret is fine', () => {
     expect(errors(plan(fn(), { defaults: { [FUNCTION]: { env: { DB_PASSWORD: '{{resolve:ssm:/db}}', TOKEN_ARN: 'arn:aws:x', SecretName: 'db' } } } }))).toEqual([]);
   });
+});
+
+test('a reference in the legacy options is fine', () => {
+  const variables = { DB_PASSWORD: { Ref: 'DbPassword' }, API_TOKEN: { 'Fn::Sub': '{{resolve:ssm:/${Stage}/token}}' }, SECRET_ARN: 'arn:aws:x' };
+  expect(errors(plan(fn(), { legacy: { additionalGlobalEnvironmentVariables: variables, globals: { Function: { Environment: { Variables: variables }, Tags: { team: 'a' } } } } }))).toEqual([]);
 });
 
 describe('settings of the wrong type', () => {
