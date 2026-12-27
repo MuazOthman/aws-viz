@@ -97,8 +97,8 @@ aws-viz plan [diagram...] [--json]
 | Option | Meaning |
 |---|---|
 | `--allow-remove <name>` | Allow a stateful resource to be removed or replaced. Repeat for more. |
-| `--accept-diagram <path>` | Where you and the diagram changed the same value, take the diagram's. '*' for all. |
-| `--keep-mine <path>` | Where you and the diagram changed the same value, keep yours. '*' for all. |
+| `--accept-diagram <path>` | Where you and the diagram changed the same value, take the diagram's. Also confirms that hand edits are left behind when the target changes. '*' for all. |
+| `--keep-mine <path>` | Where you and the diagram changed the same value, keep yours. '*' for all. A path you name is kept even if only the diagram changed it. |
 | `--prune <logical-id>` | Delete a resource that is in the template but not in the diagram. |
 | `--strict` | Treat warnings as errors. |
 | `--plugins` | Load the plugins named in the config. Plugins run code. |
@@ -116,8 +116,8 @@ aws-viz generate [diagram...] [--yes] [--check]
 | Option | Meaning |
 |---|---|
 | `--allow-remove <name>` | Allow a stateful resource to be removed or replaced. Repeat for more. |
-| `--accept-diagram <path>` | Where you and the diagram changed the same value, take the diagram's. '*' for all. |
-| `--keep-mine <path>` | Where you and the diagram changed the same value, keep yours. '*' for all. |
+| `--accept-diagram <path>` | Where you and the diagram changed the same value, take the diagram's. Also confirms that hand edits are left behind when the target changes. '*' for all. |
+| `--keep-mine <path>` | Where you and the diagram changed the same value, keep yours. '*' for all. A path you name is kept even if only the diagram changed it. |
 | `--prune <logical-id>` | Delete a resource that is in the template but not in the diagram. |
 | `--strict` | Treat warnings as errors. |
 | `--plugins` | Load the plugins named in the config. Plugins run code. |
@@ -151,6 +151,7 @@ aws-viz diff <git-ref> [diagram...] [--json]
 | Option | Meaning |
 |---|---|
 | `--json` | Print machine-readable JSON. |
+| `--plugins` | Load the plugins named in the config. Plugins run code. |
 
 ## rename
 
@@ -165,6 +166,7 @@ Renaming a shape in draw.io only changes its label. This command also changes th
 | Option | Meaning |
 |---|---|
 | `-y, --yes` | Write without asking. |
+| `--plugins` | Load the plugins named in the config. Plugins run code. |
 
 ## deploy
 
@@ -175,12 +177,15 @@ aws-viz deploy [--stack-name name] [--yes] [-- <extra sam deploy arguments>]
 ```
 
 aws-viz never holds credentials: this runs your own SAM CLI and AWS CLI with your profile.
+Unless you or samconfig.toml say otherwise, it passes --resolve-s3 and --capabilities CAPABILITY_IAM to sam deploy
+(also CAPABILITY_AUTO_EXPAND with nested stacks). Exit code 1 if the deployment fails or is rolled back.
 
 | Option | Meaning |
 |---|---|
 | `--stack-name <name>` | CloudFormation stack name. Defaults to samconfig.toml. |
-| `-y, --yes` | Deploy without asking, unless stateful resources would be replaced or deleted. |
-| `--allow-data-loss` | With --yes, also proceed when stateful resources would be replaced or deleted. |
+| `-y, --yes` | Deploy without asking. Does not allow the loss of data. |
+| `--allow-data-loss` | Go on when something that holds data would or could be replaced or deleted, or when that could not be checked. Without it such a deployment is always refused. |
+| `--plugins` | Load the plugins named in the config. Plugins run code. |
 
 ## lock
 
@@ -211,7 +216,7 @@ Review the architecture: security, reliability, cost and clarity.
 aws-viz review [diagram...] [--json] [--strict]
 ```
 
-Checks the diagram, and the template next to it, against the rules AVZ501 to AVZ544. Nothing is written.
+Checks the diagram, and the template next to it with its nested stacks, against the rules AVZ501 to AVZ544. Nothing is written.
 Accept a finding on one shape with the property aws-viz.ignore = "AVZ519: test data only" (a reason is required),
 or for the whole project with "rules": { "AVZ519": "off" } in aws-viz.config.json.
 Exit code 1 if a finding is an error, or a warning with --strict; otherwise 0.
@@ -249,6 +254,7 @@ aws-viz cost [diagram...] [--region <name>] [--compare <git-ref>] [--markdown] [
 ```
 
 Usage is read from properties on shapes, such as cost.requests=2M/month and cost.duration=120ms, and follows the arrows.
+A period can also be written as rps, rpm, hourly or daily; a number without a period is a month's worth.
 A resource with no usage is shown as a range from low to high usage. Prices ship with aws-viz, so this works offline.
 Data transfer, the free tier, discounts, taxes and logs are never included.
 
@@ -265,7 +271,7 @@ Data transfer, the free tier, discounts, taxes and logs are never included.
 Draw a diagram from a template or a deployed stack.
 
 ```text
-aws-viz import [--template <file>] [--stack <name>] [--terraform-state <file>] [--out <file.drawio>] [--update <existing.drawio>] [--json]
+aws-viz import [--template <file>] [--stack <name>] [--terraform-state <file> [--env-values]] [--out <file.drawio>] [--update <existing.drawio>] [--json]
 ```
 
 Reads a SAM or CloudFormation template and writes a draw.io diagram of it. Resources aws-viz has no shape
@@ -277,7 +283,8 @@ read-only IAM policy that needs.
 |---|---|
 | `--template <file>` | Template to read. Defaults to the template of the project. |
 | `--stack <name>` | Read the template of a deployed stack, using the AWS CLI. |
-| `--terraform-state <file>` | Read Terraform state instead: terraform.tfstate, or the output of 'terraform show -json'. Secrets in it are not copied. |
+| `--terraform-state <file>` | Read Terraform state instead: terraform.tfstate, or the output of 'terraform show -json'. |
+| `--env-values` | With --terraform-state: copy the values of environment variables too, except those that look like a secret. Without it, only their names are listed. |
 | `--out <file>` | Diagram to write. Defaults to architecture.drawio. |
 | `--update <file>` | Update this diagram instead: add what is missing, mark what no longer matches, move nothing. |
 | `--force` | Replace the --out file if it exists. |
@@ -297,7 +304,8 @@ aws-viz drift [diagram...] [--stack <name>] [--json] [--accept <id> --reason <te
 
 Reports where the diagram, the template and (with --stack) the deployed stack disagree, and which of them
 is the odd one out. Nothing in AWS is changed: the stack is read with your own AWS CLI and profile, using
-CloudFormation's drift detection. Exit code 0 when everything agrees or is accepted, 2 when there is drift.
+CloudFormation's drift detection. Exit code 0 when everything agrees or is accepted, 2 when there is drift,
+1 when the stack could not be checked completely.
 
 | Option | Meaning |
 |---|---|
@@ -391,6 +399,7 @@ Compares the diagram in the working tree with the one at --base and writes three
   comment.md   the pull request comment (Markdown, under the size GitHub accepts)
   report.html  the whole report as one file that needs no network
   result.json  { conclusion, reasons, summary }
+The committed templates are reviewed with their hand edits, now and at --base.
 It prints GitHub annotations for new findings and exits 1 when the check fails, otherwise 0.
 It only reads the project: nothing but the three files is written. Without --plugins it runs no code
 from the project, so it is safe on a pull request from a fork. With --plugins it runs the plugins as
@@ -403,6 +412,7 @@ they are in the working tree, which means code from the pull request.
 | `--labels <a,b>` | Labels on the pull request, as a list with commas or a JSON list. |
 | `--fail-on <list>` | What fails the check: errors, warnings, new-findings, stale, stateful-removal, or none. Default errors,stale,stateful-removal. |
 | `--approval-label <name>` | Label that approves removing stateful resources. Default allow-remove; '<name>:<LogicalId>' approves one. |
+| `--comment-id <text>` | Which report this is, if a pull request gets more than one: each has a comment of its own. Default: the project's folder in the repository. |
 | `--run-url <url>` | Address of the workflow run, linked from the comment. Default: from the GITHUB_* variables. |
 | `--region <name>` | AWS region whose prices to use for the cost section. |
 | `--plugins` | Load the plugins named in the config. Plugins run code: not for pull requests from people you do not trust. |
@@ -412,16 +422,17 @@ they are in the working tree, which means code from the pull request.
 Create a deployment workflow for GitHub Actions.
 
 ```text
-aws-viz pipeline [--environments dev,prod] [--region <name>] [--stack-name <name>] [--print-trust-policy]
+aws-viz pipeline [--environments dev,prod] [--region <name>] [--stack-name <name>] [--plugins] [--print-trust-policy]
 ```
 
-The workflow uses short-lived credentials through OpenID Connect: no AWS keys are stored in GitHub. Existing files are never replaced.
+The workflow is for target sam, and fits the languages and the template of the project as it is now. It uses short-lived credentials through OpenID Connect: no AWS keys are stored in GitHub. Existing files are never replaced.
 
 | Option | Meaning |
 |---|---|
 | `--environments <names>` | Environments to deploy to, in order. Defaults to the ones in the config, or dev. |
 | `--region <name>` | AWS region to deploy to. |
 | `--stack-name <name>` | CloudFormation stack name; the environment name is added to it. |
+| `--plugins` | Load the plugins named in the config, here and in the workflow. Plugins run code. |
 | `--print-trust-policy` | Print the IAM trust policy the deployment role needs, and stop. |
 
 ## patterns
@@ -454,6 +465,7 @@ resources, arrows and permissions. Versions that cannot be read are left out, wi
 | `--max <n>` | Show the most recent n versions. Default 20. |
 | `--out <file>` | Write one self-contained HTML page with a timeline, instead of printing text. |
 | `--json` | Print machine-readable JSON. |
+| `--plugins` | Load the plugins named in the config. Plugins run code. |
 
 ## switch
 
@@ -465,7 +477,8 @@ aws-viz switch cdk [--stack <name>] [--sam-template <processed.json>] [--cdk-tem
 
 Compares the template your stack runs on now (after the SAM transform) with the template CDK synthesises
 for the same diagram, and lists what CloudFormation would keep, replace and add. If a resource that holds
-data (a table, a bucket, a queue, ...) would be replaced, it stops and changes nothing. Otherwise, after you
+data (a table, a bucket, a queue, ...) would be replaced, it stops and changes nothing. A nested stack counts as
+holding data, because its own template is not read. Otherwise, after you
 confirm, it sets "target": "cdk" in aws-viz.config.json. Nothing in AWS is changed: with --stack, the template
 is read with your own AWS CLI and profile (cloudformation:GetTemplate).
 
@@ -478,6 +491,7 @@ is read with your own AWS CLI and profile (cloudformation:GetTemplate).
 | `--json` | Print the comparison as JSON. Changes the config only with --yes. |
 | `--region <name>` | AWS region, with --stack. |
 | `--profile <name>` | AWS CLI profile, with --stack. |
+| `--plugins` | Load the plugins named in the config. Plugins run code. |
 | `--print-policy` | Print the read-only IAM policy that --stack needs, and stop. |
 
 ## live

@@ -36,7 +36,7 @@
     },
     "template": {
       "type": "string",
-      "description": "Name of the template file. Default: template.yaml."
+      "description": "The template file, relative to the project folder. Default: template.yaml. In a subfolder, the paths in it are written relative to that folder, as SAM reads them."
     },
     "handlers": {
       "type": "object",
@@ -236,7 +236,7 @@
             },
             "spa": {
               "type": "boolean",
-              "description": "Serve /index.html for paths that do not exist, for single-page applications."
+              "description": "Serve /index.html for paths that do not exist, for single-page applications. With an API on the same distribution: for paths of the default bucket whose last part has no dot, so errors of the API stay errors."
             },
             "domain": {
               "type": "string",
@@ -994,7 +994,7 @@
             },
             "cidr": {
               "type": "string",
-              "description": "Address range of the VPC."
+              "description": "Address range of the VPC, from /16 to /25 (/24 with a load balancer)."
             },
             "azs": {
               "type": "integer",
@@ -1220,7 +1220,7 @@
                   },
                   "spa": {
                     "type": "boolean",
-                    "description": "Serve /index.html for paths that do not exist, for single-page applications."
+                    "description": "Serve /index.html for paths that do not exist, for single-page applications. With an API on the same distribution: for paths of the default bucket whose last part has no dot, so errors of the API stay errors."
                   },
                   "domain": {
                     "type": "string",
@@ -1978,7 +1978,7 @@
                   },
                   "cidr": {
                     "type": "string",
-                    "description": "Address range of the VPC."
+                    "description": "Address range of the VPC, from /16 to /25 (/24 with a load balancer)."
                   },
                   "azs": {
                     "type": "integer",

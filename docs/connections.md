@@ -494,7 +494,7 @@ Verbs: `consume` (Receive messages.)
 |---|---|---|---|
 | `schema` | text |  | Path of a JSON Schema file for the events this carries, relative to the project. aws-viz generates a type and a check from it for every function that sends or receives them. |
 | `batch` | number | `10` | Messages per invocation. |
-| `window` | time (`90`, `5m`, `14d`) |  | Longest wait to fill a batch. |
+| `window` | time (`90`, `5m`, `14d`) |  | Longest wait to fill a batch. For a batch over 10 it is at least one second, which is then the default. Not for a FIFO queue, whose batch is at most 10. |
 | `partial` | true or false |  | The function reports which messages failed. |
 | `concurrency` | number |  | Most functions running at once for this queue. |
 

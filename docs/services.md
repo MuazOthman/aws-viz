@@ -112,7 +112,7 @@ Serves buckets and HTTP APIs from edge locations under one domain.
 |---|---|---|---|
 | `priceClass` | `100`, `200`, `all` | `100` | Which edge locations are used: 100 is North America and Europe, all is everywhere. |
 | `defaultRoot` | text | `index.html` | Object served for the root URL, when the default origin is a bucket. |
-| `spa` | true or false |  | Serve /index.html for paths that do not exist, for single-page applications. |
+| `spa` | true or false |  | Serve /index.html for paths that do not exist, for single-page applications. With an API on the same distribution: for paths of the default bucket whose last part has no dot, so errors of the API stay errors. |
 | `domain` | text |  | Your own domain name. Needs certificate. Example: `domain=www.example.com` |
 | `certificate` | text |  | ARN of an ACM certificate in us-east-1 for the domain. |
 
@@ -423,7 +423,7 @@ A private network. Functions and databases drawn inside it are attached to it.
 
 | Property | Value | Default | Meaning |
 |---|---|---|---|
-| `cidr` | text | `10.0.0.0/16` | Address range of the VPC. |
+| `cidr` | text | `10.0.0.0/16` | Address range of the VPC, from /16 to /25 (/24 with a load balancer). |
 | `azs` | number | `2` | How many availability zones get a private subnet. |
 | `nat` | true or false | `false` | true adds a NAT gateway for internet access. false reaches AWS services through VPC endpoints instead. |
 | `subnets` | text |  | With external: the IDs of the subnets to use, separated by commas. Example: `subnets=subnet-0a1,subnet-0b2` |
