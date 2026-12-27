@@ -10,7 +10,7 @@ import { emitSam } from './emit/sam.js';
 import { createTargetContext } from './targets/context.js';
 import { splitStacks } from './emit/stacks.js';
 import { applyEnvironments, configFor } from './environments.js';
-import { findHandEdits, HandEdit, touchesAccess } from './hand-edits.js';
+import { findHandEdits, HandEdit, readOldTemplate, touchesAccess } from './hand-edits.js';
 import { withBuiltInOutputs } from './kinds/index.js';
 import type { Catalog } from './kinds/registry.js';
 import { FUNCTION, languageOf } from './kinds/aws/helpers.js';
@@ -19,7 +19,7 @@ import { flattenTemplate, isSetList, keyedBy, mergeTemplate, policiesIn } from '
 import { AppModel, ChangeSet, Container, FileChange, Grant, ResourceChange, SharedChange, ValueChange } from './model.js';
 import { covers, hasComments, MovedResource, moveResource, namesIn, referencesOf } from './moves.js';
 import { parseDrawio, ParsedDiagram } from './parser/drawio.js';
-import { clone, deepEqual, getAt, isPlainObject, normalisePath, pathOf, pointerOf, setAt, sha256, stableStringify, uniq } from './util.js';
+import { clone, deepEqual, getAt, isPlainObject, normalisePath, pathOf, pointerOf, setAt, sha256, shortenPair, stableStringify, uniq } from './util.js';
 import { readYaml } from './yaml/cfn.js';
 import { applyEdits, Edit, EditError, emitNew } from './yaml/edit.js';
 
@@ -425,6 +425,33 @@ export function plan(input: PlanInput): Plan {
   for (const [, values] of dissolved) {
     base = { ...base, ...Object.fromEntries(Object.entries(values).filter(([pointer]) => pathOf(pointer)[0] === 'Resources')) };
   }
+  // After CDK or Terraform, the lock file describes files of that target. The template is as it was before.
+  const otherTarget = merges && lock?.project.target !== undefined && catalog.target(lock.project.target)?.mergesTemplate !== true ? lock.project.target : undefined;
+  const oldTemplate = (file: string, value: unknown, recorded: Record<string, unknown>, wanted: Record<string, unknown>): Record<string, unknown> => {
+    if (otherTarget === undefined || !isPlainObject(value) || Object.keys(value).length === 0) return recorded;
+    const old = readOldTemplate(file, recorded, value, wanted, input);
+    const pair = (e: HandEdit) => shortenPair(JSON.stringify(getAt(value, pathOf(e.path))), JSON.stringify(wanted[e.path]), 60);
+    const list = (edits: HandEdit[]) =>
+      edits.map((e) => `${e.path} (${e.change === 'added' ? 'not in the diagram' : e.path in wanted ? `now ${pair(e).join(', the diagram has ')}` : 'different'})`).join(', ');
+    const differ = old.open.length > 0 ? old.open : old.kept;
+    if (differ.length + old.missing.length === 0) return old.base;
+    const places = `${differ.length} place${differ.length === 1 ? '' : 's'}`;
+    diagnostics.add({
+      code: 'AVZ445',
+      ...(old.open.length > 0 ? {} : { severity: 'warning' as const }),
+      file,
+      message:
+        `${file} is from before target '${otherTarget}' was used, so it can be out of date.` +
+        (old.open.length > 0 ? ` It differs from the diagram in ${places}, and nothing tells an old value from an edit of yours: ${list(differ)}.` : differ.length > 0 ? ` What only this file has is kept: ${list(differ)}.` : '') +
+        (old.missing.length > 0 ? ` It does not have these, which are added: ${old.missing.join(', ')}.` : ''),
+      hint:
+        differ.length > 0
+          ? "For each path, --accept-diagram <path> takes what the diagram asks for, and removes what the diagram does not have; --keep-mine <path> keeps what is in the file. '*' stands for all, but --accept-diagram '*' leaves in the file what only the file has. This is asked once."
+          : 'If you had removed one of them by hand, remove it again after this run.',
+    });
+    return old.base;
+  };
+  base = oldTemplate(config.template, currentValue, base, desired);
   // What the diagram shows but aws-viz leaves alone. Values recorded for it before are the user's now.
   const shownOnly = existingPointers(parsed);
   for (const e of shownOnly) for (const p of Object.keys(base)) if (e.path[e.path.length - 1] !== 'Policies' && (p === e.pointer || p.startsWith(`${e.pointer}/`))) delete base[p];
@@ -746,7 +773,7 @@ export function plan(input: PlanInput): Plan {
   for (const file of Object.keys(split.children).sort()) {
     const { text, yaml: parsedChild } = stackTemplate(renamedStacks[file] ?? file);
     const wanted = flattenTemplate(split.children[file]);
-    const recorded = lock ? (lock.stacks?.[renamedStacks[file] ?? file] ?? {}) : startFrom(input.adoptOnly && !merges && salvaged.length > 0 ? unflatten(salvaged[0].stacks?.[file] ?? {}) : parsedChild?.value, wanted, salvaged.map((l) => l.stacks?.[file] ?? {}));
+    const recorded = lock ? oldTemplate(file, parsedChild?.value, lock.stacks?.[renamedStacks[file] ?? file] ?? {}, wanted) : startFrom(input.adoptOnly && !merges && salvaged.length > 0 ? unflatten(salvaged[0].stacks?.[file] ?? {}) : parsedChild?.value, wanted, salvaged.map((l) => l.stacks?.[file] ?? {}));
     if (merges ? text === undefined || text.trim() === '' : !lock?.stacks?.[file]) newTemplates.add(file);
     if (parsedChild && parsedChild.errors.length > 0) {
       templateBroken = true;

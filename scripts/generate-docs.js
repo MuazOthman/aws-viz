@@ -156,6 +156,7 @@ const COMMON = ['logicalId', 'description', 'external', 'tags', 'cost'];
     AVZ429: 'Remove what still refers to the resource first. A role that a function uses, for example, is not a leftover.',
     AVZ433: 'Rename one of the shapes, or give one a different `logicalId`. If the project is only ever used where upper and lower case differ in file names (Linux), you can turn the rule off.',
     AVZ434: 'Run `aws-viz generate` once with the new target, stop every workflow that runs SAM, and delete the template when you no longer need it. aws-viz notes in the lock file how the HTTP API is described, so deleting it does not change the API.',
+    AVZ445: "CDK and Terraform never write the SAM template, so after going back to `sam` it holds what an earlier run wrote, with your edits. Look at each path in the message. `--accept-diagram <path>` takes what the diagram asks for, and removes what the diagram does not have; `--keep-mine <path>` keeps what is in the file. `'*'` stands for all, but `--accept-diagram '*'` never removes what only the file has: that stays, and is listed as a warning. If the file holds no edits of yours, you can also delete it and generate it again. It is asked once.",
     AVZ703: 'This comes from a plugin. Report the message to its author. The service is listed without a price, and is not in the total.',
   };
   const review = new Map(REVIEW_RULES.map((r) => [r.code, r]));

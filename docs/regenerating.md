@@ -161,6 +161,11 @@ first plan for the new target, and `aws-viz switch cdk`, list each one, and `gen
 them with `--accept-diagram` ([AVZ425](diagnostics/AVZ425.md)). Make the same changes in the files of the new project
 that are yours first, above all an authoriser on an API.
 
+Going back to `sam`, `template.yaml` is as old as the last run with that target. `generate` stops and lists every place
+in which it differs from the diagram, because nothing tells an old value from an edit of yours
+([AVZ445](diagnostics/AVZ445.md)). `--accept-diagram <path>` updates a place, `--keep-mine <path>` leaves it. What the
+template lacks is added. What only the template has is removed only if you name its path.
+
 ## A template that aws-viz did not write
 
 The first `generate` over a template you had already (after `import` or `adopt`) starts from its present values.
