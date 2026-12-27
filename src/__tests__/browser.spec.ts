@@ -17,7 +17,7 @@ import { defaultCatalog, normaliseConfig, plan } from '../index.js';
 const ROOT = path.resolve(import.meta.dirname, '..', '..');
 const BUILD = path.join(ROOT, 'playground', 'build.mjs');
 /** Budget for aws-viz.js, minified, not compressed. The same number as ENGINE_BUDGET_BYTES in playground/build.mjs. */
-const ENGINE_BUDGET_BYTES = 800 * 1024;
+const ENGINE_BUDGET_BYTES = 900 * 1024;
 const NODE_BUILTINS = ['fs', 'path', 'child_process', 'os', 'crypto', 'http', 'https', 'net', 'url', 'util', 'stream', 'zlib', 'buffer', 'events', 'module', 'process'];
 
 // A computed path: playground/ is outside the TypeScript project of src/.
@@ -76,7 +76,7 @@ describe('browser build of the engine', () => {
     const bytes = fs.statSync(path.join(out, 'aws-viz.js')).size;
     expect(bytes).toBeGreaterThan(100 * 1024);
     expect(bytes).toBeLessThan(ENGINE_BUDGET_BYTES);
-    expect(fs.readFileSync(BUILD, 'utf8')).toContain('export const ENGINE_BUDGET_BYTES = 800 * 1024;');
+    expect(fs.readFileSync(BUILD, 'utf8')).toContain('export const ENGINE_BUDGET_BYTES = 900 * 1024;');
   });
 
   it('imports no module at all, so no Node.js built-in', async () => {

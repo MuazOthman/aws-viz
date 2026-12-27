@@ -1,7 +1,9 @@
+import { recordedValue } from '../../lock.js';
 import { Connection, Resource } from '../../model.js';
+import { shortHash } from '../../util.js';
 import { ConnectionRule, defineConnection, defineKind, ModelContext, Plugin } from '../registry.js';
 import { CLIENT, FUNCTION, TABLE, grant, tagsOf, words } from './helpers.js';
-import { GRAPHQL, USERPOOL, emitServiceRole, externalOf, problem, statementOf } from './common.js';
+import { GRAPHQL, USERPOOL, distinctNames, emitServiceRole, externalOf, problem, statementOf } from './common.js';
 
 // ============================================================================================
 // AppSync (E-15)
@@ -28,6 +30,21 @@ const apiId = (r: Resource): string => externalOf(r) ?? `\${${r.logicalId}.ApiId
 const apiArn = (r: Resource): string => (externalOf(r) !== undefined ? `arn:\${AWS::Partition}:appsync:\${AWS::Region}:\${AWS::AccountId}:apis/${externalOf(r)}` : `\${${r.logicalId}.Arn}`);
 const schemaId = (r: Resource): string => `${r.logicalId}Schema`;
 export const dataSourceId = (api: Resource, target: Resource): string => `${api.logicalId}${target.logicalId}DataSource`;
+
+/** Logical ID of the resolver of each field. `Query.getItem` and `Query.GetItem` are two fields, so they get two names. */
+function resolverIds(api: Resource, ctx: ModelContext): Map<string, string> {
+  const keys = [...new Set(ctx.outgoing(api).filter((c) => ctx.resource(c.to).kind === FUNCTION).flatMap(fieldsOf).map((f) => `${f.type}.${f.field}`))];
+  const name = (key: string) => {
+    const [type, field] = key.split('.');
+    return `${api.logicalId}${type}${field.charAt(0).toUpperCase()}${field.slice(1)}`;
+  };
+  return distinctNames(
+    keys,
+    (key) => `${name(key)}Resolver`,
+    (key) => `${name(key)}${shortHash(key, 6).toUpperCase()}Resolver`,
+    (key, id) => `${String(recordedValue(ctx.model, `/Resources/${id}/Properties/TypeName`))}.${String(recordedValue(ctx.model, `/Resources/${id}/Properties/FieldName`))}` === key,
+  );
+}
 
 const graphqlApi = defineKind({
   kind: GRAPHQL,
@@ -73,6 +90,8 @@ const graphqlApi = defineKind({
       // One data source and one role for each target, however many arrows point at it.
       const targets = new Map<string, Connection[]>();
       for (const c of ctx.outgoing(r)) (targets.get(c.to) ?? targets.set(c.to, []).get(c.to)!).push(c);
+      const names = resolverIds(r, ctx);
+      const written = new Set<string>();
       for (const [to, arrows] of targets) {
         const target = ctx.resource(to);
         if (target.kind !== TABLE && target.kind !== FUNCTION) continue;
@@ -90,6 +109,8 @@ const graphqlApi = defineKind({
         ctx.t.resource(r.id, source, { Type: 'AWS::AppSync::DataSource', Properties: props });
         if (target.kind !== FUNCTION) continue;
         for (const f of arrows.flatMap(fieldsOf)) {
+          if (written.has(`${f.type}.${f.field}`)) continue; // Reported by validate, unless it is the same arrow drawn twice.
+          written.add(`${f.type}.${f.field}`);
           // No mapping templates: the function receives the whole request and its result is the field's value.
           const body: Record<string, unknown> = {
             Type: 'AWS::AppSync::Resolver',
@@ -97,7 +118,7 @@ const graphqlApi = defineKind({
           };
           // The field must exist before a resolver can be attached to it.
           if (!external) body['DependsOn'] = [schemaId(r)];
-          ctx.t.resource(r.id, `${r.logicalId}${f.type}${f.field.charAt(0).toUpperCase()}${f.field.slice(1)}Resolver`, body);
+          ctx.t.resource(r.id, names.get(`${f.type}.${f.field}`)!, body);
         }
       }
     },

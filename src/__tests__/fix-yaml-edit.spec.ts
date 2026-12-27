@@ -54,10 +54,10 @@ Outputs:
   });
 
   test('generate goes on', () => {
-    const shapes = (memory: string) => drawio({ shapes: [{ id: 'f', type: 'function', label: 'Get', props: { memory, 'env.A': 'x' } }] });
+    const shapes = (memory: string) => drawio({ shapes: [{ id: 'f', type: 'function', label: 'Get', props: { memory, 'env.AB': 'x' } }] });
     const project = memoryProject({ 'app.drawio': shapes('128') });
     project.generate();
-    project.files['template.yaml'] = project.files['template.yaml'].replace(/^( +)A: x\n/m, '$&$1# LOG_LEVEL: debug\n');
+    project.files['template.yaml'] = project.files['template.yaml'].replace(/^( +)AB: x\n/m, '$&$1# LOG_LEVEL: debug\n');
     project.files['app.drawio'] = shapes('512');
     expect(project.generate().blocked).toBe(false);
     expect(project.files['template.yaml']).toMatch(/# LOG_LEVEL: debug\n[\s\S]*MemorySize: 512|MemorySize: 512[\s\S]*# LOG_LEVEL: debug\n/);

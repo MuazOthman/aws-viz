@@ -7,6 +7,7 @@ import { AppModel } from '../model.js';
 import { configuredAlarms } from '../ops/alarms.js';
 import { flattenSettings, validateSettings } from '../settings.js';
 import { clone, isPlainObject } from '../util.js';
+import { dependencyGraph, findCycles } from './graph.js';
 import { Template, TemplateBuilder } from './template.js';
 
 export interface SamOutput {
@@ -62,6 +63,17 @@ export function emitSam(model: AppModel, config: Config, catalog: Catalog, diagn
     else t.merge(['Resources', a.logicalId], a.body);
   }
   for (const [logicalId, ...ids] of t.clashes) {
+    if (ids[0] !== undefined && ids[0] === ids[1]) {
+      if (diagnostics.hasErrors) continue; // Most often two arrows of which one is already refused, with a better reason.
+      const owner = model.resources.find((r) => r.id === ids[0]);
+      diagnostics.add({
+        code: 'AVZ211',
+        message: `Two arrows${owner ? ` of '${owner.label}'` : ''} would both create a resource with the logical ID '${logicalId}'.`,
+        hint: 'Rename one of the shapes the arrows connect, or remove one of the arrows if they mean the same.',
+        shapes: owner?.shapes.slice(0, 1) ?? [],
+      });
+      continue;
+    }
     // One would be written over the other, and what refers to either would get the wrong one.
     const owners = model.resources.filter((r) => ids.includes(r.id) || r.logicalId === logicalId);
     const names = owners.map((r) => `'${r.label}'`).join(' and ');
@@ -73,5 +85,31 @@ export function emitSam(model: AppModel, config: Config, catalog: Catalog, diagn
     });
   }
   if (!isPlainObject(t.template['Resources'])) t.merge(['Resources'], {});
+  // Terraform creates policies, notifications and names on their own, so these loops do not exist there.
+  if (config.target !== 'terraform') reportCycles(t, model, diagnostics);
   return { template: t.template, owners: t.owners };
+}
+
+/** Resources that need each other can't be created. Only the finished template shows a loop that goes through several arrows. */
+function reportCycles(t: TemplateBuilder, model: AppModel, diagnostics: Diagnostics): void {
+  const byId = new Map(model.resources.map((r) => [r.id, r]));
+  for (const loop of findCycles(dependencyGraph(t.template['Resources'] as Record<string, Record<string, unknown>>))) {
+    const owners = loop.map((name) => byId.get(t.owners[name]));
+    const steps = loop.map((name, i) => (owners[i] ? `'${owners[i].label}'` : name)).filter((x, i, all) => x !== all[i - 1]);
+    const inside = new Set(owners.map((r) => r?.id));
+    const arrows = model.connections.filter((c) => inside.has(c.from) && inside.has(c.to));
+    const ignored = Object.assign({}, ...owners.map((r) => r?.ignored ?? {})) as Record<string, string>;
+    diagnostics.add(
+      {
+        code: 'AVZ351',
+        message:
+          steps.length === 1
+            ? `${steps[0]} uses itself. Its name would have to be known before it exists, so CloudFormation can't create it.`
+            : `${steps.join(' → ')} need each other. Each would have to exist before the other, so CloudFormation can't create them.`,
+        hint: 'Break the loop with something that stands on its own: send to a queue, topic or event bus, and let that start the next function.',
+        shapes: [...arrows.flatMap((c) => c.shapes), ...owners.slice(1).flatMap((r) => r?.shapes.slice(0, 1) ?? [])],
+      },
+      ignored,
+    );
+  }
 }

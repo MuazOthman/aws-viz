@@ -3,7 +3,7 @@ import { createContext } from './context.js';
 import { Diagnostics } from './diagnostics.js';
 import type { Catalog, ConnectionRule, KindDefinition } from './kinds/registry.js';
 import { isHttpRoute, isS3Event, isWebSocketRouteKey, parseHttpRoute, parseLabel } from './labels.js';
-import { LockFile, recordedTypes } from './lock.js';
+import { LockFile, recordedTypes, rememberRecorded } from './lock.js';
 import { AppModel, Connection, Container, Resource, SettingSource, ShapeRef } from './model.js';
 import { cleanString, labelKey, LOGICAL_ID_PATTERN, normaliseLabel, toLogicalId, uniqueName } from './names.js';
 import type { Cell, Page, ParsedDiagram } from './parser/drawio.js';
@@ -104,6 +104,7 @@ export function buildModel(input: BuildInput): AppModel {
     unused: [],
     stats: { files: diagrams.length, pages: 0, shapes: 0, arrows: 0 },
   };
+  if (lock) rememberRecorded(model, lock);
 
   /** Whether a box creates something of its own in the template, under its logical ID. */
   const createsResources = (c: Container) => c.kind === 'stack' || catalog.kind(c.kind)?.emitContainer !== undefined;

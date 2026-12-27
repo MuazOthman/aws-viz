@@ -3,7 +3,8 @@ import { cleanString } from '../../names.js';
 import { parseHttpRoute } from '../../labels.js';
 import { clone, isPlainObject, shortHash } from '../../util.js';
 import { NODE_RUNTIME } from '../../emit/versions.js';
-import { busRuleId, s3DeliveryStatement } from './common.js';
+import { FIREHOSE, USERPOOL, WORKFLOW, busRuleArn, checkS3DetailTypes, distinctNames, externalOf, isFifo, plainText, problem, s3DeliveryStatement, s3DetailTypes, subText } from './common.js';
+import { recordedValue } from '../../lock.js';
 import { Catalog, ConnectionRule, defineConnection, defineKind, EmitContext, KindDefinition, ModelContext, Plugin } from '../registry.js';
 import {
   BUCKET, BUS, CLIENT, ENDPOINT, FUNCTION, QUEUE, SCHEDULE, TABLE, TOPIC,
@@ -31,6 +32,75 @@ export function runtimeState(runtime: string, catalog: Catalog, today = RUNTIME_
   return supportEnds <= soon ? { state: 'soon', text: `which Lambda retires on ${supportEnds}` } : undefined;
 }
 
+/** Variables Lambda sets itself and does not accept in a function's configuration. */
+const RESERVED_VARIABLES = new Set([
+  '_HANDLER', '_X_AMZN_TRACE_ID', 'AWS_DEFAULT_REGION', 'AWS_REGION', 'AWS_EXECUTION_ENV', 'AWS_LAMBDA_FUNCTION_NAME', 'AWS_LAMBDA_FUNCTION_MEMORY_SIZE',
+  'AWS_LAMBDA_FUNCTION_VERSION', 'AWS_LAMBDA_INITIALIZATION_TYPE', 'AWS_LAMBDA_LOG_GROUP_NAME', 'AWS_LAMBDA_LOG_STREAM_NAME', 'AWS_ACCESS_KEY', 'AWS_ACCESS_KEY_ID',
+  'AWS_SECRET_ACCESS_KEY', 'AWS_SESSION_TOKEN', 'AWS_LAMBDA_RUNTIME_API', 'LAMBDA_TASK_ROOT', 'LAMBDA_RUNTIME_DIR', 'AWS_LAMBDA_MAX_CONCURRENCY',
+  'AWS_LAMBDA_METADATA_API', 'AWS_LAMBDA_METADATA_TOKEN',
+]);
+
+function checkVariables(r: Resource, ctx: ModelContext): void {
+  const keysOf = (x: unknown) => (isPlainObject(x) ? Object.keys(x) : []);
+  const shared = new Set([...keysOf(ctx.config.defaults[FUNCTION]?.['env']), ...keysOf(ctx.config.legacy.additionalGlobalEnvironmentVariables)]);
+  // What the config gives every function is reported once.
+  const first = ctx.model.resources.find((x) => x.kind === FUNCTION)?.id === r.id;
+  for (const name of new Set([...(first ? shared : []), ...keysOf(r.settings['env'])])) {
+    if (shared.has(name) && !first) continue;
+    const reserved = RESERVED_VARIABLES.has(name);
+    if (!reserved && /^[A-Za-z][A-Za-z0-9_]+$/.test(name)) continue;
+    const where = shared.has(name) ? 'aws-viz.config.json' : `function '${r.label}'`;
+    ctx.diag('AVZ203', `The environment variable ${name} of ${where} ${reserved ? 'is set by Lambda itself and refused in a function' : 'has a name Lambda refuses'}.`, [r], reserved ? 'Remove it: your code can read it anyway.' : 'Use at least two letters, digits and underscores, starting with a letter.');
+  }
+}
+
+/** True when one key can match both filters: S3 compares only the start and the end. */
+function filtersOverlap(a: Connection, b: Connection): boolean {
+  const text = (c: Connection, k: string) => (typeof c.options[k] === 'string' ? (c.options[k] as string) : '');
+  const [p, q, s, t] = [text(a, 'prefix'), text(b, 'prefix'), text(a, 'suffix'), text(b, 'suffix')];
+  return (p.startsWith(q) || q.startsWith(p)) && (s.endsWith(t) || t.endsWith(s));
+}
+function eventsOverlap(a: string, b: string): boolean {
+  const covers = (x: string, y: string) => x === y || (x.endsWith('*') && y.startsWith(x.slice(0, -1)));
+  return covers(a, b) || covers(b, a);
+}
+const s3Words = (c: Connection): string[] => (words(c).length > 0 ? words(c) : ['s3:ObjectCreated:*']);
+
+/** S3 refuses two notifications for one event and one key, whatever they deliver to. */
+function checkNotifications(b: Resource, ctx: ModelContext): void {
+  const direct = ctx.outgoing(b).filter((c) => [FUNCTION, QUEUE, TOPIC].includes(ctx.resource(c.to).kind) && c.options['via'] !== 'eventbridge');
+  direct.forEach((c, i) => {
+    for (const other of direct.slice(0, i + 1)) {
+      if (!filtersOverlap(c, other)) continue;
+      const [mine, theirs] = [s3Words(c), s3Words(other)];
+      const event = mine.find((e, n) => theirs.some((x, m) => (other !== c || m < n) && eventsOverlap(e, x)));
+      if (event === undefined) continue;
+      const [x, y] = [ctx.resource(other.to).label, ctx.resource(c.to).label];
+      ctx.diag(
+        'AVZ362',
+        other === c ? `The arrow from '${b.label}' to '${x}' names events that include each other (${mine.join(', ')}), which S3 refuses.` : `'${b.label}' would notify '${x}' and '${y}' of the same objects (${event}), and S3 refuses notifications that overlap.`,
+        other === c ? [c] : [other, c],
+        other === c ? 'Keep the event that covers the others.' : 'Give the arrows a prefix= or suffix= that never match the same key, deliver to one topic or event bus that passes the events on, or put via=eventbridge on an arrow to a function.',
+      );
+    }
+  });
+}
+
+/** Function arrows that make the bucket's events come back to it: the bucket would need a function that needs the bucket. */
+function leadsBackTo(b: Resource, fn: Resource, ctx: ModelContext): boolean {
+  const seen = new Set<string>();
+  const next = [fn];
+  for (let r = next.pop(); r !== undefined; r = next.pop()) {
+    if (r.id === b.id) return true;
+    if (seen.has(r.id) || externalOf(r) !== undefined) continue;
+    seen.add(r.id);
+    // What refers to the thing its arrow points at. A bucket does so only to notify a function directly.
+    if (r.kind === FUNCTION || r.kind === WORKFLOW || r.kind === FIREHOSE || r.kind === USERPOOL) next.push(...ctx.outgoing(r).map((c) => ctx.resource(c.to)));
+    else if (r.kind === BUCKET) next.push(...ctx.outgoing(r).filter((c) => c.options['via'] !== 'eventbridge').map((c) => ctx.resource(c.to)).filter((x) => x.kind === FUNCTION));
+  }
+  return false;
+}
+
 // ============================================================================================
 // Kinds
 
@@ -52,6 +122,10 @@ const lambdaFunction = defineKind({
     alarm: { type: 'map', doc: 'Alarm thresholds, or off, when alarms are turned on in the config. Function: alarm.errors, alarm.throttles, alarm.duration (20s or 80%). Queue: alarm.age (10m), alarm.dlq (messages).', example: 'alarm.errors=5' },
   },
   validate(r, ctx) {
+    if (externalOf(r) !== undefined) {
+      problem(ctx, 'AVZ352', `Function '${r.label}' is marked external, but aws-viz can only create functions.`, [r], 'Remove the property external. To call a function that already exists, add the permission and the variable to the calling function in the template; aws-viz keeps them.');
+    }
+    checkVariables(r, ctx);
     const runtime = runtimeOf(r, ctx);
     const state = runtimeState(runtime, ctx.catalog);
     if (!state) return;
@@ -203,6 +277,7 @@ const table = defineKind({
     hint: (label, envProp, { intent: verb }) => `${verb === 'write' ? 'Write to' : verb === 'read' ? 'Read from' : 'Read and write'} '${label}': await dynamodb.send(new GetCommand({ TableName: env.${envProp}, Key: { ... } })) with commands from '@aws-sdk/lib-dynamodb'.`,
     pyHint: (label, envProp) => `'${label}': dynamodb.Table(env.${envProp}).get_item(Key={...})`,
   },
+  externalArn: (name) => `arn:\${AWS::Partition}:dynamodb:\${AWS::Region}:\${AWS::AccountId}:table/${name}`,
   docs: { summary: 'Stores items by key.' },
   since: '0.1',
 });
@@ -222,6 +297,8 @@ const bucket = defineKind({
   },
   refSub: (r) => `\${${r.logicalId}}`,
   arnSub: (r) => `\${${r.logicalId}.Arn}`,
+  externalArn: (name) => `arn:\${AWS::Partition}:s3:::${name}`,
+  validate: (r, ctx) => checkNotifications(r, ctx),
   emit: {
     sam(r, ctx) {
       if (r.settings['external']) return;
@@ -283,7 +360,7 @@ function queuePolicyStatements(q: Resource, ctx: ModelContext): Array<Record<str
       const st = s3DeliveryStatement('sqs:SendMessage', { 'Fn::GetAtt': [q.logicalId, 'Arn'] });
       if (!statements.some((x) => JSON.stringify(x) === JSON.stringify(st))) statements.push(st);
     }
-    if (from.kind === BUS) allow('events.amazonaws.com', `\${${busRuleId(ctx, c)}.Arn}`);
+    if (from.kind === BUS) allow('events.amazonaws.com', busRuleArn(ctx, c));
   }
   // Rules that use this queue as their dead-letter queue.
   for (const c of ctx.model.connections) {
@@ -407,6 +484,8 @@ const queue = defineKind({
   since: '0.1',
 });
 
+const topicArn = (external: string) => (external.startsWith('arn:') ? external : `arn:\${AWS::Partition}:sns:\${AWS::Region}:\${AWS::AccountId}:${external}`);
+
 const topic = defineKind({
   kind: TOPIC,
   title: 'SNS topic',
@@ -420,6 +499,9 @@ const topic = defineKind({
   },
   refSub: (r) => `\${${r.logicalId}}`,
   arnSub: (r) => `\${${r.logicalId}}`,
+  // A reference to a topic is its ARN.
+  externalRef: topicArn,
+  externalArn: topicArn,
   validate(r, ctx) {
     // SNS allows one subscription per topic and endpoint.
     const byTarget = new Map<string, Connection[]>();
@@ -551,12 +633,26 @@ const schedule = defineKind({
   since: '0.1',
 });
 
+/** Time zones and one-time schedules, `at(...)`, exist only in EventBridge Scheduler; rules know rate and cron. */
+export function usesScheduler(s: Resource): boolean {
+  return typeof s.settings['timezone'] === 'string' || String(s.settings['expression'] ?? '').startsWith('at(');
+}
+
 function routeHash(api: Resource, ctx: ModelContext): string {
   const routes = ctx.outgoing(api).filter((c) => ctx.resource(c.to).kind === FUNCTION).map((c) => `${routeKeyOf(c)}>${ctx.resource(c.to).logicalId}`).sort();
   return shortHash(routes.join('|'), 8).toUpperCase();
 }
 function routeKeyOf(c: Connection): string {
   return words(c)[0] ?? '$default';
+}
+/** The part of a route's resource names that comes from its key. Keys such as `send-message` and `send_message` would share one, so they are told apart. */
+export function routeNames(api: Resource, ctx: ModelContext): Map<string, string> {
+  return distinctNames(
+    [...new Set(ctx.outgoing(api).filter((c) => ctx.resource(c.to).kind === FUNCTION).map(routeKeyOf))],
+    routeName,
+    (key) => `${routeName(key)}${shortHash(key, 6).toUpperCase()}`,
+    (key, name) => recordedValue(ctx.model, `/Resources/${api.logicalId}${name}Route/Properties/RouteKey`) === key,
+  );
 }
 function routeName(routeKey: string): string {
   const clean = cleanString(routeKey);
@@ -639,13 +735,14 @@ const endpoint = defineKind({
       const targets = ctx.outgoing(r).filter((c) => ctx.resource(c.to).kind === FUNCTION);
       // The hash changes when routes change, so CloudFormation creates a new deployment and new routes go live.
       const deployment = `${api}Deployment${routeHash(r, ctx)}`;
+      const names = routeNames(r, ctx);
       ctx.t.resource(r.id, api, {
         Type: 'AWS::ApiGatewayV2::Api',
         Properties: { ProtocolType: 'WEBSOCKET', Name: { 'Fn::Sub': `\${EnvironmentName}-${api}` }, RouteSelectionExpression: '$request.body.action' },
       });
       ctx.t.resource(r.id, deployment, {
         Type: 'AWS::ApiGatewayV2::Deployment',
-        DependsOn: targets.map((c) => `${api}${routeName(routeKeyOf(c))}Route`).sort(),
+        DependsOn: [...new Set(targets.map((c) => `${api}${names.get(routeKeyOf(c))}Route`))].sort(),
         Properties: { ApiId: { Ref: api } },
       });
       ctx.t.resource(r.id, `${api}Stage`, {
@@ -656,7 +753,8 @@ const endpoint = defineKind({
       for (const c of targets) {
         const fn = ctx.resource(c.to);
         const key = routeKeyOf(c);
-        const name = routeName(key);
+        const name = names.get(key)!;
+        if (ctx.t.has(`${api}${name}Route`)) continue; // Two arrows for one route are reported by validate.
         ctx.t.resource(r.id, `${api}${name}Route`, {
           Type: 'AWS::ApiGatewayV2::Route',
           Properties: { ApiId: { Ref: api }, RouteKey: key, AuthorizationType: 'NONE', OperationName: `${name}Route`, Target: { 'Fn::Join': ['/', ['integrations', { Ref: `${api}${name}Integration` }]] } },
@@ -782,9 +880,9 @@ const rules: ConnectionRule[] = [
       const b = ctx.resource(c.to);
       const prefix = typeof c.options['prefix'] === 'string' ? c.options['prefix'] : '';
       const actions = [...(c.intent !== 'write' ? ['s3:GetObject'] : []), ...(c.intent !== 'read' ? ['s3:PutObject'] : []), ...(c.options['delete'] === true ? ['s3:DeleteObject'] : [])];
-      grant(c, fn, b, actions, [`${ctx.arnSub(b)}/${prefix}*`], prefix ? { scope: `${prefix}*` } : {});
+      grant(c, fn, b, actions, [`${ctx.arnSub(b)}/${subText(prefix)}*`], prefix ? { scope: `${prefix}*` } : {});
       if (c.options['list'] === true) {
-        grant(c, fn, b, ['s3:ListBucket'], [ctx.arnSub(b)], prefix ? { conditions: { StringLike: { 's3:prefix': [`${prefix}*`] } }, scope: `${prefix}*` } : {});
+        grant(c, fn, b, ['s3:ListBucket'], [ctx.arnSub(b)], prefix ? { conditions: { StringLike: { 's3:prefix': [`${plainText(prefix)}*`] } }, scope: `${prefix}*` } : {});
       }
     },
     emit: { sam: (c, ctx) => setEnv(ctx, ctx.resource(c.from), `${ctx.resource(c.to).logicalId}BucketName`, ctx.ref(ctx.resource(c.to))) },
@@ -833,8 +931,15 @@ const rules: ConnectionRule[] = [
       if (back.length > 0 && c.options['via'] === undefined) {
         // The function refers to the bucket and a notification would make the bucket refer to the function.
         c.options['via'] = 'eventbridge';
-        ctx.diag('AVZ303', `Events from '${b.label}' go through EventBridge, because '${fn.label}' also uses the bucket.`, [c], 'The function receives an EventBridge event, not an S3 notification, and EventBridge may add cost.');
+        ctx.diag('AVZ303', `Events from '${b.label}' go through EventBridge, because '${fn.label}' also uses the bucket.`, [c], `The function receives an EventBridge event, not an S3 notification, and EventBridge may add cost.${externalOf(b) !== undefined ? ' The bucket already exists, so turn on its EventBridge notifications yourself.' : ''}`);
+      } else if (externalOf(b) !== undefined && c.options['via'] !== 'eventbridge') {
+        problem(ctx, 'AVZ352', `Bucket '${b.label}' already exists (external=), so its notifications can't be set from the diagram.`, [c], 'If the bucket sends its events to EventBridge, add via=eventbridge to the arrow. Otherwise set the notification where the bucket is defined, or let aws-viz create the bucket.');
+      } else if (c.options['via'] === undefined && ctx.config.target !== 'terraform' && leadsBackTo(b, fn, ctx)) {
+        // Terraform sets notifications apart from the bucket, so only a direct arrow back changes the delivery there.
+        c.options['via'] = 'eventbridge';
+        ctx.diag('AVZ303', `Events from '${b.label}' go through EventBridge, because what '${fn.label}' starts also uses the bucket.`, [c], 'The function receives an EventBridge event, not an S3 notification, and EventBridge may add cost.');
       }
+      if (c.options['via'] === 'eventbridge') checkS3DetailTypes(ctx, c, s3Words(c));
       const triggerPrefix = typeof c.options['prefix'] === 'string' ? c.options['prefix'] : '';
       for (const w of back.filter((x) => x.intent !== 'read')) {
         const writePrefix = typeof w.options['prefix'] === 'string' ? w.options['prefix'] : '';
@@ -847,11 +952,11 @@ const rules: ConnectionRule[] = [
       sam(c, ctx) {
         const b = ctx.resource(c.from);
         const fn = ctx.resource(c.to);
-        const events = words(c).length > 0 ? words(c) : ['s3:ObjectCreated:*'];
+        const events = s3Words(c);
         const prefix = c.options['prefix'] as string | undefined;
         const suffix = c.options['suffix'] as string | undefined;
         if (c.options['via'] === 'eventbridge') {
-          const types = [...new Set(events.map((e) => (e.includes('ObjectRemoved') ? 'Object Deleted' : e.includes('ObjectRestore') ? 'Object Restore Completed' : 'Object Created')))];
+          const types = [...new Set(events.flatMap(s3DetailTypes))];
           const detail: Record<string, unknown> = { bucket: { name: [ctx.ref(b)] } };
           if (prefix && suffix) detail['object'] = { key: [{ wildcard: `${prefix}*${suffix}` }] };
           else if (prefix) detail['object'] = { key: [{ prefix }] };
@@ -859,6 +964,7 @@ const rules: ConnectionRule[] = [
           setEvent(ctx, fn, eventKey(ctx, c, `${b.logicalId}Bucket`), { Type: 'EventBridgeRule', Properties: { Pattern: { source: ['aws.s3'], 'detail-type': types, detail } } });
           return;
         }
+        if (externalOf(b) !== undefined) return; // Reported above.
         const props: Record<string, unknown> = { Bucket: { Ref: b.logicalId }, Events: events };
         const filterRules = [...(prefix ? [{ Name: 'prefix', Value: prefix }] : []), ...(suffix ? [{ Name: 'suffix', Value: suffix }] : [])];
         if (filterRules.length > 0) props['Filter'] = { S3Key: { Rules: filterRules } };
@@ -879,6 +985,11 @@ const rules: ConnectionRule[] = [
     },
     defaultDoc: 'Stream', creates: 'Stream and trigger with failure handling',
     resolve(c, ctx) {
+      const t = ctx.resource(c.from);
+      if (externalOf(t) !== undefined) {
+        problem(ctx, 'AVZ352', `Table '${t.label}' already exists (external=), so its stream can't be read from the diagram.`, [c], 'Add the trigger to the function in the template, with the ARN of the stream; aws-viz keeps it. Or let aws-viz create the table.');
+        return;
+      }
       // Lambda writes details of failed batches with the function's own role.
       const dlq = namedQueue(ctx, c, c.options['dlq']);
       if (dlq) grant(c, ctx.resource(c.to), dlq, ['sqs:SendMessage'], [ctx.arnSub(dlq)]);
@@ -886,6 +997,7 @@ const rules: ConnectionRule[] = [
     emit: {
       sam(c, ctx) {
         const t = ctx.resource(c.from);
+        if (externalOf(t) !== undefined) return; // Reported above.
         const props: Record<string, unknown> = { Stream: { 'Fn::GetAtt': [t.logicalId, 'StreamArn'] }, BatchSize: c.options['batch'], StartingPosition: c.options['start'], BisectBatchOnFunctionError: true };
         if (typeof c.options['window'] === 'number') props['MaximumBatchingWindowInSeconds'] = c.options['window'];
         if (typeof c.options['retries'] === 'number') props['MaximumRetryAttempts'] = c.options['retries'];
@@ -901,11 +1013,23 @@ const rules: ConnectionRule[] = [
     verbs: { consume: { intent: 'consume', doc: 'Receive messages.' } },
     options: {
       batch: { type: 'number', integer: true, min: 1, max: 10000, default: 10, doc: 'Messages per invocation.' },
-      window: { type: 'duration', min: 0, max: 300, doc: 'Longest wait to fill a batch.' },
+      window: { type: 'duration', min: 0, max: 300, doc: 'Longest wait to fill a batch. For a batch over 10 it is at least one second, which is then the default. Not for a FIFO queue, whose batch is at most 10.' },
       partial: { type: 'boolean', doc: 'The function reports which messages failed.' },
       concurrency: { type: 'number', integer: true, min: 2, max: 1000, doc: 'Most functions running at once for this queue.' },
     },
     defaultDoc: 'Batch of 10', creates: 'Trigger; checks visibility timeout against function timeout',
+    resolve(c, ctx) {
+      const q = ctx.resource(c.from);
+      const where = `The arrow from '${q.label}' to '${ctx.resource(c.to).label}'`;
+      const batch = Number(c.options['batch']);
+      const window = c.options['window'];
+      if (isFifo(q)) {
+        // Longer ones need provisioned mode, which aws-viz does not write.
+        if (batch > 10) ctx.diag('AVZ364', `${where} has batch=${batch}, but Lambda takes at most 10 messages at a time from a FIFO queue.`, [c], 'Set batch to 10 or less.');
+        if (typeof window === 'number' && window > 0) ctx.diag('AVZ364', `${where} has a window, which Lambda does not allow for a FIFO queue.`, [c], 'Remove window from the arrow.');
+      } else if (batch > 10 && window === undefined) c.options['window'] = 1;
+      else if (batch > 10 && Number(window) < 1) ctx.diag('AVZ364', `${where} has batch=${batch} and window=0, but Lambda needs a window of at least one second for more than 10 messages.`, [c], 'Set window to 1 or more, or batch to 10 or less.');
+    },
     emit: {
       sam(c, ctx) {
         const q = ctx.resource(c.from);
@@ -986,8 +1110,9 @@ const rules: ConnectionRule[] = [
         if (typeof expression !== 'string') {
           ctx.t.merge(['Parameters', `${s.logicalId}Expression`], { Type: 'String', Default: 'rate(1 day)' });
           setEvent(ctx, fn, `${s.logicalId}TimerRule`, { Type: 'Schedule', Properties: { Schedule: { Ref: `${s.logicalId}Expression` } } });
-        } else if (typeof s.settings['timezone'] === 'string') {
-          setEvent(ctx, fn, `${s.logicalId}TimerRule`, { Type: 'ScheduleV2', Properties: { ScheduleExpression: expression, ScheduleExpressionTimezone: s.settings['timezone'] } });
+        } else if (usesScheduler(s)) {
+          const timezone = s.settings['timezone'];
+          setEvent(ctx, fn, `${s.logicalId}TimerRule`, { Type: 'ScheduleV2', Properties: { ScheduleExpression: expression, ...(typeof timezone === 'string' ? { ScheduleExpressionTimezone: timezone } : {}) } });
         } else {
           setEvent(ctx, fn, `${s.logicalId}TimerRule`, { Type: 'Schedule', Properties: { Schedule: expression } });
         }

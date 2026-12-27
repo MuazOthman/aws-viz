@@ -66,7 +66,7 @@
                 <mxCell id="e5" value="" style="edgeStyle=orthogonalEdgeStyle;html=1;" edge="1" parent="1" source="refund" target="issue">
                     <mxGeometry relative="1" as="geometry"/>
                 </mxCell>
-                <mxCell id="e6" value="" style="edgeStyle=orthogonalEdgeStyle;html=1;" edge="1" parent="1" source="uploads" target="scan">
+                <mxCell id="e6" value="suffix=.csv" style="edgeStyle=orthogonalEdgeStyle;html=1;" edge="1" parent="1" source="uploads" target="scan">
                     <mxGeometry relative="1" as="geometry"/>
                 </mxCell>
                 <mxCell id="e7" value="suffix=.pdf" style="edgeStyle=orthogonalEdgeStyle;html=1;" edge="1" parent="1" source="uploads" target="notices">

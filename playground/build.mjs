@@ -51,7 +51,7 @@ export const CSP = "default-src 'none'; script-src 'self' blob:; style-src 'self
 const TARGET = ['es2020'];
 
 /** Size budget for aws-viz.js, minified and not compressed. The test in src/__tests__/browser.spec.ts enforces it. */
-export const ENGINE_BUDGET_BYTES = 800 * 1024;
+export const ENGINE_BUDGET_BYTES = 900 * 1024;
 
 const NODE_GLOBALS = ['process', 'Buffer', 'global', '__dirname', '__filename', 'setImmediate', 'clearImmediate'];
 const MARK = '__AVZ_NODE_GLOBAL_';

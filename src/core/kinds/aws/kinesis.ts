@@ -1,7 +1,7 @@
 import { Resource } from '../../model.js';
 import { ConnectionRule, defineConnection, defineKind, Plugin } from '../registry.js';
 import { BUCKET, FUNCTION, QUEUE, eventKey, grant, namedQueue, setEnv, setEvent, tagsOf } from './helpers.js';
-import { FIREHOSE, STREAM, emitServiceRole, externalOf, grantsOf, problem, statementOf } from './common.js';
+import { FIREHOSE, STREAM, emitServiceRole, externalOf, grantsOf, problem, statementOf, subText } from './common.js';
 
 // ============================================================================================
 // Kinesis Data Streams and Data Firehose (E-14)
@@ -171,7 +171,11 @@ const rules: ConnectionRule[] = [
       dlq: { type: 'string', doc: 'Name of a queue that receives details of failed batches.' },
     },
     defaultDoc: 'Batch of 100, new records only', creates: 'Trigger',
-    resolve: (c, ctx) => void namedQueue(ctx, c, c.options['dlq']),
+    resolve(c, ctx) {
+      // Lambda writes details of failed batches with the function's own role, and checks that it may when the trigger is created.
+      const dlq = namedQueue(ctx, c, c.options['dlq']);
+      if (dlq) grant(c, ctx.resource(c.to), dlq, ['sqs:SendMessage'], [ctx.arnSub(dlq)]);
+    },
     emit: {
       sam(c, ctx) {
         const s = ctx.resource(c.from);
@@ -205,7 +209,7 @@ const rules: ConnectionRule[] = [
       const prefix = typeof c.options['prefix'] === 'string' ? c.options['prefix'] : '';
       // The set Firehose documents for an S3 destination, split by what each action applies to.
       grant(c, f, b, ['s3:GetBucketLocation', 's3:ListBucket', 's3:ListBucketMultipartUploads'], [ctx.arnSub(b)]);
-      grant(c, f, b, ['s3:AbortMultipartUpload', 's3:GetObject', 's3:PutObject'], [`${ctx.arnSub(b)}/${prefix}*`], prefix ? { scope: `${prefix}*` } : {});
+      grant(c, f, b, ['s3:AbortMultipartUpload', 's3:GetObject', 's3:PutObject'], [`${ctx.arnSub(b)}/${subText(prefix)}*`], prefix ? { scope: `${prefix}*` } : {});
     },
   }),
   defineConnection({

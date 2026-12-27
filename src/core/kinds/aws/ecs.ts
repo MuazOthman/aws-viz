@@ -3,8 +3,8 @@ import { SettingsSchema } from '../../settings.js';
 import { isPlainObject, shortHash } from '../../util.js';
 import { ConnectionRule, defineConnection, defineKind, EmitContext, ModelContext, Plugin, VerbSpec } from '../registry.js';
 import { BUCKET, BUS, CLIENT, QUEUE, TABLE, TOPIC, grant, tagsOf } from './helpers.js';
-import { SECRET, externalOf, grantsOf, pairId, problem, statementOf } from './common.js';
-import { DATABASE, ECS_SERVICE, LOAD_BALANCER, fargateDependencies, isExternal, publicDependencies, publicSubnetIds, securityGroupOf, subnetIds, vpcId, vpcOf, vpcRef } from './network.js';
+import { SECRET, externalOf, grantsOf, pairId, plainText, problem, statementOf, subText } from './common.js';
+import { DATABASE, ECS_SERVICE, LOAD_BALANCER, fargateDependencies, isExternal, isSameVpc, publicDependencies, publicSubnetIds, securityGroupOf, subnetIds, vpcId, vpcOf, vpcRef } from './network.js';
 
 // ============================================================================================
 // ECS on Fargate behind an Application Load Balancer (E-19)
@@ -60,7 +60,7 @@ const taskDefinitionId = (r: Resource) => `${r.logicalId}TaskDefinition`;
 const hasImage = (r: Resource) => typeof r.settings['image'] === 'string' && r.settings['image'] !== '';
 /** True when the shape can become resources. When it cannot, `validate` has said why. */
 const deployable = (r: Resource, ctx: ModelContext) => !r.settings['external'] && vpcOf(r, ctx) !== undefined && (r.kind !== ECS_SERVICE || hasImage(r));
-const sameVpc = (a: Resource, b: Resource, ctx: ModelContext) => vpcOf(a, ctx) !== undefined && vpcOf(a, ctx)?.id === vpcOf(b, ctx)?.id;
+const sameVpc = (a: Resource, b: Resource, ctx: ModelContext) => isSameVpc(vpcOf(a, ctx), vpcOf(b, ctx));
 
 function requireVpc(r: Resource, what: string, ctx: ModelContext): Container | undefined {
   const net = vpcOf(r, ctx);
@@ -135,9 +135,9 @@ const ACCESS: Access[] = [
     resolve(c, svc, b, ctx) {
       const prefix = typeof c.options['prefix'] === 'string' ? c.options['prefix'] : '';
       const actions = [...(c.intent !== 'write' ? ['s3:GetObject'] : []), ...(c.intent !== 'read' ? ['s3:PutObject'] : []), ...(c.options['delete'] === true ? ['s3:DeleteObject'] : [])];
-      grant(c, svc, b, actions, [`${ctx.arnSub(b)}/${prefix}*`], prefix ? { scope: `${prefix}*` } : {});
+      grant(c, svc, b, actions, [`${ctx.arnSub(b)}/${subText(prefix)}*`], prefix ? { scope: `${prefix}*` } : {});
       if (c.options['list'] === true) {
-        grant(c, svc, b, ['s3:ListBucket'], [ctx.arnSub(b)], prefix ? { conditions: { StringLike: { 's3:prefix': [`${prefix}*`] } }, scope: `${prefix}*` } : {});
+        grant(c, svc, b, ['s3:ListBucket'], [ctx.arnSub(b)], prefix ? { conditions: { StringLike: { 's3:prefix': [`${plainText(prefix)}*`] } }, scope: `${prefix}*` } : {});
       }
     },
     env: (b, ctx) => ({ [`${b.logicalId}BucketName`]: ctx.ref(b) }),
@@ -304,7 +304,7 @@ const service = defineKind({
 
       // One cluster for everything in the VPC. A cluster is only a name: it costs nothing by itself.
       // Container Insights is on only where queue scaling needs its count of running tasks.
-      const scaledHere = ctx.model.resources.some((x) => x.kind === ECS_SERVICE && vpcOf(x, ctx)?.id === net.id && deployable(x, ctx) && consumed(x, ctx).length > 0);
+      const scaledHere = ctx.model.resources.some((x) => x.kind === ECS_SERVICE && isSameVpc(vpcOf(x, ctx), net) && deployable(x, ctx) && consumed(x, ctx).length > 0);
       ctx.t.merge(['Resources', clusterId(net)], { Type: 'AWS::ECS::Cluster', ...(scaledHere ? { Properties: { ClusterSettings: [{ Name: 'containerInsights', Value: 'enabled' }] } } : {}) });
 
       ctx.t.resource(r.id, `${id}LogGroup`, { Type: 'AWS::Logs::LogGroup', DeletionPolicy: 'Delete', UpdateReplacePolicy: 'Delete', Properties: { RetentionInDays: s['logRetention'] } });
