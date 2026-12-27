@@ -1,7 +1,7 @@
 import { Connection, Resource } from '../../model.js';
 import { parseHttpRoute } from '../../labels.js';
 import { ConnectionRule, defineConnection, defineKind, EmitContext, ModelContext, Plugin } from '../registry.js';
-import { BUS, ENDPOINT, FUNCTION, QUEUE, TABLE, TOPIC, grant, setEnv, tagsOf } from './helpers.js';
+import { BUS, ENDPOINT, FUNCTION, QUEUE, TABLE, TOPIC, fromTemplate, grant, setEnv, tagsOf } from './helpers.js';
 import { MODEL, WORKFLOW, emitServiceRole, externalOf, grantsOf, problem, statementOf } from './common.js';
 
 // ============================================================================================
@@ -156,7 +156,7 @@ const workflow = defineKind({
   shapes: [{ resIcon: 'mxgraph.aws4.step_functions' }, { resIcon: 'mxgraph.aws4.express_workflow' }],
   settings: {
     type: { type: 'string', enum: ['standard', 'express'], default: 'standard', doc: 'Standard workflows run for up to a year and keep history; express workflows are short and cheap.' },
-    definition: { type: 'string', pattern: '\\.asl\\.(json|ya?ml)$', doc: 'Path of your own Amazon States Language file. Connected resources are passed to it as substitutions such as ${OrdersTableName}.', example: 'statemachines/orders.asl.json' },
+    definition: { type: 'string', pattern: '\\.asl\\.(json|ya?ml)$', doc: 'Path of your own Amazon States Language file, relative to the project. Connected resources are passed to it as substitutions such as ${OrdersTableName}.', example: 'statemachines/orders.asl.json' },
     tracing: { type: 'boolean', doc: 'X-Ray tracing.' },
   },
   // Ref of a state machine is its ARN.
@@ -179,7 +179,7 @@ const workflow = defineKind({
         if (sub) substitutions[sub.name] = sub.value;
       }
       if (typeof s['definition'] === 'string') {
-        props['DefinitionUri'] = s['definition'];
+        props['DefinitionUri'] = fromTemplate(ctx.config.template, s['definition']);
       } else {
         props['Definition'] = generatedDefinition(r, ctx);
         if (Object.keys(substitutions).length > 0) substitutions['Partition'] = { Ref: 'AWS::Partition' };
