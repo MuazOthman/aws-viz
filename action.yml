@@ -53,7 +53,7 @@ inputs:
     default: aws-viz-report
   node-version:
     description: Version of Node.js to install.
-    default: '22'
+    default: '26'
   github-token:
     description: Token used to write the comment.
     default: ${{ github.token }}

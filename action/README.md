@@ -40,7 +40,7 @@ steps:
 | `labels` | labels of the pull request | JSON list of label names, used for the approval label. |
 | `approval-label` | `allow-remove` | Label that approves removing stateful resources. |
 | `artifact-name` | `aws-viz-report` | Name of the artifact with the report. |
-| `node-version` | `22` | Node.js to install. |
+| `node-version` | `26` | Node.js to install. |
 | `github-token` | the workflow's token | Token used to write the comment. |
 
 Outputs: `conclusion` (`success` or `failure`) and `report-dir`.

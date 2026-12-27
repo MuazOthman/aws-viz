@@ -38,14 +38,9 @@ jobs:
       - name: Test the build and the Markdown converter
         run: pnpm test src/__tests__/browser
       - name: Test the playground in a browser
-        # Runs once "playwright" is a devDependency of the repository.
         run: |
-          if node -e "require.resolve('playwright')" 2>/dev/null; then
-            npx playwright install --with-deps chromium
-            node playground/test.mjs
-          else
-            echo "::warning::playwright is not installed, so the browser test of the playground was skipped."
-          fi
+          pnpm exec playwright install --with-deps chromium
+          node playground/test.mjs
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:

@@ -38,6 +38,7 @@
     "esbuild": "^0.28.2",
     "fast-check": "^5.0.1",
     "oxlint": "^1.99.0",
+    "playwright": "^1.66.1",
     "rimraf": "^6.1.6",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2",

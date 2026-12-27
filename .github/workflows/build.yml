@@ -62,9 +62,9 @@ jobs:
         with:
           node-version: 26
           cache: pnpm
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
-          python-version: '3.13'
+          python-version: '3.15'
       - run: pip install -r scripts/requirements.txt
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
