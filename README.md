@@ -109,6 +109,55 @@ if (!plan.blocked) applyPlan(process.cwd(), plan);
 The API of 0.0.x (`new AWSViz(options).listFilesToBeUpdated(...)`, `.updateWorkspace(...)`) still
 works and runs on the new engine.
 
+## Local development
+
+You need Node.js 20 or later and [Yarn 1](https://classic.yarnpkg.com). In your clone of this
+repository, install the dependencies, build, and link the command:
+
+```bash
+yarn install --frozen-lockfile
+```
+
+```bash
+yarn build
+```
+
+```bash
+npm link
+```
+
+`npm link` puts a symlink to your clone on your PATH, so `aws-viz` runs your local build from any
+folder. `aws-viz --version` prints `0.0.0` for a local build. Try it in an empty folder, because
+`init` writes files:
+
+```bash
+aws-viz init
+```
+
+After you change the code, run `yarn build` again; the link stays in place. To rebuild on every save:
+
+```bash
+npx tsc -p tsconfig.build.json --watch
+```
+
+Before you open a pull request, run the linter and the tests:
+
+```bash
+yarn lint
+```
+
+```bash
+yarn test
+```
+
+To remove the link:
+
+```bash
+npm unlink -g @muazothman/aws-viz
+```
+
+[How aws-viz is built](docs/internals.md) describes the code.
+
 ## Not affiliated with AWS
 
 aws-viz is not affiliated with, endorsed by, or connected to Amazon Web Services or diagrams.net.
