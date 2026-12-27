@@ -1,6 +1,6 @@
 import { isMap, visit } from 'yaml';
 import type { Node } from 'yaml';
-import { mergeTemplate, MergeOptions } from './merge.js';
+import { mergeTemplate, MergeOptions, MergeResult } from './merge.js';
 import { Conflict, ValueChange } from './model.js';
 import { deepEqual, getAt, isPlainObject, pathOf, pointerOf } from './util.js';
 import type { YamlDoc } from './yaml/cfn.js';
@@ -30,6 +30,7 @@ export interface MovedResource {
   edited: boolean;
   changes: ValueChange[];
   conflicts: Conflict[];
+  notes: MergeResult['notes'];
 }
 
 /** Merges a resource as it is in its old place with what is wanted in the new one. Undefined if it is not in the old place. */
@@ -48,7 +49,7 @@ export function moveResource(
   const at = ['Resources', to];
   const value = getAt(merge.edits.reduce(applyEditToValue, start), at);
   const fresh = getAt(Object.entries(desired).reduce((v, [p, x]) => applyEditToValue(v, { op: 'set', path: pathOf(p), value: x }), {} as unknown), at);
-  return { value, edited: !deepEqual(value, fresh), changes: merge.changes, conflicts: merge.conflicts };
+  return { value, edited: !deepEqual(value, fresh), changes: merge.changes, conflicts: merge.conflicts, notes: merge.notes };
 }
 
 /** True if there is a comment in the resource. */

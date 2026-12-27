@@ -68,7 +68,7 @@ function scalarText(v: unknown): string {
 }
 
 function keyOut(k: string): string {
-  return /[\n\r]/.test(k) ? JSON.stringify(k) : stringify(k, { lineWidth: 0 }).replace(/\n$/, '');
+  return /[\n\r]/.test(k) ? JSON.stringify(k) : stringify(k, { lineWidth: 0, version: '1.1' }).replace(/\n$/, '');
 }
 
 function shortTag(v: unknown): { tag: string; value: unknown } | undefined {
@@ -95,7 +95,8 @@ function shortTag(v: unknown): { tag: string; value: unknown } | undefined {
  */
 export function emitLines(v: unknown): { inline: string; below: string[] } {
   const tagged = shortTag(v);
-  if (tagged) {
+  // Two short tags can't follow each other (`!ImportValue !Sub x`), so the outer one is written in full.
+  if (tagged && !shortTag(tagged.value)) {
     const inner = emitLines(tagged.value);
     return { inline: inner.inline === '' ? tagged.tag : `${tagged.tag} ${inner.inline}`, below: inner.below };
   }
@@ -128,6 +129,25 @@ export function pairLines(key: string, value: unknown): string[] {
   const lines = [e.inline === '' ? `${keyOut(key)}:` : `${keyOut(key)}: ${e.inline}`];
   for (const line of e.below) lines.push(`  ${line}`);
   return lines;
+}
+
+/** A value on one line, for use inside `{ ... }` or `[ ... ]`. */
+export function emitFlow(v: unknown): string {
+  const plain = (text: string) => (/^[A-Za-z0-9_$.][\w$./:-]*$/.test(text) && !text.endsWith(':') ? text : undefined);
+  const scalar = (x: unknown) => (typeof x === 'string' ? (plain(scalarText(x)) ?? JSON.stringify(x)) : scalarText(x));
+  const tagged = shortTag(v);
+  if (tagged && !shortTag(tagged.value)) return `${tagged.tag} ${emitFlow(tagged.value)}`;
+  if (Array.isArray(v)) return `[${v.map(emitFlow).join(', ')}]`;
+  if (isPlainObject(v)) {
+    const keys = Object.keys(v).filter((k) => v[k] !== undefined);
+    return keys.length === 0 ? '{}' : `{ ${keys.map((k) => flowPair(k, v[k])).join(', ')} }`;
+  }
+  return scalar(v);
+}
+
+export function flowPair(key: string, value: unknown): string {
+  const k = keyOut(key);
+  return `${/^[A-Za-z0-9_$.][\w$./:-]*$/.test(k) && !k.endsWith(':') ? k : JSON.stringify(key)}: ${emitFlow(value)}`;
 }
 
 /** A whole document, for a template that does not exist yet. */

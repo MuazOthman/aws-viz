@@ -14,13 +14,13 @@ import { withBuiltInOutputs } from './kinds/index.js';
 import type { Catalog } from './kinds/registry.js';
 import { FUNCTION, languageOf } from './kinds/aws/helpers.js';
 import { allGenerated, emptyLock, identities, LOCK_FILE_NAME, LockFile, parseLock, salvageLock, serialiseLock } from './lock.js';
-import { flattenTemplate, isSetList, mergeTemplate } from './merge.js';
+import { flattenTemplate, isSetList, keyedBy, mergeTemplate, policiesIn } from './merge.js';
 import { AppModel, ChangeSet, FileChange, Grant, ResourceChange, SharedChange, ValueChange } from './model.js';
-import { covers, hasComments, moveResource, namesIn, referencesOf } from './moves.js';
+import { covers, hasComments, MovedResource, moveResource, namesIn, referencesOf } from './moves.js';
 import { parseDrawio, ParsedDiagram } from './parser/drawio.js';
 import { clone, deepEqual, getAt, isPlainObject, normalisePath, pathOf, pointerOf, setAt, sha256, stableStringify, uniq } from './util.js';
-import { emitYaml, readYaml } from './yaml/cfn.js';
-import { applyEdits, Edit, EditError } from './yaml/edit.js';
+import { readYaml } from './yaml/cfn.js';
+import { applyEdits, Edit, EditError, emitNew } from './yaml/edit.js';
 
 export interface PlanInput {
   diagrams: Array<{ file: string; text: string }>;
@@ -329,16 +329,21 @@ export function plan(input: PlanInput): Plan {
       const path = pathOf(pointer);
       const c = getAt(value, path);
       if (c === undefined) continue;
+      const key = keyedBy(path);
       if (isSetList(path)) {
         // Only items known to come from aws-viz, so that yours are never removed.
         const ours = [d, ...old.map((values) => values[pointer])].flatMap((list) => (Array.isArray(list) ? (list as unknown[]) : []));
         const legacy = Array.isArray(c) ? legacyPolicies(c, resourceNames) : [];
         out[pointer] = Array.isArray(c) ? c.filter((x) => legacy.includes(x) || ours.some((y) => deepEqual(x, y))) : [];
-      } else if (salvaged.length === 0 && path[2] === 'Properties' && wanted[pointerOf(['Resources', path[1], 'Type'])] === 'AWS::DynamoDB::Table') {
+      } else if (!key && salvaged.length === 0 && path[2] === 'Properties' && wanted[pointerOf(['Resources', path[1], 'Type'])] === 'AWS::DynamoDB::Table') {
         const legacy = getAt({ StreamSpecification: { StreamViewType: 'NEW_AND_OLD_IMAGES' }, ...(config.legacy.defaultTableProperties ?? LEGACY_TABLE) }, path.slice(3));
         const reordered = Array.isArray(c) && Array.isArray(d) && c.length === d.length && c.every((x) => d.some((y) => deepEqual(x, y)));
         // An edit made by hand: kept, unless the diagram asks for something else, which is a conflict.
         out[pointer] = reordered ? d : deepEqual(c, d) || deepEqual(c, legacy) ? c : (legacy ?? null);
+      } else if (key && Array.isArray(c) && Array.isArray(d)) {
+        // Tags you added yourself are not ours to remove.
+        const ours = [d, ...old.map((values) => values[pointer])].flatMap((list) => (Array.isArray(list) ? (list as unknown[]) : []));
+        out[pointer] = c.filter((x) => isPlainObject(x) && ours.some((y) => isPlainObject(y) && y[key] === x[key]));
       } else out[pointer] = c;
     }
     // What the diagram no longer asks for, and is still there as aws-viz wrote it, can go: a permission, for example.
@@ -536,6 +541,7 @@ export function plan(input: PlanInput): Plan {
   const movedNames = new Set<string>();
   const options = { ...(input.acceptDiagram ? { acceptDiagram: input.acceptDiagram } : {}), ...(input.keepMine ? { keepMine: input.keepMine } : {}) };
   const movedConflicts: ChangeSet['conflicts'] = [];
+  const movedNotes: MovedResource['notes'] = [];
   const carry = (from: string, to: string, fromFile: string, toFile: string, wanted: Record<string, unknown>) => {
     const recorded = fromFile === config.template ? base : (lock?.stacks?.[fromFile] ?? {});
     const value = currentOf(fromFile === config.template ? currentValue : stackTemplate(fromFile).value, recorded);
@@ -544,6 +550,7 @@ export function plan(input: PlanInput): Plan {
     const pointer = pointerOf(['Resources', to]);
     const drop = covers(input.acceptDiagram, pointer);
     if (!drop) movedConflicts.push(...moved.conflicts);
+    if (!drop) movedNotes.push(...moved.notes);
     if (merges && moved.edited && !drop) {
       (carried[toFile] ??= []).push({ op: 'set', path: ['Resources', to], value: moved.value });
       const extra = referencesOf(moved.value);
@@ -596,7 +603,7 @@ export function plan(input: PlanInput): Plan {
   let newTemplate = templateText;
   if (merges && !templateBroken) {
     try {
-      if (templateText === undefined || templateText.trim() === '') newTemplate = emitYaml(sam.template);
+      if (templateText === undefined || templateText.trim() === '') newTemplate = emitNew(sam.template);
       else if (merge.edits.length > 0) newTemplate = applyEdits(templateText, [...merge.edits, ...(carried[config.template] ?? [])]);
     } catch (e) {
       if (!(e instanceof EditError)) throw e;
@@ -615,6 +622,9 @@ export function plan(input: PlanInput): Plan {
   const startingPoints: Record<string, Record<string, unknown>> = {};
   /** Shared settings are listed when they change, not when a template is new. */
   const newTemplates = new Set<string>((merges ? templateText === undefined || templateText.trim() === '' : !lock) ? [config.template] : []);
+  /** The policies of each template now and after this run, from what is really in the files. */
+  const policiesAfter = (next: string | undefined, merged: unknown) => policiesIn(merges && !templateBroken && next !== undefined ? readYaml(next).value : merged);
+  const policies = { before: [policiesIn(currentOf(currentValue, base))], after: [policiesAfter(newTemplate, merge.merged)] };
   for (const file of Object.keys(split.children).sort()) {
     const { text, yaml: parsedChild } = stackTemplate(renamedStacks[file] ?? file);
     const wanted = flattenTemplate(split.children[file]);
@@ -637,7 +647,7 @@ export function plan(input: PlanInput): Plan {
     let next = text;
     if (merges) try {
       if (text === undefined || text.trim() === '') {
-        next = emitYaml(split.children[file]);
+        next = emitNew(split.children[file]);
         if (carried[file]) next = applyEdits(next, carried[file]);
       } else if (childMerge.edits.length > 0) next = applyEdits(text, [...childMerge.edits, ...(carried[file] ?? [])]);
     } catch (e) {
@@ -649,6 +659,9 @@ export function plan(input: PlanInput): Plan {
     stackBases[file] = childMerge.newBase;
     merge.changes.push(...childMerge.changes.map((c) => ({ ...c, file })));
     merge.conflicts.push(...childMerge.conflicts);
+    merge.notes.push(...childMerge.notes);
+    policies.before.push(policiesIn(currentOf(parsedChild?.value, recorded)));
+    policies.after.push(policiesAfter(next, childMerge.merged));
   }
   // A resource that changes file is one move, not a removal and a resource full of new values.
   merge.changes = [
@@ -656,6 +669,7 @@ export function plan(input: PlanInput): Plan {
     ...movedChanges,
   ];
   merge.conflicts.push(...movedConflicts);
+  merge.notes.push(...movedNotes);
 
   // ---- resources in the template that no shape creates ----------------------------------------
   const written = newTemplate !== undefined && !templateBroken ? readYaml(newTemplate).value : undefined;
@@ -705,6 +719,7 @@ export function plan(input: PlanInput): Plan {
       });
     }
   }
+  if (input.adoptOnly) merge.conflicts.length = merge.notes.length = 0; // Nothing is merged: the template is recorded as it is.
   // Moving a stateful resource between stacks makes CloudFormation delete it and create an empty one.
   for (const r of model.resources) {
     const was = previousLocation[r.logicalId];
@@ -789,6 +804,8 @@ export function plan(input: PlanInput): Plan {
     diagnostics.add({ code: 'AVZ402', file: c.file, message: c.message, hint: `Keep yours with --keep-mine ${c.path}, or take the diagram's with --accept-diagram ${c.path}.` });
   }
 
+  for (const n of merge.notes) diagnostics.add({ code: n.code, file: n.file, message: n.message });
+
   const changesByResource = new Map<string, ValueChange[]>();
   const shared: SharedChange[] = [];
   const lockOwner = (name: string) => Object.entries(lockResources).find(([, r]) => `/Resources/${name}/Type` in r.generated)?.[0];
@@ -831,11 +848,13 @@ export function plan(input: PlanInput): Plan {
 
   // ---- permissions --------------------------------------------------------------------------
   const ownerOf = (logicalId: string) => sam.owners[logicalId] ?? Object.entries(lockResources).find(([, v]) => v.logicalId === logicalId)?.[0];
-  const stackGrants = (stacks: Record<string, Record<string, unknown>> | undefined) => Object.values(stacks ?? {}).flatMap((values) => grantsFromBase(values, ownerOf));
+  const grantsOf = (values: Record<string, unknown>) => grantsFromBase(values, ownerOf);
   // A stack that is no longer drawn stays as it was when this run removes nothing.
   const stacks = { ...(input.noRemove ? lock?.stacks : {}), ...stackBases };
-  const before = [...grantsFromBase(base, ownerOf), ...stackGrants(lock?.stacks)];
-  const after = [...grantsFromBase(merge.newBase, ownerOf), ...stackGrants(stacks)];
+  const undrawn = Object.entries(lock?.stacks ?? {}).filter(([file]) => !(file in split.children) && !Object.values(renamedStacks).includes(file)).flatMap(([, values]) => grantsOf(values));
+  // From the templates, not from the lock file: a policy you edited or wrote as a single value counts as it is.
+  const before = [...policies.before.flatMap(grantsOf), ...undrawn];
+  const after = [...policies.after.flatMap(grantsOf), ...(input.noRemove ? undrawn : [])];
   const beforeKeys = new Set(before.map(grantKey));
   const afterKeys = new Set(after.map(grantKey));
   const targetOf = new Map<string, Grant>();

@@ -112,11 +112,24 @@ file now, and the one it wants.
 | You changed it | Changed to the same value | Nothing to do |
 | You changed it | Changed to a different value | **Conflict.** Yours is kept, and the plan stops |
 | You deleted it | Unchanged | Stays deleted |
+| You deleted the whole resource, event or output | Something in it changed | **Conflict.** Taking the diagram's version writes all of it again |
+| You changed it | No longer wanted | Yours is kept, with the note AVZ420 |
 | Not there before | Wanted | Added. If you already wrote one, yours is kept |
 
 Anything aws-viz never wrote is never touched: your own resources, extra properties, comments and
 blank lines all stay exactly as they are. Lists of policies are merged item by item, so a policy you
-added stays when aws-viz adds or removes its own.
+added stays when aws-viz adds or removes its own. A single policy (`Policies: SomePolicy`) becomes the
+first item of the list. Tags are compared one by one, and keep the order they have in the file.
+
+Three cases to know about:
+
+- When you delete an arrow, the event it made is removed as a whole, with what you changed or added in it,
+  because an event without its `Type` is not valid. The warning AVZ421 shows what went. Outputs work the
+  same way. If you changed the `Type` of the event, or the `Value` of the output, it is yours and stays.
+- If you put a function such as `!If` where aws-viz writes a map or a list, it can't add to it. When the
+  diagram wants something new there, that is a conflict.
+- When you delete an arrow whose policy you edited, your version of the policy stays and still gives
+  access. The plan says so (AVZ420) and doesn't list the permission as removed.
 
 A conflict looks like this, and is resolved either way:
 
@@ -147,3 +160,6 @@ that are yours first, above all an authoriser on an API.
 `generate` refuses to write if any file changed after the plan was made. It writes every file beside
 its target and swaps them in, and puts everything back if one step fails. It never writes outside
 the project folder, including through symbolic links.
+
+Nothing is written either if a file exists but can't be read (AVZ423), if a file to edit is not UTF-8
+(AVZ422), or if a folder is where a file should go (AVZ424).

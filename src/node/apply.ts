@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import type { Plan } from '../core/plan.js';
 import { sha256 } from '../core/util.js';
-import { ProjectError, readProjectFile, resolveInside } from './project.js';
+import { ProjectError, readProjectFile, resolveInside, toPosix } from './project.js';
 
 export class ApplyError extends ProjectError {
   constructor(readonly code: string, message: string, hint?: string) {
@@ -13,6 +13,19 @@ export class ApplyError extends ProjectError {
 export interface ApplyResult {
   written: string[];
   deleted: string[];
+}
+
+/** Refuses a path where something other than a normal file is in the way, before anything is written. */
+function checkTarget(root: string, relative: string): void {
+  const target = resolveInside(root, relative);
+  let dir = path.dirname(target);
+  while (!fs.existsSync(dir)) dir = path.dirname(dir);
+  if (!fs.statSync(dir).isDirectory()) throw new ApplyError('AVZ424', `'${toPosix(path.relative(fs.realpathSync(root), dir))}' is not a folder, and aws-viz needs one there for '${relative}'. Nothing was written.`, 'Move or rename it, then run the command again.');
+  const stat = fs.lstatSync(target, { throwIfNoEntry: false });
+  if (stat?.isSymbolicLink()) throw new ApplyError('AVZ409', `'${relative}' is a symbolic link, so nothing was written.`);
+  if (stat && !stat.isFile()) {
+    throw new ApplyError('AVZ424', `'${relative}' is ${stat.isDirectory() ? 'a folder' : 'not a normal file'}, and aws-viz needs to write a file there. Nothing was written.`, 'Move or rename it, then run the command again.');
+  }
 }
 
 /**
@@ -35,6 +48,7 @@ export function applyPlan(root: string, plan: Plan): ApplyResult {
     }
   }
   const targets = Object.keys(plan.writes).sort();
+  for (const relative of [...targets, ...plan.deletes]) checkTarget(root, relative);
   const staged: Array<{ target: string; temp: string; backup?: string; relative: string }> = [];
   const createdDirs: string[] = [];
   const removed: Array<{ target: string; backup: string }> = [];
@@ -66,7 +80,6 @@ export function applyPlan(root: string, plan: Plan): ApplyResult {
     // Swap.
     for (const s of staged) {
       if (fs.existsSync(s.target)) {
-        if (fs.lstatSync(s.target).isSymbolicLink()) throw new ApplyError('AVZ409', `'${s.relative}' is a symbolic link, so it was not written.`);
         s.backup = `${s.target}${suffix}.bak`;
         fs.renameSync(s.target, s.backup);
       }
@@ -105,7 +118,12 @@ export function applyPlan(root: string, plan: Plan): ApplyResult {
     }
     throw e;
   }
-  for (const s of staged) if (s.backup !== undefined) fs.rmSync(s.backup, { force: true });
-  for (const r of removed) fs.rmSync(r.backup, { force: true });
+  for (const { backup } of [...staged, ...removed]) {
+    try {
+      if (backup !== undefined) fs.rmSync(backup, { force: true });
+    } catch {
+      // The work is done, and a backup that stays behind does no harm. Go on with the others.
+    }
+  }
   return { written: targets, deleted: [...plan.deletes] };
 }
