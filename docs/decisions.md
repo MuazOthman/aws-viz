@@ -352,7 +352,7 @@ SAM command works without options.
 aws-viz would write and compares it with the template. Same event, other name: the arrow carries
 `aws-viz.event`. A second resource, or anything wider than the original: the arrow carries `aws-viz.existing`,
 and nothing is written for it. The marks are in the diagram, not in the lock file, so they are visible, reviewed
-and work without a lock. *Cost:* review, cost and simulation do not see marked arrows.
+and work without a lock. Review, cost and simulation do see marked arrows (D97).
 
 **D82. Taking over a template keeps what the diagram has no words for.** This narrows D23: bus names, CORS
 rules, indexes that can't be expressed and tags the diagram lacks are not corrected. The lock file records them

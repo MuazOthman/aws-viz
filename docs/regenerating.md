@@ -41,8 +41,9 @@ It records the values that are in the templates now, those of nested stacks incl
 resource comes from the old lock file, or from both sides of the merge conflict in it, so earlier renames are
 kept. If the old file is missing or nothing in it can be read, and a shape or box may be something that has another name
 in the template, it stops and asks you to set `logicalId` on it ([AVZ427](diagnostics/AVZ427.md)). With a missing file it
-stops only for what can hold data or is a VPC or a stack; the rest is a warning. `adopt` and `generate` without a lock file
-give the same message as a warning, so read it before you deploy. Edits you made by hand to
+stops only for what can hold data or is a VPC or a stack; the rest is a warning. `generate` without a lock file stops in the
+same cases, also when a table or bucket is now drawn in another stack than the one it is in, because it would write an empty
+twin. If you did move it, confirm with `--allow-remove`. `adopt` writes no template, so there it is a warning. Edits you made by hand to
 values aws-viz manages count as generated afterwards, so read the next `plan`.
 
 ### How a shape is matched to a resource
@@ -122,7 +123,9 @@ file now, and the one it wants.
 | You deleted it | Unchanged | Stays deleted |
 | You deleted the whole resource, event or output | Something in it changed | **Conflict.** Taking the diagram's version writes all of it again |
 | You changed it | No longer wanted | Yours is kept, with the note AVZ420 |
-| Not there before | Wanted | Added. If you already wrote one, yours is kept |
+| Not there before | Wanted | Added |
+| You wrote one before aws-viz did | Set on the shape or arrow, to a different value | **Conflict**, also for a resource that you draw later |
+| You wrote one before aws-viz did | Not set, so a default | Yours is kept, and `drift` lists the difference |
 
 Anything aws-viz never wrote is never touched: your own resources, extra properties, comments and
 blank lines all stay exactly as they are. Lists of policies are merged item by item, so a policy you
@@ -167,7 +170,9 @@ it says and the diagram does not.
 Going back to `sam`, `template.yaml` is as old as the last run with that target. `generate` stops and lists every place
 in which it differs from the diagram, because nothing tells an old value from an edit of yours
 ([AVZ445](diagnostics/AVZ445.md)). `--accept-diagram <path>` updates a place, `--keep-mine <path>` leaves it. What the
-template lacks is added. What only the template has is removed only if you name its path.
+template lacks is added. What only the template has is removed only if you name its path: `--accept-diagram '*'` leaves your
+own policies, tags and indexes, also in a list that aws-viz writes to. What was kept when the template was taken over
+(below) is still kept, and not asked about again, unless the diagram has asked for something else there since.
 
 ## A template that aws-viz did not write
 
