@@ -104,4 +104,4 @@ node scripts/build-shape-library.js --check   # fails if the file is out of date
 ```
 
 No build is needed: the script loads the TypeScript sources through `ts-node` without type checking.
-With `--dist` it uses the built package instead, which needs `yarn build` first.
+With `--dist` it uses the built package instead, which needs `pnpm build` first.

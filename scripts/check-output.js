@@ -10,7 +10,7 @@
  *
  * Usage: node scripts/check-output.js [--strict] [--skip-project] [sample ...]
  *   --strict   Fail if a check cannot run, instead of only saying so. CI uses it.
- * Needs `yarn build` first, and the Python tools (pip install -r scripts/requirements.txt) on the PATH.
+ * Needs `pnpm build` first, and the Python tools (pip install -r scripts/requirements.txt) on the PATH.
  */
 const fs = require('fs');
 const os = require('os');

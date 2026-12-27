@@ -22,15 +22,16 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 26
       - name: Download the price list and rewrite the data module
         run: node scripts/update-prices.js
       - name: Install dependencies
-        run: yarn install --frozen-lockfile
+        run: pnpm install --frozen-lockfile
       - name: Check that the estimator still has every price it needs
-        run: yarn jest src/__tests__/cost
+        run: pnpm test src/__tests__/cost
       - name: Open a pull request if prices changed
         uses: peter-evans/create-pull-request@v7
         with:

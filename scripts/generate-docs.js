@@ -4,7 +4,7 @@
  * of date: docs/services.md, docs/connections.md, docs/diagnostics.md, docs/diagnostics/<code>.md and
  * schema/config.v1.json.
  *
- * Usage: node scripts/generate-docs.js [--check]     (needs `yarn build` first)
+ * Usage: node scripts/generate-docs.js [--check]     (needs `pnpm build` first)
  * With --check nothing is written, and the script fails if a file is out of date.
  */
 const fs = require('fs');
@@ -277,7 +277,7 @@ if (fs.existsSync(dir)) {
   }
 }
 if (check && stale > 0) {
-  console.error(`\n${stale} generated file${stale === 1 ? ' is' : 's are'} out of date. Run 'yarn build && yarn docs' and commit the result.`);
+  console.error(`\n${stale} generated file${stale === 1 ? ' is' : 's are'} out of date. Run 'pnpm build && pnpm run docs' and commit the result.`);
   process.exit(1);
 }
 console.log(check ? 'Generated documentation is up to date.' : `Wrote ${stale} file${stale === 1 ? '' : 's'}.`);

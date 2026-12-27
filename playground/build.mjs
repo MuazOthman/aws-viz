@@ -89,7 +89,8 @@ function sourceAt(text, index) {
   const before = text.slice(0, index);
   const all = [...before.matchAll(/^\/\/ (\S[^\n]*\.(?:ts|tsx|js|mjs|cjs|json))$/gm)];
   const last = all[all.length - 1];
-  return last ? last[1] : '(unknown file)';
+  // pnpm keeps packages in node_modules/.pnpm/<name>@<version>/node_modules/<name>.
+  return last ? last[1].replace(/^.*node_modules\/\.pnpm\/[^/]+\/node_modules\//, 'node_modules/') : '(unknown file)';
 }
 
 /**

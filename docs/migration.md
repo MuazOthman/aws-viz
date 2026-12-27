@@ -66,7 +66,7 @@ fail at start-up until you do one of these:**
   ([AVZ305](diagnostics/AVZ305.md)). Each message says what to change.
 - **WebSocket APIs are recognised from the diagram.** A colour mapping is no longer needed; it still
   works as an override.
-- **Node.js 20 or later** is needed to run aws-viz.
+- **Node.js 22.13 or later** is needed to run aws-viz.
 
 ## New projects
 

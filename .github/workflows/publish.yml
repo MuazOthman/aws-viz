@@ -21,7 +21,7 @@ on:
 permissions: {}
 
 env:
-  # Trusted publishing and `npm stage` need a newer npm than Node.js 22 includes.
+  # Trusted publishing and `npm stage` need a newer npm than Node.js includes.
   NPM_VERSION: 12.2.3
 
 jobs:
@@ -31,9 +31,10 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 26
       - name: Set the version from the tag
         run: |
           # vX.Y.Z is a release. vX.Y.Z-beta.N is a prerelease, published under the "next" dist-tag
@@ -47,10 +48,10 @@ jobs:
             exit 1
           fi
           npm version "${BASH_REMATCH[1]}" --no-git-tag-version --allow-same-version
-      - run: yarn install --frozen-lockfile
-      - run: yarn lint
-      - run: yarn test
-      - run: yarn build
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm test
+      - run: pnpm build
       - name: Pack
         run: mv "$(npm pack --silent)" package.tgz
       - uses: actions/upload-artifact@v7
@@ -70,7 +71,7 @@ jobs:
     steps:
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 26
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
       - uses: actions/download-artifact@v8

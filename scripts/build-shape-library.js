@@ -5,7 +5,7 @@
  * Usage: node scripts/build-shape-library.js [--check] [--dist]
  *
  *   --check  Change nothing; fail if the file is not what the catalog gives. For CI.
- *   --dist   Use the built package in dist/ (run `yarn build` first) instead of the sources.
+ *   --dist   Use the built package in dist/ (run `pnpm build` first) instead of the sources.
  *
  * Without --dist the sources are loaded through ts-node, without type checking, so no build is needed.
  */
@@ -20,7 +20,7 @@ function load() {
   if (args.includes('--dist')) {
     const built = path.join(root, 'dist', 'core');
     if (!fs.existsSync(path.join(built, 'library', 'index.js'))) {
-      console.error('dist/core/library is missing. Run `yarn build` first, or leave out --dist.');
+      console.error('dist/core/library is missing. Run `pnpm build` first, or leave out --dist.');
       process.exit(1);
     }
     return { library: require(path.join(built, 'library')), kinds: require(path.join(built, 'kinds')) };

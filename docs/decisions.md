@@ -38,7 +38,7 @@ MCP descriptions are all generated from the same data, with no dependency and no
 
 **D4. Dependencies.** Added `yaml` (to find positions in YAML text). Removed `yaml-cfn`, `deepmerge`,
 `lodash.isequal`, `lodash.uniq`. SHA-256 is implemented in the engine so it has no dependency on
-Node's `crypto` and runs in a browser. The CLI uses Node's built-in argument parser. Node.js 20 is
+Node's `crypto` and runs in a browser. The CLI uses Node's built-in argument parser. Node.js 22.13 is
 the minimum.
 
 **D5. An own layout engine, not ELK.** Import lays diagrams out with a small layered layout written
@@ -234,7 +234,7 @@ templates, nested ones too. CDK and Terraform files are written anew, so there t
 keeps its name. Whether `npm stage publish` accepts `--tag` could not be checked from here; see open
 question 7.
 
-**D37. CI.** Pull requests run lint and types, tests on Linux (Node 20, 22, 24), Windows and macOS,
+**D37. CI.** Pull requests run lint and types, tests on Linux (Node 22, 24, 26), Windows and macOS,
 and the generated-output checks. A nightly job runs the random tests with many more cases against
 the newest cfn-lint.
 

@@ -24,7 +24,7 @@ architecture.drawio: 4 resources, 3 connections
 
 ## Start in three commands
 
-You need Node.js 20 or later. To deploy, you also need the [AWS SAM CLI](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-sam-cli.html).
+You need Node.js 22.13 or later. To deploy, you also need the [AWS SAM CLI](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-sam-cli.html).
 
 ```bash
 npx @muazothman/aws-viz init
@@ -111,22 +111,22 @@ works and runs on the new engine.
 
 ## Local development
 
-You need Node.js 20 or later and [Yarn 1](https://classic.yarnpkg.com). In your clone of this
+You need Node.js 22.13 or later and [pnpm 12](https://pnpm.io/installation). In your clone of this
 repository, install the dependencies, build, and link the command:
 
 ```bash
-yarn install --frozen-lockfile
+pnpm install --frozen-lockfile
 ```
 
 ```bash
-yarn build
+pnpm build
 ```
 
 ```bash
-npm link
+pnpm add -g .
 ```
 
-`npm link` puts a symlink to your clone on your PATH, so `aws-viz` runs your local build from any
+`pnpm add -g .` puts a link to your clone on your PATH, so `aws-viz` runs your local build from any
 folder. `aws-viz --version` prints `0.0.0` for a local build. Try it in an empty folder, because
 `init` writes files:
 
@@ -134,7 +134,7 @@ folder. `aws-viz --version` prints `0.0.0` for a local build. Try it in an empty
 aws-viz init
 ```
 
-After you change the code, run `yarn build` again; the link stays in place. To rebuild on every save:
+After you change the code, run `pnpm build` again; the link stays in place. To rebuild on every save:
 
 ```bash
 npx tsc -p tsconfig.build.json --watch
@@ -143,17 +143,17 @@ npx tsc -p tsconfig.build.json --watch
 Before you open a pull request, run the linter and the tests:
 
 ```bash
-yarn lint
+pnpm lint
 ```
 
 ```bash
-yarn test
+pnpm test
 ```
 
 To remove the link:
 
 ```bash
-npm unlink -g @muazothman/aws-viz
+pnpm remove -g @muazothman/aws-viz
 ```
 
 [How aws-viz is built](docs/internals.md) describes the code.

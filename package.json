@@ -9,7 +9,7 @@
     "test-with-coverage": "jest --coverage",
     "typecheck": "tsc --noEmit && tsc -p playground/tsconfig.json",
     "lint": "tsc --noEmit && tsc -p playground/tsconfig.json && eslint --ext .ts src",
-    "build": "yarn clean && tsc -p tsconfig.build.json && node scripts/postbuild.js",
+    "build": "pnpm run clean && tsc -p tsconfig.build.json && node scripts/postbuild.js",
     "clean": "rimraf dist",
     "check:output": "node scripts/check-output.js",
     "docs": "node scripts/generate-docs.js",
@@ -25,7 +25,7 @@
   "license": "MIT",
   "devDependencies": {
     "@types/jest": "^29.2.5",
-    "@types/node": "^20",
+    "@types/node": "^22",
     "@types/pako": "^2.0.0",
     "@typescript-eslint/eslint-plugin": "^8",
     "@typescript-eslint/parser": "^8",
@@ -48,11 +48,6 @@
     "pako": "^2.1.0",
     "yaml": "^2"
   },
-  "resolutions": {
-    "glob": "^14.0.6",
-    "test-exclude": "^7.0.2",
-    "test-exclude/minimatch": "^11.0.8"
-  },
   "bin": {
     "aws-viz": "dist/cli/main.js"
   },
@@ -68,8 +63,9 @@
     "shape-library"
   ],
   "engines": {
-    "node": ">=20"
+    "node": ">=22.13"
   },
+  "packageManager": "pnpm@12.31.0",
   "keywords": [
     "aws",
     "sam",

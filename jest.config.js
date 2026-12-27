@@ -1,6 +1,6 @@
 module.exports = {
   testEnvironment: 'node',
-  // Tests are transpiled only: type checking is a separate step (yarn typecheck).
+  // Tests are transpiled only: type checking is a separate step (pnpm typecheck).
   transform: { '^.+\\.ts$': ['ts-jest', { diagnostics: false }] },
   setupFilesAfterEnv: ['jest-extended/all'],
   testMatch: ['<rootDir>/src/**/*.spec.ts'],
