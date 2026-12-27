@@ -35,6 +35,9 @@ function same(a: unknown, b: unknown): boolean {
   return false;
 }
 
+/** Characters as JSON Schema counts them: an emoji is one, although JavaScript stores it as two. */
+const textLength = (text: string): number => Array.from(text).length;
+
 function typeProblem(s: Extract<Schema, { k: 'type' }>, v: unknown): string | undefined {
   switch (s.t) {
     case 'null':
@@ -43,8 +46,8 @@ function typeProblem(s: Extract<Schema, { k: 'type' }>, v: unknown): string | un
       return typeof v === 'boolean' ? undefined : 'expected true or false';
     case 'string':
       if (typeof v !== 'string') return 'expected text';
-      if (s.minLen !== undefined && v.length < s.minLen) return 'expected at least ' + s.minLen + ' characters';
-      if (s.maxLen !== undefined && v.length > s.maxLen) return 'expected at most ' + s.maxLen + ' characters';
+      if (s.minLen !== undefined && textLength(v) < s.minLen) return 'expected at least ' + s.minLen + ' characters';
+      if (s.maxLen !== undefined && textLength(v) > s.maxLen) return 'expected at most ' + s.maxLen + ' characters';
       return undefined;
     default:
       if (typeof v !== 'number' || !Number.isFinite(v)) return 'expected a number';
