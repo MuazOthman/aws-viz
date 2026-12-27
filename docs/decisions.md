@@ -425,7 +425,8 @@ without the flag is taken to write everything, because a needless question is sa
 network, so it takes the same logicalId on both.
 
 **D101.** `lock --repair` means there was a lock file, so a possible rename of something with data is an error.
-`adopt` is for projects that never had one, so there it is a warning.
+`generate` treats it the same way. `adopt` is for projects that never had one, and the 0.0.x API can't ask, so there
+it is a warning.
 
 **D102.** `deploy` keeps a list of types that hold no data, not only one of types that do. A type on neither
 list counts as holding data, because a wrong refusal costs one flag and a wrong go-ahead costs the data. A test
@@ -435,6 +436,14 @@ reads every type aws-viz writes from the source and fails if one is on neither l
 (`src/core/emit/loops.ts`), because hand edits win and can break or close a loop. A loop with nothing in it that
 aws-viz writes is not reported. For CDK, whose edits are in code, what the output leaves out is taken out first.
 `emitSam` and `splitStacks` by themselves no longer report loops.
+
+**D104. The lock file remembers what aws-viz wrote to a template that is not in use.** While a target without a
+template is used, the lock file keeps `kept`, and `written`: hashes of the policies and other list items aws-viz
+wrote to the SAM template. Only those can go with `--accept-diagram '*'` afterwards; an unknown item counts as
+the user's. This extends D95.
+
+**D105. A value already in the template wins over a default, and is a conflict with a value the diagram sets.**
+Drift lists what stays without having been announced. This extends D98.
 
 ## Releases and CI
 

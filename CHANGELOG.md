@@ -88,7 +88,9 @@ The review found these in versions of this branch before the release.
   in the template.
 - Hand edits go along when a resource moves into or out of a stack box. Tags are compared one by one.
 - Upgrading a 0.0.x project keeps logical IDs such as `users`, and table settings changed by hand.
-- `lock --repair` keeps earlier renames and reads both sides of a merge conflict.
+- `lock --repair` keeps earlier renames and reads both sides of a merge conflict. Without a lock file, `generate`
+  stops before it writes an empty twin of a resource that can hold data (AVZ427).
+- A value set in the diagram for a resource that was already in the template is a conflict (AVZ402), not ignored.
 - A new label on a VPC or stack box no longer replaces it.
 - Names that differ in punctuation, or in letters of another script, are different resources.
 - Files that can't be read or are not UTF-8 stop the run with nothing written.
