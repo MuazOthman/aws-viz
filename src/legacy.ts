@@ -147,7 +147,7 @@ export class AWSViz {
     const outside = [relative, ...others].filter((f) => f.startsWith('../') || path.isAbsolute(f));
     const diagramText = Object.fromEntries(outside.map((f) => [f, readDiagram(f === relative ? file : path.join(root, f))]));
     const hasLock = fs.existsSync(path.join(root, LOCK_FILE_NAME));
-    const result = planProject({ root, diagrams: [relative, ...others], diagramText, config: this._config, noRemove: !hasLock });
+    const result = planProject({ root, diagrams: [relative, ...others], diagramText, config: this._config, noRemove: !hasLock, lenientFirstRun: true });
     // Applying a plan checks that its files have not changed, and refuses to look outside the workspace.
     for (const f of outside) delete result.inputs[f];
     return result;

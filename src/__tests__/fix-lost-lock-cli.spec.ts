@@ -47,8 +47,14 @@ describe('a renamed table, and no lock file', () => {
     expect(r.out).toContain('AVZ427');
   });
 
-  test('generate says it', async () => {
-    expect((await cli('generate', '--yes')).out).toContain('AVZ427');
+  test('generate asks before it writes an empty twin', async () => {
+    const before = fs.readFileSync(file('template.yaml'), 'utf-8');
+    const r = await cli('generate', '--yes');
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('AVZ427');
+    expect(fs.readFileSync(file('template.yaml'), 'utf-8')).toBe(before);
+    draw(orders('Customer Orders', { logicalId: 'CustomerOrders' }));
+    expect((await cli('generate', '--yes')).code).toBe(0);
   });
 });
 
@@ -86,4 +92,12 @@ test('drift for one of two diagrams does not say that the resources of the other
   // A diagram that is gone really took its resources with it.
   fs.rmSync(file('b.drawio'));
   expect((await cli('drift', 'a.drawio')).out).toContain("'Report' was removed from the diagram");
+});
+
+test('adopt counts a resource of another type than aws-viz writes', async () => {
+  fs.writeFileSync(file('template.yaml'), 'Transform: AWS::Serverless-2016-10-31\nResources:\n  Tiny: { Type: AWS::Serverless::SimpleTable }\n');
+  await cli('import', '--template', 'template.yaml', '--out', 'app.drawio');
+  const { out } = await cli('adopt');
+  expect(out).toContain('1 of the 1 resources in the diagram is in the template');
+  expect(out).not.toContain('Not in the template yet');
 });

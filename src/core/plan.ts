@@ -1,4 +1,4 @@
-import { existingPointers, Kept, keptHash, keptOnAdoption, plainFunctions } from './adopt.js';
+import { CORRECTED, existingPointers, Kept, keptHash, keptOnAdoption, plainFunctions } from './adopt.js';
 import { buildModel, EXISTING_PROPERTY } from './build.js';
 import type { Config } from './config.js';
 import { emitContracts, emitOpenApi, mayWriteOpenApi, OPENAPI_FILE } from './contracts/index.js';
@@ -12,7 +12,7 @@ import { writesKind } from './targets/writes.js';
 import { reportLoops, TemplateSet } from './emit/loops.js';
 import { nestedOnDisk, splitStacks, stackOf } from './emit/stacks.js';
 import { applyEnvironments, configFor } from './environments.js';
-import { findHandEdits, HandEdit, readOldTemplate, touchesAccess } from './hand-edits.js';
+import { findHandEdits, HandEdit, onlyInFile, readOldTemplate, touchesAccess, writtenItems } from './hand-edits.js';
 import { withBuiltInOutputs } from './kinds/index.js';
 import type { Catalog } from './kinds/registry.js';
 import { FUNCTION, fromTemplate, languageOf } from './kinds/aws/helpers.js';
@@ -24,6 +24,7 @@ import { AppModel, ChangeSet, Container, FileChange, Grant, ResourceChange, Shap
 import { covers, hasComments, MovedResource, moveResource, namesIn, referencesOf } from './moves.js';
 import { parseDrawio, ParsedDiagram } from './parser/drawio.js';
 import { clone, deepEqual, getAt, isPlainObject, normalisePath, pathOf, pointerOf, setAt, sha256, shortenPair, stableStringify, uniq } from './util.js';
+import type { SettingSpec } from './settings.js';
 import { readYaml } from './yaml/cfn.js';
 import { applyEdits, Edit, EditError, emitNew } from './yaml/edit.js';
 
@@ -49,6 +50,8 @@ export interface PlanInput {
    * and change nothing else. Used by `aws-viz adopt` and `aws-viz lock --repair`.
    */
   adoptOnly?: boolean;
+  /** Without a lock file, only warn about a shape that may be a resource with data under another name. For the 0.0.x API, which can't ask. */
+  lenientFirstRun?: boolean;
   /** With `adoptOnly`: the project had a lock file, also if it is gone. A shape that may be a renamed resource with data is then an error. */
   repair?: boolean;
 }
@@ -224,14 +227,31 @@ function unflatten(values: Record<string, unknown>): Record<string, unknown> {
 /** Settings of a function that also have a place in Globals, by the name they have there. */
 const GLOBAL_SETTINGS: Record<string, string> = { Runtime: 'runtime', MemorySize: 'memory', Timeout: 'timeout', Architectures: 'architecture' };
 
-/** The model as if nobody had set anything on a shape or a box: what it gives another value then was asked for. */
+/** Another value than the default, so that setting the default itself shows as well. */
+function otherThan(spec: SettingSpec): unknown {
+  if (spec.type === 'number' || spec.type === 'duration') return (spec.default ?? 0) + (spec.max !== undefined && (spec.default ?? 0) >= spec.max ? -1 : 1);
+  if (spec.type === 'boolean') return !spec.default;
+  if (spec.type === 'string') return spec.enum?.find((v) => v !== spec.default) ?? spec.default;
+  return spec.type === 'booleanOrName' ? spec.default : undefined;
+}
+
+/** The model as if nobody had set anything on a shape, an arrow or a box: what it gives another value then was asked for. */
 function withDefaults(model: AppModel, catalog: Catalog): AppModel {
   const resources = model.resources.map((r) => {
     const settings = Object.fromEntries(Object.entries(r.settings).filter(([k]) => k === 'external' || ['default', 'inferred'].includes(r.settingSources[k])));
-    for (const [k, spec] of Object.entries(catalog.kind(r.kind)?.settings ?? {})) if (!(k in settings) && spec.type !== 'map' && spec.default !== undefined) settings[k] = spec.default;
+    for (const [k, spec] of Object.entries(catalog.kind(r.kind)?.settings ?? {})) if (!(k in settings) && spec.type !== 'map' && spec.default !== undefined) settings[k] = k in r.settings && deepEqual(r.settings[k], spec.default) ? otherThan(spec) : spec.default;
     return { ...r, settings };
   });
-  const out = { ...model, resources };
+  const byId = new Map(model.resources.map((r) => [r.id, r]));
+  const connections = model.connections.map((c) => {
+    const rule = catalog.rule(byId.get(c.from)?.kind ?? '', byId.get(c.to)?.kind ?? '');
+    if (!rule) return c;
+    // Which options were given is not recorded, so one with the default value counts as not given.
+    const options = Object.fromEntries(Object.entries(c.options).filter(([k]) => !Object.hasOwn(rule.options, k)));
+    for (const [k, spec] of Object.entries(rule.options)) if (spec.type !== 'map' && spec.default !== undefined) options[k] = spec.default;
+    return { ...c, options };
+  });
+  const out = { ...model, resources, connections };
   shareRecorded(model, out);
   return out;
 }
@@ -411,6 +431,7 @@ export function plan(input: PlanInput): Plan {
   const onDisk = lock ? {} : templatesOnDisk(currentValue, config.template, read);
   /** What both the lock file and the template tell about the names in use. */
   const known = {
+    ...(lock ? {} : { existingValues: Object.assign(Object.create(null), ...Object.values(onDisk).map(flattenTemplate)) as Record<string, unknown> }),
     // Without a lock file, the names in the template are the ones to keep.
     ...(identified ? { lock: identified } : { existing: typesIn(Object.values(onDisk)) }),
     ...(config.legacy.ignoreBusNamePattern && merges ? { declared: declaredNames(currentValue, identified) } : {}),
@@ -472,12 +493,21 @@ export function plan(input: PlanInput): Plan {
   }
   // After CDK or Terraform, the lock file describes files of that target. The template is as it was before.
   const otherTarget = merges && lock?.project.target !== undefined && catalog.target(lock.project.target)?.mergesTemplate !== true ? lock.project.target : undefined;
-  const oldTemplate = (file: string, value: unknown, recorded: Record<string, unknown>, wanted: Record<string, unknown>): Record<string, unknown> => {
+  /** Where `--accept-diagram '*'` leaves something of the file, so that the merge does not take it to be accepted. */
+  const stays: Record<string, string[]> = {};
+  const oldTemplate = (file: string, value: unknown, recorded: Record<string, unknown>, wanted: Record<string, unknown>, settled: { settled?: Set<string>; leftAlone?: string[]; shown?: string[] } = {}): Record<string, unknown> => {
     if (otherTarget === undefined || !isPlainObject(value) || Object.keys(value).length === 0) return recorded;
-    const old = readOldTemplate(file, recorded, value, wanted, input);
+    const old = readOldTemplate(file, recorded, value, wanted, { acceptDiagram: input.acceptDiagram, keepMine: input.keepMine, written: lock?.written, ...settled });
+    stays[file] = old.kept.map((e) => e.path);
+    /** What of a list is only in the file, where that is not all of it. */
+    const own = (e: HandEdit) => {
+      const list = getAt(value, pathOf(e.path));
+      const extra = isSetList(pathOf(e.path)) || keyedBy(pathOf(e.path)) ? onlyInFile(e.path, list, wanted[e.path], lock?.written) : [];
+      return extra.length > 0 ? `only the file has ${extra.map((x) => shortenPair(JSON.stringify(x), '', 100)[0]).join(', ')}` : undefined;
+    };
     const pair = (e: HandEdit) => shortenPair(JSON.stringify(getAt(value, pathOf(e.path))), JSON.stringify(wanted[e.path]), 60);
     const list = (edits: HandEdit[]) =>
-      edits.map((e) => `${e.path} (${e.change === 'added' ? 'not in the diagram' : e.path in wanted ? `now ${pair(e).join(', the diagram has ')}` : 'different'})`).join(', ');
+      edits.map((e) => `${e.path} (${e.change === 'added' ? 'not in the diagram' : e.change === 'removed' ? 'not added, because the table keeps its AttributeDefinitions' : own(e) !== undefined ? own(e) : e.path in wanted ? `now ${pair(e).join(', the diagram has ')}` : 'different'})`).join(', ');
     const differ = old.open.length > 0 ? old.open : old.kept;
     if (differ.length + old.missing.length === 0) return old.base;
     const places = `${differ.length} place${differ.length === 1 ? '' : 's'}`;
@@ -496,17 +526,16 @@ export function plan(input: PlanInput): Plan {
     });
     return old.base;
   };
-  base = oldTemplate(config.template, currentValue, base, desired);
+  /** What the last run worked out, for the template or for the files of another target. */
+  const lastRun = base;
   // What the diagram shows but aws-viz leaves alone. Values recorded for it before are the user's now.
   const shownOnly = existingPointers(parsed);
-  for (const e of shownOnly) for (const p of Object.keys(base)) if (e.path[e.path.length - 1] !== 'Policies' && (p === e.pointer || p.startsWith(`${e.pointer}/`))) delete base[p];
-  if (merges) for (const d of plainFunctions(currentValue, sam.template, base, config.template)) diagnostics.add(d);
   /** On taking over a template: values the diagram has no words for, which are left out of the starting point. */
   const salvagedValues = salvaged.map(allGenerated);
   const typeIn = (values: Record<string, unknown>, id: string) => pointerOf(['Resources', id, 'Type']) in values;
   const drawnAndThere = Object.keys((getAt(sam.template, ['Resources']) ?? {}) as Record<string, unknown>).filter((id) => getAt(currentValue, ['Resources', id]) !== undefined);
   /** Never written by aws-viz. After the first run, that is what was added to the diagram since. */
-  const takenOver = drawnAndThere.filter((id) => ![base, ...Object.values(lock?.stacks ?? {})].some((values) => typeIn(values, id)));
+  const takenOver = drawnAndThere.filter((id) => ![lastRun, ...Object.values(lock?.stacks ?? {})].some((values) => typeIn(values, id)));
   const askedFor = lazy(() => {
     try {
       return flattenTemplate(emitSam(withDefaults(model, catalog), config, catalog, new Diagnostics()).template);
@@ -515,25 +544,33 @@ export function plan(input: PlanInput): Plan {
       return {};
     }
   });
+  // Without the template, there is nothing left of what was kept in it.
+  const recordedKept = isPlainObject(currentValue) && Object.keys(currentValue).length > 0 ? (lock?.kept ?? {}) : {};
   const keptBefore = new Map<string, Set<string>>();
-  for (const [section, id, part, property] of Object.keys(lock?.kept ?? {}).map(pathOf)) {
+  for (const [section, id, part, property] of Object.keys(recordedKept).map(pathOf)) {
     if (section !== 'Resources' || part === undefined) continue;
     (keptBefore.get(id) ?? keptBefore.set(id, new Set()).get(id)!).add(part === 'Properties' && property !== undefined ? property : part);
   }
+  // Nested stacks rewrite references, which nobody asked for.
+  const wholeDesired = lazy(() => flattenTemplate(whole));
+  const asked = (pointer: string) => {
+    const [section, , name] = pathOf(pointer);
+    if (section === 'Globals') return config.defaults[FUNCTION]?.[GLOBAL_SETTINGS[name] ?? ''] !== undefined || getAt(config.legacy.globals, pathOf(pointer).slice(1)) !== undefined;
+    return !deepEqual(askedFor()[pointer], wholeDesired()[pointer]);
+  };
+  // A target with files of its own leaves the template alone, but what was kept in it must be known when SAM comes back.
+  // Accepting everything then is about what differs since, not about what was kept: that has to be named.
+  const acceptKept = merges ? (otherTarget === undefined ? input.acceptDiagram : input.acceptDiagram?.filter((p) => p !== '*')) : [];
   const kept: Kept =
-    merges && isPlainObject(currentValue) && otherTarget === undefined
+    isPlainObject(currentValue) && (merges || lock !== undefined)
       ? keptOnAdoption(currentValue, sam.template, {
           ids: new Set(takenOver),
           ours: new Set(takenOver.filter((id) => salvagedValues.some((values) => typeIn(values, id)))),
           whole: adopted,
           before: keptBefore,
-          recorded: (pointer) => base[pointer],
-          asked(pointer) {
-            const [section, , name] = pathOf(pointer);
-            if (section === 'Globals') return config.defaults[FUNCTION]?.[GLOBAL_SETTINGS[name] ?? ''] !== undefined || getAt(config.legacy.globals, pathOf(pointer).slice(1)) !== undefined;
-            return !deepEqual(askedFor()[pointer], desired[pointer]);
-          },
-          accepted: (pointer) => covers(input.acceptDiagram, pointer),
+          recorded: (pointer) => lastRun[pointer],
+          asked,
+          accepted: (pointer) => covers(acceptKept, pointer),
         })
       : { pointers: new Set(), absent: new Set(), diagnostics: [] };
   // A rebuilt lock file still knows what was kept, as long as that is what the template says.
@@ -541,18 +578,30 @@ export function plan(input: PlanInput): Plan {
     const there = getAt(currentValue, pathOf(p));
     if (p in desired && hash === keptHash(there) && !covers(input.acceptDiagram, p)) (there === undefined ? kept.absent : kept.pointers).add(p);
   }
-  if (!adopted && merges) {
-    // The merge keeps every value of these that is in the template already.
-    for (const [p, wanted] of Object.entries(desired)) {
+  if (otherTarget !== undefined || !merges) {
+    // Kept before, and still, unless the diagram has asked for something else there since.
+    for (const p of Object.keys(recordedKept)) {
       const [path, there] = [pathOf(p), getAt(currentValue, pathOf(p))];
-      if (path[0] === 'Resources' && takenOver.includes(path[1]) && there !== undefined && !isSetList(path) && !keyedBy(path) && !sameValue(path, there, wanted) && !covers(input.acceptDiagram, p)) kept.pointers.add(p);
+      if (!(p in desired) || covers(acceptKept, p) || (there !== undefined && sameValue(path, there, desired[p])) || (!deepEqual(desired[p], lastRun[p]) && asked(p))) continue;
+      (there === undefined ? kept.absent : kept.pointers).add(p);
     }
   }
+  if (otherTarget !== undefined) {
+    const keptNow = [...kept.pointers, ...kept.absent];
+    base = oldTemplate(config.template, currentValue, base, desired, {
+      settled: new Set(keptNow),
+      // Of what someone else wrote, a property was left alone as a whole.
+      leftAlone: uniq(keptNow.map(pathOf).filter((p) => p[0] === 'Resources' && p.length > 4 && !CORRECTED.has(String(getAt(currentValue, [p[0], p[1], 'Type'])))).map((p) => pointerOf(p.slice(0, 4)))),
+      shown: shownOnly.map((e) => e.pointer),
+    });
+  }
+  for (const e of shownOnly) for (const p of Object.keys(base)) if (e.path[e.path.length - 1] !== 'Policies' && (p === e.pointer || p.startsWith(`${e.pointer}/`))) delete base[p];
+  if (merges) for (const d of plainFunctions(currentValue, sam.template, base, config.template)) diagnostics.add(d);
   const keptValues = {
-    ...(adopted ? {} : lock?.kept),
+    ...(adopted || otherTarget !== undefined || !merges ? {} : recordedKept),
     ...Object.fromEntries([...kept.pointers, ...kept.absent].map((p) => [p, keptHash(getAt(currentValue, pathOf(p)))])),
   };
-  for (const d of kept.diagnostics) diagnostics.add({ ...d, file: config.template });
+  if (merges) for (const d of kept.diagnostics) diagnostics.add({ ...d, file: config.template });
   // The template has a definition of its own for these, so none is generated.
   const defined = model.resources.filter((r) => merges && Object.keys(keptValues).some((p) => p.startsWith(`/Resources/${r.logicalId}/Properties/Definition`)));
   diagnostics.drop((d) => d.code === 'AVZ354' && defined.some((r) => r.shapes.some((s) => d.shapes.some((x) => x.file === s.file && x.pageId === s.pageId && x.cellId === s.cellId))));
@@ -603,7 +652,7 @@ export function plan(input: PlanInput): Plan {
   // As if they had been written and then removed by hand: a removed value stays away.
   if (merges) for (const p of kept.absent) base[p] = desired[p];
   // Kept in an earlier run, and still: what the diagram wants there now is no reason to ask.
-  if (!adopted) for (const p of kept.pointers) if (p in base) base[p] = desired[p];
+  if (!adopted && merges) for (const p of kept.pointers) if (p in base) base[p] = desired[p];
   if (lockBroken) {
     diagnostics.add({ code: 'AVZ405', severity: 'error', file: LOCK_FILE_NAME, message: `${LOCK_FILE_NAME} can't be used, so nothing can be planned safely.` });
   }
@@ -792,7 +841,15 @@ export function plan(input: PlanInput): Plan {
     return out;
   };
   const previousLocation = Object.create(null) as Record<string, string>;
-  for (const pointer of Object.keys(base)) if (pathOf(pointer)[0] === 'Resources') previousLocation[pathOf(pointer)[1]] = config.template;
+  /** Data that the files of another target have in their one stack, and a nested stack has here. */
+  const inOneStack = new Set<string>();
+  if (otherTarget === undefined) for (const pointer of Object.keys(base)) if (pathOf(pointer)[0] === 'Resources') previousLocation[pathOf(pointer)[1]] = config.template;
+  // Another target knows one stack. Where SAM deployed what aws-viz wrote is in the templates.
+  if (otherTarget !== undefined) {
+    const files = isPlainObject(currentValue) ? { [config.template]: currentValue, ...nestedOnDisk(currentValue, config.template, read) } : {};
+    for (const [file, value] of Object.entries(files)) for (const name of Object.keys((getAt(value, ['Resources']) ?? {}) as Record<string, unknown>)) if (typeIn(lastRun, name)) previousLocation[name] ??= file;
+    for (const [name, file] of Object.entries(split.location)) if (file !== config.template && typeIn(lastRun, name) && (previousLocation[name] ?? file) === file) inOneStack.add(name);
+  }
   for (const [file, value] of Object.entries(leftover)) for (const name of Object.keys((getAt(value, ['Resources']) ?? {}) as Record<string, unknown>)) if (getAt(currentValue, ['Resources', name]) === undefined) previousLocation[name] = file;
   for (const [file, values] of Object.entries(lock?.stacks ?? {})) {
     // Without its template on disk, the stack was only ever drawn: a target without nested stacks wrote the lock file.
@@ -812,11 +869,13 @@ export function plan(input: PlanInput): Plan {
   const carried: Record<string, Edit[]> = {};
   const movedChanges: ValueChange[] = [];
   const movedNames = new Set<string>();
-  const options = { ...(input.acceptDiagram ? { acceptDiagram: input.acceptDiagram } : {}), ...(input.keepMine ? { keepMine: input.keepMine } : {}) };
+  // After adopting, a value that was kept is not recorded yet, and was decided on all the same.
+  const options = { asked: (pointer: string) => !(pointer in keptValues) && asked(pointer), ...(input.acceptDiagram ? { acceptDiagram: input.acceptDiagram } : {}), ...(input.keepMine ? { keepMine: input.keepMine } : {}) };
+  const withStays = (file: string) => (stays[file]?.length ? { ...options, keepMine: [...(input.keepMine ?? []), ...stays[file]] } : options);
   const movedConflicts: ChangeSet['conflicts'] = [];
   const movedNotes: MovedResource['notes'] = [];
   const carry = (from: string, to: string, fromFile: string, toFile: string, wanted: Record<string, unknown>) => {
-    const recorded = fromFile === config.template ? base : (lock?.stacks?.[fromFile] ?? {});
+    const recorded = otherTarget !== undefined ? lastRun : fromFile === config.template ? base : (lock?.stacks?.[fromFile] ?? {});
     const value = currentOf(fromFile === config.template ? currentValue : stackTemplate(fromFile).value, recorded);
     const moved = moveResource({ from, to, recorded: withMine(recorded, value, wanted), current: value, desired: wanted, file: fromFile, ...options });
     if (!moved) return false;
@@ -871,7 +930,7 @@ export function plan(input: PlanInput): Plan {
     desired: withKept(base, desired),
     file: config.template,
     keepResources,
-    ...options,
+    ...withStays(config.template),
   });
   let newTemplate = templateText;
   if (merges && !templateBroken) {
@@ -914,7 +973,7 @@ export function plan(input: PlanInput): Plan {
       desired: withKept(recorded, wanted),
       file,
       keepResources,
-      ...options,
+      ...withStays(renamedStacks[file] ?? file),
     });
     startingPoints[file] = recorded;
     let next = text;
@@ -957,17 +1016,6 @@ export function plan(input: PlanInput): Plan {
     const entries = ['Resources', 'Outputs', 'Conditions'].flatMap((section) => Object.entries((getAt(written, [section]) ?? {}) as Record<string, unknown>));
     return uniq(entries.filter(([user, body]) => user !== name && referencesOf(body).has(name)).map(([user]) => user)).sort();
   };
-  if (adopted) {
-    for (const name of notDrawn(currentValue, asSam?.template ?? sam.template).filter((n) => !pruned.includes(n) && !shownOnly.some((e) => e.pointer === pointerOf(['Resources', n])))) {
-      const users = usersOf(name);
-      diagnostics.add({
-        code: 'AVZ406',
-        file: config.template,
-        message: `'${name}' is in ${config.template} but not in the diagram. It is left as it is.`,
-        hint: users.length > 0 ? `It is used by ${users.map((u) => `'${u}'`).join(', ')}, so it is not a leftover.` : `If it is a leftover, remove it with --prune ${name}.`,
-      });
-    }
-  }
   for (const name of pruned) {
     const users = usersOf(name);
     if (users.length === 0) continue;
@@ -978,6 +1026,8 @@ export function plan(input: PlanInput): Plan {
       hint: 'Remove what uses it first, or leave it where it is.',
     });
   }
+  /** What AVZ427 asks about. Calling it a leftover would be the opposite advice. */
+  const mayBeDrawn = new Set<string>();
   if (adopted && merges) {
     // Without an old lock file, nothing says that a renamed shape is the resource with the old name.
     const files: Record<string, { now: unknown; wanted: unknown }> = {};
@@ -988,15 +1038,19 @@ export function plan(input: PlanInput): Plan {
       Object.entries(typesIn([now])).filter(([name]) => !(name in wantedTypes) && !shownOnly.some((e) => e.pointer === pointerOf(['Resources', name]))).map(([name, type]) => ({ name, type, file })),
     );
     const decided = (shapes: ShapeRef[]) => shapes.some((s) => parsed.some((d) => d.file === s.file && d.pages.some((p) => p.id === s.pageId && p.cells.some((c) => c.id === s.cellId && c.properties['logicalId'] !== undefined))));
-    const ask = (label: string, id: string, candidates: string[], shapes: ShapeRef[], risky: boolean, would: string) =>
+    /** Generating would write an empty twin of something that may hold data, so that takes a decision. */
+    const twinSeverity = input.lenientFirstRun ? 'warning' : 'error';
+    const ask = (label: string, id: string, candidates: string[], shapes: ShapeRef[], risky: boolean, would: string) => {
+      for (const c of candidates) mayBeDrawn.add(c);
       diagnostics.add({
         code: 'AVZ427',
         // Repairing would lose the match for good. A project from 0.0.x never had one.
-        severity: input.adoptOnly && (lockText !== undefined || (input.repair && risky)) ? 'error' : 'warning',
+        severity: input.adoptOnly ? (lockText !== undefined || (input.repair && risky) ? 'error' : 'warning') : risky ? twinSeverity : 'warning',
         message: `'${label}' is not in the template as '${id}', and ${candidates.map((c) => `'${c}'`).join(', ')} of the same type ${candidates.length === 1 ? 'has' : 'have'} no shape. If the shape was renamed, generating would create ${would}.`,
         hint: `Set the property logicalId on the shape: to ${candidates.join(' or ')} if that is the same resource, or to ${id} if it is a new one.`,
         shapes,
       });
+    };
     // Lock files from before boxes were recorded know the shapes, but not the boxes.
     const asked = new Set<string>();
     if (salvaged.every((l) => l.containers === undefined)) {
@@ -1023,12 +1077,24 @@ export function plan(input: PlanInput): Plan {
       const has = (file: string) => getAt(files[file]?.now, ['Resources', r.logicalId]) !== undefined;
       if (!stateful || has(split.location[r.logicalId]) || (box && asked.has(box.id))) continue;
       const was = Object.keys(files).find(has)!;
+      mayBeDrawn.add(r.logicalId);
       diagnostics.add({
         code: 'AVZ427',
-        severity: 'warning',
+        severity: input.adoptOnly || allowed(r.label, r.logicalId) ? 'warning' : twinSeverity,
         message: `'${r.label}' is '${r.logicalId}' in ${was}, but the diagram puts it in ${split.location[r.logicalId]}. Generating would create a second, empty resource there.`,
-        hint: 'Draw it in the same stack box as before, with the same name on the box. If you did move it, move its data yourself.',
+        hint: `Draw it in the same stack box as before, with the same name on the box. If you did move it, confirm with --allow-remove ${r.logicalId} and move its data yourself.`,
         shapes: r.shapes,
+      });
+    }
+  }
+  if (adopted) {
+    for (const name of notDrawn(currentValue, asSam?.template ?? sam.template).filter((n) => !pruned.includes(n) && !shownOnly.some((e) => e.pointer === pointerOf(['Resources', n])))) {
+      const users = usersOf(name);
+      diagnostics.add({
+        code: 'AVZ406',
+        file: config.template,
+        message: `'${name}' is in ${config.template} but not in the diagram. It is left as it is.`,
+        hint: mayBeDrawn.has(name) ? 'It may be a resource of the diagram under another name or in another template: AVZ427 asks about that first.' : users.length > 0 ? `It is used by ${users.map((u) => `'${u}'`).join(', ')}, so it is not a leftover.` : `If it is a leftover, remove it with --prune ${name}.`,
       });
     }
   }
@@ -1037,6 +1103,8 @@ export function plan(input: PlanInput): Plan {
   const templates = [currentValue, ...Object.values(stackFiles).map((f) => (f.text === undefined ? undefined : readYaml(f.text).value))];
   for (const e of shownOnly) {
     if (merges && templates.some((t) => getAt(t, e.path) !== undefined)) continue;
+    // What is in the files of another target is not known here.
+    if (merges && currentValue !== undefined) for (const c of drawing.connections) if (c.existing === e.pointer) c.missing = true;
     // Then it is not left as it is there either, as the model says that can't look at the files.
     diagnostics.drop((d) => d.code === 'AVZ605' && d.shapes.some((s) => s.file === e.shape.file && s.pageId === e.shape.pageId && s.cellId === e.shape.cellId));
     diagnostics.add({
@@ -1052,7 +1120,17 @@ export function plan(input: PlanInput): Plan {
   for (const r of model.resources) {
     const was = previousLocation[r.logicalId];
     const now = split.location[r.logicalId];
-    if (!was || !now || was === now || !catalog.kind(r.kind)?.stateful || allowed(r.label, r.logicalId) || leftOut(r.kind)) continue;
+    if (!now || !catalog.kind(r.kind)?.stateful || allowed(r.label, r.logicalId) || leftOut(r.kind)) continue;
+    if (inOneStack.has(r.logicalId)) {
+      diagnostics.add({
+        code: 'AVZ404',
+        message: `'${r.label}' is in the one stack of target '${otherTarget}', and target '${target.name}' puts it in the nested stack of ${now}. If you deployed the ${otherTarget} project, its data stays behind: CloudFormation would ${was === undefined ? 'create an empty one' : 'use or create another one'} in the nested stack.`,
+        hint: `If you never deployed it, nothing moves. Confirm with --allow-remove ${r.logicalId}, and move the data yourself if there is any.`,
+        shapes: r.shapes,
+      });
+      continue;
+    }
+    if (!was || was === now) continue;
     diagnostics.add({
       code: 'AVZ404',
       message: target.stacks
@@ -1170,7 +1248,8 @@ export function plan(input: PlanInput): Plan {
       const existsInTemplate = !kind.virtual && currentResource(r.logicalId) !== undefined;
       // On adoption, a shape that creates no resource of its own (a route, a schedule, a client) is not news.
       if (adopted && kind.virtual && details.length === 0) continue;
-      if (!existsInTemplate || !adopted) resources.push({ ...baseChange, op: 'add', details });
+      if (takenOver.includes(r.logicalId) && merges && !adopted) resources.push({ ...baseChange, op: 'update', details, note: 'was in the template already; from now on the diagram says what is in it' });
+      else if (!existsInTemplate || !adopted) resources.push({ ...baseChange, op: 'add', details });
       else if (details.length > 0) resources.push({ ...baseChange, op: 'update', details, note: 'adopted from the existing template' });
       continue;
     }
@@ -1181,11 +1260,13 @@ export function plan(input: PlanInput): Plan {
   }
 
   // ---- permissions --------------------------------------------------------------------------
-  const ownerOf = (logicalId: string) => sam.owners[logicalId] ?? Object.entries(lockResources).find(([, v]) => v.logicalId === logicalId)?.[0];
+  // One that is gone is not in the model, so its name stands for it.
+  const ownerOf = (logicalId: string) => sam.owners[logicalId] ?? Object.entries(lockResources).find(([id, v]) => v.logicalId === logicalId && modelIds.has(id))?.[0];
   const grantsOf = (values: Record<string, unknown>) => grantsFromBase(values, ownerOf);
   // A stack that is no longer drawn stays as it was when this run removes nothing.
   const stacks = { ...(input.noRemove && target.stacks ? lock?.stacks : {}), ...stackBases };
-  const undrawn = Object.entries(lock?.stacks ?? {}).filter(([file]) => !(file in split.children) && !Object.values(renamedStacks).includes(file)).flatMap(([, values]) => grantsOf(values));
+  // For a target with one stack they are in the starting point already.
+  const undrawn = Object.entries(lock?.stacks ?? {}).filter(([file]) => target.stacks && !(file in split.children) && !Object.values(renamedStacks).includes(file)).flatMap(([, values]) => grantsOf(values));
   // From the templates, not from the lock file: a policy you edited or wrote as a single value counts as it is.
   const before = [...policies.before.flatMap(grantsOf), ...undrawn];
   const after = [...policies.after.flatMap(grantsOf), ...(input.noRemove && target.stacks ? undrawn : [])];
@@ -1197,9 +1278,11 @@ export function plan(input: PlanInput): Plan {
     const known = targetOf.get(grantKey(g));
     return known ? { ...g, ...(known.target ? { target: known.target } : {}), ...(known.scope ? { scope: known.scope } : {}) } : g;
   };
+  /** The same permission in two templates, or twice in one list, is one line. */
+  const once = (grants: Grant[]) => [...new Map(grants.map((g) => [grantKey(g), g])).values()];
   const permissions = {
-    added: after.filter((g) => !beforeKeys.has(grantKey(g))).map(decorate),
-    removed: before.filter((g) => !afterKeys.has(grantKey(g))),
+    added: once(after.filter((g) => !beforeKeys.has(grantKey(g)))).map(decorate),
+    removed: once(before.filter((g) => !afterKeys.has(grantKey(g)))),
   };
 
   // ---- files --------------------------------------------------------------------------------
@@ -1263,8 +1346,13 @@ export function plan(input: PlanInput): Plan {
   }
   if (Object.keys(stacks).length > 0) newLock.stacks = stacks;
   // Only while the diagram still asks for something else there.
-  const stillKept = Object.entries(keptValues).filter(([p]) => p in desired);
-  if (merges && stillKept.length > 0) newLock.kept = Object.fromEntries(stillKept);
+  const stillKept = Object.entries(!merges && asSam ? (asSam.lock.kept ?? {}) : keptValues).filter(([p]) => p in desired || asSam !== undefined);
+  if (stillKept.length > 0) newLock.kept = Object.fromEntries(stillKept);
+  if (!merges && templateText !== undefined) {
+    const lastWritten = lock && wroteTemplate ? lock : asSam?.lock;
+    const items = lastWritten ? writtenItems(Object.assign(allGenerated(lastWritten), ...Object.values(lastWritten.stacks ?? {}))) : ((lock ?? salvaged[0])?.written ?? {});
+    if (Object.keys(items).length > 0) newLock.written = items;
+  }
 
   const handlers = emitHandlers(model, config, catalog, oldCode);
   // Other targets replace the SAM template with their own files. The template is still built above,

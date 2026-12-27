@@ -143,7 +143,8 @@ describe('a lock file that is lost', () => {
   ])('a %s with a new label may be what is in the template, and logicalId says so', (_what, before, after, id, answer) => {
     const project = lost(before, after);
     const p = project.plan();
-    expect(found(p, 'AVZ427')).toEqual([expect.objectContaining({ severity: 'warning', message: expect.stringContaining(`'${id}'`), hint: expect.stringContaining(`to ${id} if`) })]);
+    expect(p.blocked).toBe(true);
+    expect(found(p, 'AVZ427')).toEqual([expect.objectContaining({ severity: 'error', message: expect.stringContaining(`'${id}'`), hint: expect.stringContaining(`to ${id} if`) })]);
     expect(found(project.plan({ adoptOnly: true }), 'AVZ427').map((d) => d.severity)).toEqual(['warning']);
     expect(found(project.plan({ adoptOnly: true, repair: true }), 'AVZ427').map((d) => d.severity)).toEqual(['error']);
     project.files['app.drawio'] = drawio(answer);
@@ -157,6 +158,8 @@ describe('a lock file that is lost', () => {
     const project = start(stack('Main'));
     project.files['app.drawio'] = drawio({ shapes: [{ id: 't', type: 'table', label: 'orders' }, { id: 'f', type: 'function', label: 'Worker' }] });
     delete project.files[LOCK];
+    expect(project.plan().blocked).toBe(true);
+    expect(project.plan({ allowRemove: ['Orders'] }).blocked).toBe(false);
     expect(found(project.plan(), 'AVZ427')[0].message).toContain("is 'Orders' in template.Main.yaml, but the diagram puts it in template.yaml");
   });
 

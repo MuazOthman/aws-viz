@@ -59,6 +59,8 @@ export interface MergeOptions {
   keepMine?: string[];
   /** Logical IDs that must not be removed in this run. Their values stay recorded. */
   keepResources?: Set<string>;
+  /** Whether the diagram says a value itself. One that was in the file before aws-viz wrote it is then a conflict. */
+  asked?: (pointer: string) => boolean;
   file: string;
 }
 
@@ -200,6 +202,7 @@ export function mergeTemplate(options: MergeOptions): MergeResult {
       message: message ?? (c === undefined ? `You removed ${path}, and the diagram now wants ${show(d)}${was}.` : `You changed ${path} to ${show(c)}, and the diagram now wants ${show(d)}${was}.`),
     });
   };
+  const notOurs = (path: string, c: unknown, d: unknown) => `${path} is ${show(c)} in the template, which aws-viz did not write, and the diagram wants ${show(d)}.`;
   /**
    * Merges everything the diagram wants below `prefix` as one value, because the file has something there that
    * single values can't be added to.
@@ -248,6 +251,10 @@ export function mergeTemplate(options: MergeOptions): MergeResult {
       if (b !== undefined && !deepEqual(b, d) && !deepEqual(c, b) && !deepEqual(c, d) && !accepted && !matches(options.keepMine, itemPointer)) {
         nextBase.push(clone(b));
         conflict(itemPointer, b, c, d);
+        continue;
+      }
+      if (b === undefined && c !== undefined && !deepEqual(c, d) && !accepted && !matches(options.keepMine, itemPointer) && options.asked?.(pointer)) {
+        conflict(itemPointer, undefined, c, d, notOurs(itemPointer, c, d));
         continue;
       }
       nextBase.push(clone(d));
@@ -410,6 +417,9 @@ export function mergeTemplate(options: MergeOptions): MergeResult {
           if (matches(options.acceptDiagram, pointer)) {
             sets.push({ path, value: clone(d) });
             result.changes.push({ path: pointer, before: c, after: d });
+          } else if (options.asked?.(pointer) && !matches(options.keepMine, pointer)) {
+            delete result.newBase[pointer];
+            conflict(pointer, undefined, c, d, notOurs(pointer, c, d));
           } else {
             result.changes.push({ path: pointer, before: c, after: c, note: `kept your value; aws-viz would have written ${JSON.stringify(d)}` });
           }

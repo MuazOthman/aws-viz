@@ -236,7 +236,7 @@ function writeLockOnly(ctx: CommandContext, what: string, repair = false): numbe
   const recorded = [...Object.values(p.lock.resources).map((r) => r.generated), ...Object.values(p.lock.stacks ?? {})];
   const isRoute = (r: Resource) => r.kind === ENDPOINT && r.settings['apiType'] === 'http';
   const drawn = p.model.resources.filter((r) => !p.catalog.kind(r.kind)?.virtual && r.settings['external'] === undefined && r.existing === undefined && !(isRoute(r) && hasRoute(p, r, recorded) === undefined));
-  const pending = drawn.filter((r) => (isRoute(r) ? !hasRoute(p, r, recorded) : !recorded.some((values) => `/Resources/${r.logicalId}/Type` in values)));
+  const pending = drawn.filter((r) => (isRoute(r) ? !hasRoute(p, r, recorded) : !recorded.some((values) => `/Resources/${r.logicalId}/Type` in values) && !Object.hasOwn(p.lock.kept ?? {}, `/Resources/${r.logicalId}/Type`)));
   ctx.out(`${what} ${LOCK_FILE_NAME}: ${drawn.length - pending.length} of the ${drawn.length} resources in the diagram ${drawn.length - pending.length === 1 ? 'is' : 'are'} in the template. Nothing else was changed.\n`);
   if (pending.length > 0) ctx.out(`Not in the template yet: ${pending.map((r) => r.logicalId).join(', ')}.\n`);
   if (notes.length > 0) ctx.out(formatDiagnostics(notes) + '\n');

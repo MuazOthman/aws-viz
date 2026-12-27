@@ -38,11 +38,11 @@ function shortPair(before: unknown, after: unknown): string {
   return `${cut(x)} → ${cut(y)}`;
 }
 
-function describeDetail(d: ValueChange): string {
+function describeDetail(d: ValueChange, logicalId?: string): string {
   const path = pathOf(d.path);
   if (path[0] === 'Resources' && path.length === 2) {
     // The whole resource: a part of a shape that goes, or a shape that moves to another template.
-    return d.note === 'resource removed' ? `- ${path[1]}: removed${d.file ? ` from ${d.file}` : ''}` : (d.note ?? 'changed');
+    return d.note === 'resource removed' ? `- ${path[1]}: removed${d.file ? ` from ${d.file}` : ''}` : `${path[1] === logicalId ? '' : `${path[1]}: `}${d.note ?? 'changed'}`;
   }
   const name = path.slice(path[0] === 'Resources' ? 2 : 0).filter((p) => p !== 'Properties').join('.');
   if (d.note === 'list item added') return `+ ${name}: ${short(d.after)}`;
@@ -68,7 +68,7 @@ function describeResource(r: ResourceChange): string[] {
     case 'replace':
       return [`${r.inPlace ? 'LOSES ITS VALUE' : 'REPLACED'}: ${r.note ?? 'a new resource takes its place'}`, ...(r.stateful ? [`Confirm with --allow-remove ${r.logicalId}`] : [])];
     case 'update': {
-      const lines = r.details.filter((d) => !/\/Policies$/.test(d.path)).map(describeDetail);
+      const lines = r.details.filter((d) => !/\/Policies$/.test(d.path)).map((d) => describeDetail(d, r.logicalId));
       const policies = r.details.filter((d) => /\/Policies$/.test(d.path)).length;
       if (policies > 0) lines.push(`${policies} permission change${policies === 1 ? '' : 's'} (below)`);
       return lines.length > 0 ? lines : [r.note ?? 'changed'];
@@ -143,7 +143,10 @@ export function formatChangeSet(cs: ChangeSet, model: AppModel, options: { verbo
     for (const extra of text.slice(1)) lines.push(' '.repeat(head.length) + extra);
   }
   const shared = cs.shared ?? [];
-  if (cs.resources.length === 0 && shared.length === 0) lines.push('  No resource changes.');
+  if (cs.resources.length === 0 && shared.length === 0) {
+    const stopped = cs.diagnostics.some((d) => d.severity === 'error' && ['AVZ403', 'AVZ404', 'AVZ427'].includes(d.code));
+    lines.push(stopped ? '  No resource is added or removed by name, but what is deployed would change: see the errors below.' : '  No resource changes.');
+  }
   if (shared.length > 0) lines.push(...(cs.resources.length > 0 ? [''] : []), '  Shared settings', ...describeShared(shared));
   const byId = new Map(model.resources.map((r) => [r.id, r.logicalId]));
   const principal = (g: Grant) => byId.get(g.principal) ?? g.principal;
