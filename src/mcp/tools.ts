@@ -10,10 +10,10 @@ import type { ChangeSet, Diagnostic, ResourceChange } from '../core/model.js';
 import type { Plan } from '../core/plan.js';
 import { formatReview, review } from '../core/review/index.js';
 import { checkCapacity, explainArchitecture, formatCapacity, formatFailure, formatWalk, LIMITS, SimulationError, walkEvent, walkFailure, WalkInput } from '../core/simulate/index.js';
-import { isPlainObject, sha256, stableStringify } from '../core/util.js';
+import { isPlainObject, normalisePath, sha256, stableStringify } from '../core/util.js';
 import { readYaml } from '../core/yaml/cfn.js';
 import { applyPlan } from '../node/apply.js';
-import { CONFIG_FILE_NAME, loadConfig, planProject, ProjectCatalog, ProjectError, readProjectFile, resolveInside } from '../node/project.js';
+import { CONFIG_FILE_NAME, loadConfig, planProject, ProjectCatalog, ProjectError, readProjectFile, resolveInside, toPosix } from '../node/project.js';
 import { describeConventions, listServices } from './conventions.js';
 
 /** An error whose message is meant for the assistant: it becomes a tool result with `isError`. */
@@ -71,7 +71,8 @@ function optionalString(args: Record<string, unknown>, key: string): string | un
 
 /** A project-relative path in POSIX form, checked to be inside the project folder. */
 function inside(ctx: ToolContext, relative: string): string {
-  const posix = relative.split(path.sep).join('/');
+  // An absolute path is refused as before; anything else is written in one spelling.
+  const posix = path.isAbsolute(relative) ? relative : normalisePath(toPosix(relative));
   resolveInside(ctx.cwd, posix);
   return posix;
 }
@@ -188,7 +189,7 @@ export function createTools(catalog: Catalog = defaultCatalog()): Tool[] {
         const text = optionalString(args, 'diagram');
         const p = text !== undefined ? planOf(ctx, args, { [inside(ctx, optionalString(args, 'path') ?? 'diagram.drawio')]: text }) : planOf(ctx, args);
         // Problems of the project files (conflicts, the lock file) belong to `plan`, not to the diagram.
-        const items = p.changeSet.diagnostics.filter((d) => !d.code.startsWith('AVZ4') || d.code === 'AVZ411' || d.code === 'AVZ412');
+        const items = p.changeSet.diagnostics.filter((d) => !(d.code.startsWith('AVZ4') || d.code === 'AVZ230') || d.code === 'AVZ411' || d.code === 'AVZ412');
         const counts = countBySeverity(items);
         return {
           text: [

@@ -1,4 +1,4 @@
-import { nearest } from './util.js';
+import { isReservedName, nearest } from './util.js';
 
 /**
  * A small schema language for settings on shapes and options on arrows.
@@ -93,15 +93,19 @@ export function validateSettings(
   const values: Record<string, unknown> = {};
   const problems: SettingProblem[] = [];
   for (const key of Object.keys(raw).sort()) {
+    if (isReservedName(key)) {
+      problems.push({ key, message: `'${key}' can't be used as a name.` });
+      continue;
+    }
     const dot = key.indexOf('.');
     const prefix = dot > 0 ? key.slice(0, dot) : undefined;
-    if (prefix !== undefined && schema[prefix]?.type === 'map') {
+    if (prefix !== undefined && Object.hasOwn(schema, prefix) && schema[prefix].type === 'map') {
       const group = (values[prefix] as Record<string, unknown> | undefined) ?? {};
       group[key.slice(dot + 1)] = raw[key];
       values[prefix] = group;
       continue;
     }
-    const spec = schema[key];
+    const spec = Object.hasOwn(schema, key) ? schema[key] : undefined;
     if (!spec) {
       const guess = nearest(key, Object.keys(schema));
       problems.push({

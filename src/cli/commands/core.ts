@@ -58,7 +58,7 @@ const validate: Command = {
   flags: { strict: PLAN_FLAGS['strict'], verbose: PLAN_FLAGS['verbose'], json: PLAN_FLAGS['json'], plugins: PLAN_FLAGS['plugins'] },
   run(ctx) {
     const p = planProject(projectOptions(ctx));
-    const items = p.changeSet.diagnostics.filter((d) => !d.code.startsWith('AVZ4') || d.code === 'AVZ411' || d.code === 'AVZ412');
+    const items = p.changeSet.diagnostics.filter((d) => !(d.code.startsWith('AVZ4') || d.code === 'AVZ230') || d.code === 'AVZ411' || d.code === 'AVZ412');
     if (ctx.flags['json']) ctx.out(diagnosticsToJson(items) + '\n');
     else {
       ctx.out(`${p.changeSet.summary.diagrams.join(', ')}: ${p.model.resources.length} resources, ${p.model.connections.length} connections\n`);

@@ -33,7 +33,7 @@ export function applyEditToValue(root: unknown, edit: Edit): unknown {
   const walk = (path: string[]): Record<string, unknown> => {
     let node: Record<string, unknown> = out;
     for (const p of path) {
-      if (!isPlainObject(node[p])) node[p] = {};
+      if (!Object.hasOwn(node, p) || !isPlainObject(node[p])) node[p] = {};
       node = node[p] as Record<string, unknown>;
     }
     return node;

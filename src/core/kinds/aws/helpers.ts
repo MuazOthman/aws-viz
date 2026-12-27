@@ -83,7 +83,10 @@ export function eventPattern(filters: Record<string, string[]>): Record<string, 
   for (const key of Object.keys(filters).sort()) {
     const parts = key.startsWith('detail.') ? key.split('.') : [key];
     let node = pattern;
-    for (let i = 0; i < parts.length - 1; i++) node = (node[parts[i]] ??= {}) as Record<string, unknown>;
+    for (let i = 0; i < parts.length - 1; i++) {
+      if (!Object.hasOwn(node, parts[i])) node[parts[i]] = {};
+      node = node[parts[i]] as Record<string, unknown>;
+    }
     node[parts[parts.length - 1]] = filters[key];
   }
   return pattern;
@@ -103,8 +106,8 @@ export function tagsOf(r: Resource): Array<{ Key: string; Value: string }> | und
 /** The queue a `dlq=Name` option points at, or a diagnostic if there is none. */
 export function namedQueue(ctx: ModelContext, c: Connection, name: unknown): Resource | undefined {
   if (typeof name !== 'string' || name === '') return undefined;
-  const q = ctx.byName(name);
-  if (q && q.kind === QUEUE) return q;
+  const q = ctx.byName(name, QUEUE);
+  if (q) return q;
   ctx.diag('AVZ310', `The option dlq=${name} names a queue that is not in the diagram.`, [c], 'Add a queue with that name, or correct the option.');
   return undefined;
 }

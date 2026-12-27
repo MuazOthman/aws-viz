@@ -77,6 +77,15 @@ holds data is refused until you confirm it by name:
 The plan says whether the data would be kept (the resource has `DeletionPolicy: Retain`, so it is
 orphaned) or destroyed.
 
+## Several diagrams
+
+Name all diagrams of a project, or none. With none, aws-viz reads those under `diagrams` in the config, or else
+every diagram in the project folder. `aws-viz generate a.drawio` means that a.drawio is the whole project, so
+what comes from another diagram would be removed. If the lock file knows another diagram that still exists,
+the run stops ([AVZ230](diagnostics/AVZ230.md)) and says what would go.
+
+`app.drawio` and `./app.drawio` are the same diagram.
+
 ## Hand edits to the template
 
 For each value aws-viz manages it compares three versions: the one it last wrote, the one in the

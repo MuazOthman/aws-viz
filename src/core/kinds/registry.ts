@@ -20,7 +20,8 @@ export interface ModelContext {
   outgoing(r: Resource): Connection[];
   incoming(r: Resource): Connection[];
   kindOf(r: Resource): KindDefinition;
-  byName(name: string): Resource | undefined;
+  /** The resource with this logical ID or label. With `kind`, only one of that kind. */
+  byName(name: string, kind?: string): Resource | undefined;
   container(id: string | undefined): Container | undefined;
   /** `${LogicalId}` or a literal, as used inside Fn::Sub. */
   refSub(r: Resource): string;

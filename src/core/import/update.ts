@@ -1,6 +1,6 @@
 import { buildModel } from '../build.js';
 import { normaliseConfig } from '../config.js';
-import { applyDiagramEdits } from '../diagram-edit.js';
+import { applyDiagramEdits, findShapeTag, openTag } from '../diagram-edit.js';
 import { Diagnostics } from '../diagnostics.js';
 import type { Catalog } from '../kinds/registry.js';
 import { CLIENT } from '../kinds/aws/helpers.js';
@@ -8,7 +8,7 @@ import type { Diagnostic, DiagramEdit, Rect, Resource } from '../model.js';
 import { normaliseLabel } from '../names.js';
 import { parseDrawio } from '../parser/drawio.js';
 import { compareStrings } from '../util.js';
-import { edgeXml, escapeAttribute, shapeXml } from './drawio-writer.js';
+import { edgeXml, shapeXml } from './drawio-writer.js';
 import { drawioEdge, drawioShape, GENERIC_SIZE, shapeCellId, SHAPE_SIZE } from './pages.js';
 import { importTemplate } from './template.js';
 import { GENERIC_KIND, ImportedResource, ImportResult } from './types.js';
@@ -39,8 +39,6 @@ export interface UpdateResult {
   imported: ImportResult;
 }
 
-const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
 interface PageRange {
   start: number;
   end: number;
@@ -48,7 +46,7 @@ interface PageRange {
 
 /** The range of each page in the text, in the order the parser numbers them. */
 function pageRanges(text: string): PageRange[] {
-  const opens = [...text.matchAll(/<diagram\b[^>]*>/g)];
+  const opens = [...text.matchAll(openTag('diagram'))];
   if (opens.length === 0) return [{ start: 0, end: text.length }];
   return opens.map((m) => {
     const close = text.indexOf('</diagram>', m.index!);
@@ -58,14 +56,12 @@ function pageRanges(text: string): PageRange[] {
 
 /** Adds to, or removes from, the style of one cell. Nothing else in the cell changes. */
 function restyle(text: string, range: PageRange, id: string, change: (style: string) => string): string {
-  const re = new RegExp(`<(mxCell|object|UserObject)\\b[^>]*\\sid="${escRe(escapeAttribute(id))}"[^>]*>`, 'g');
-  re.lastIndex = range.start;
-  const m = re.exec(text);
-  if (!m || m.index >= range.end) return text;
+  const m = findShapeTag(text, range.start, range.end, id);
+  if (!m) return text;
   let tagStart = m.index;
   let tag = m[0];
   if (m[1] !== 'mxCell') {
-    const inner = /<mxCell\b[^>]*>/g;
+    const inner = openTag('mxCell');
     inner.lastIndex = m.index + m[0].length;
     const found = inner.exec(text);
     if (!found) return text;

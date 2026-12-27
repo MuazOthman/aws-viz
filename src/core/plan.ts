@@ -3,7 +3,7 @@ import type { Config } from './config.js';
 import { emitContracts, emitOpenApi, mayWriteOpenApi, OPENAPI_FILE } from './contracts/index.js';
 import { findDataLoss, resourcesWithData } from './data-loss.js';
 import { Deployed } from './diff.js';
-import { Diagnostics } from './diagnostics.js';
+import { Diagnostics, warningsAsErrors } from './diagnostics.js';
 import { emitHandlers, PROJECT_FILES } from './emit/handlers.js';
 import { emitSam } from './emit/sam.js';
 import { createTargetContext } from './targets/context.js';
@@ -16,7 +16,7 @@ import { allGenerated, emptyLock, LOCK_FILE_NAME, LockFile, parseLock, serialise
 import { flattenTemplate, isSetList, mergeTemplate } from './merge.js';
 import { AppModel, ChangeSet, FileChange, Grant, ResourceChange, ValueChange } from './model.js';
 import { parseDrawio, ParsedDiagram } from './parser/drawio.js';
-import { clone, deepEqual, getAt, isPlainObject, pathOf, pointerOf, setAt, sha256, stableStringify, uniq } from './util.js';
+import { clone, deepEqual, getAt, isPlainObject, normalisePath, pathOf, pointerOf, setAt, sha256, stableStringify, uniq } from './util.js';
 import { emitYaml, readYaml } from './yaml/cfn.js';
 import { applyEdits, EditError } from './yaml/edit.js';
 
@@ -61,6 +61,35 @@ export interface Plan {
   template: Record<string, unknown>;
   /** What a comparison with another version needs beyond the model. */
   deployed: Deployed;
+}
+
+/** Parameters and resources that people added to the template: all but the resources aws-viz wrote itself. */
+function declaredNames(templateText: string | undefined, lock: LockFile | undefined): Set<string> {
+  const template = templateText === undefined ? undefined : readYaml(templateText).value;
+  const written = allGenerated(lock);
+  const names = (section: string) => Object.keys((getAt(template, [section]) as Record<string, unknown> | undefined) ?? {});
+  return new Set([...names('Parameters'), ...names('Resources').filter((n) => !(pointerOf(['Resources', n, 'Type']) in written))]);
+}
+
+/**
+ * Functions of a project from 0.0.x that run on another language than TypeScript. Its webpack build wrote
+ * `build/<name>` for every function, so whatever is there is the owner's work: the template keeps pointing at it.
+ */
+function keepOldCode(model: AppModel, config: Config, catalog: Catalog, current: unknown, template: Record<string, unknown>): string[] {
+  if (config.build !== 'webpack') return [];
+  const kept: string[] = [];
+  for (const r of model.resources.filter((x) => x.kind === FUNCTION)) {
+    const now = getAt(current, ['Resources', r.logicalId, 'Properties']);
+    const language = languageOf(r, { config, catalog });
+    if (!language || language.npm || !isPlainObject(now) || getAt(template, ['Resources', r.logicalId]) === undefined) continue;
+    const { CodeUri: codeUri, Handler: handler, Runtime: runtime } = now;
+    // A function that only now changes to this language does need the new place.
+    if (typeof codeUri !== 'string' || normalisePath(codeUri) !== `build/${r.logicalId}` || typeof runtime !== 'string' || !language.matches(runtime)) continue;
+    setAt(template, ['Resources', r.logicalId, 'Properties', 'CodeUri'], codeUri);
+    if (handler !== undefined) setAt(template, ['Resources', r.logicalId, 'Properties', 'Handler'], handler);
+    kept.push(r.logicalId);
+  }
+  return kept;
 }
 
 const LEGACY_POLICIES = ['DynamoDBCrudPolicy', 'S3CrudPolicy', 'SQSSendMessagePolicy', 'SNSPublishMessagePolicy', 'EventBridgePutEventsPolicy'];
@@ -206,7 +235,8 @@ export function plan(input: PlanInput): Plan {
   const target = catalog.target(config.target)!;
 
   const parsed: ParsedDiagram[] = input.diagrams.map((d) => parseDrawio(d.text, d.file, diagnostics));
-  const model = buildModel(lock ? { diagrams: parsed, config, catalog, lock, diagnostics } : { diagrams: parsed, config, catalog, diagnostics });
+  const known = { ...(lock ? { lock } : {}), ...(config.legacy.ignoreBusNamePattern && target.mergesTemplate ? { declared: declaredNames(templateText, lock) } : {}) };
+  const model = buildModel({ diagrams: parsed, config, catalog, diagnostics, ...known });
   const sam = emitSam(model, config, catalog, diagnostics);
   const environments = Object.keys(config.environments);
   if (environments.length > 0) {
@@ -216,13 +246,27 @@ export function plan(input: PlanInput): Plan {
     for (const environment of environments) {
       const envDiagnostics = new Diagnostics(config.rules);
       const envConfig = configFor(config, environment);
-      const envModel = buildModel({ diagrams: parsed, config: envConfig, catalog, diagnostics: envDiagnostics, environment, ...(lock ? { lock } : {}) });
+      const envModel = buildModel({ diagrams: parsed, config: envConfig, catalog, diagnostics: envDiagnostics, environment, ...known });
       perEnvironment[environment] = emitSam(envModel, envConfig, catalog, quiet).template;
       // Problems that only show in one environment (a bad value, a timeout that no longer fits) still count.
-      const known = new Set(diagnostics.items.map((d) => `${d.code}|${d.message}`));
-      diagnostics.addAll(envDiagnostics.items.filter((d) => !known.has(`${d.code}|${d.message}`)).map((d) => ({ ...d, message: `${d.message} (in environment ${environment})` })));
+      const reported = new Set(diagnostics.items.map((d) => `${d.code}|${d.message}`));
+      diagnostics.addAll(envDiagnostics.items.filter((d) => !reported.has(`${d.code}|${d.message}`)).map((d) => ({ ...d, message: `${d.message} (in environment ${environment})` })));
     }
     applyEnvironments(sam.template, perEnvironment, diagnostics);
+  }
+  const oldCode = templateText !== undefined && target.mergesTemplate ? keepOldCode(model, config, catalog, readYaml(templateText).value, sam.template) : [];
+  for (const id of oldCode) {
+    const r = model.resources.find((x) => x.logicalId === id)!;
+    const own = languageOf(r, { config, catalog })!.artifact(r, config).sam;
+    diagnostics.add(
+      {
+        code: 'AVZ232',
+        message: `'${r.label}' doesn't run on Node.js, but its code is in build/${id}, where the webpack build of this project puts TypeScript. CodeUri and Handler are left as they are, and no handler is created.`,
+        hint: `Check that build/${id} holds code for its runtime. To let aws-viz create a handler instead, set CodeUri to ${own.codeUri} and Handler to ${own.handler} on '${id}' in ${config.template}.`,
+        shapes: r.shapes,
+      },
+      r.ignored,
+    );
   }
   const withData = resourcesWithData(clone(sam.template), catalog);
   const split = splitStacks(sam.template, sam.owners, model, config, diagnostics);
@@ -584,7 +628,7 @@ export function plan(input: PlanInput): Plan {
   }
   if (Object.keys(stacks).length > 0) newLock.stacks = stacks;
 
-  const handlers = emitHandlers(model, config, catalog);
+  const handlers = emitHandlers(model, config, catalog, oldCode);
   // Other targets replace the SAM template with their own files. The template is still built above,
   // because the plan (resources, permissions, conflicts) is worked out from it.
   const output = target.emit(createTargetContext(target, model, config, catalog, diagnostics, sam, read));
@@ -710,7 +754,7 @@ export function plan(input: PlanInput): Plan {
   }
   const lockOut = serialiseLock(newLock);
 
-  const items = diagnostics.items.map((d) => (input.strict && d.severity === 'warning' ? { ...d, severity: 'error' as const } : d));
+  const items = input.strict ? warningsAsErrors(diagnostics.items) : diagnostics.items;
   const blocked = items.some((d) => d.severity === 'error') || merge.conflicts.length > 0;
   if (!blocked || lockText === undefined) put(LOCK_FILE_NAME, lockOut, 'aws-viz', lockText);
   model.diagnostics = items;

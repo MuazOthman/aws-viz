@@ -418,7 +418,7 @@ export function buildBlueprint(model: AppModel, config: Config, catalog: Catalog
       spec.ownDlq = { id: `${r.logicalId}DLQ`, fifo: spec.fifo, retention: 1209600 };
       spec.redrive = { targetArn: `\${${r.logicalId}DLQ.Arn}`, targetId: `${r.logicalId}DLQ`, maxReceives };
     } else if (typeof s['dlq'] === 'string') {
-      const dlq = ctx.byName(s['dlq']);
+      const dlq = ctx.byName(s['dlq'], QUEUE);
       if (dlq?.kind === QUEUE) spec.redrive = { targetArn: ctx.arnSub(dlq), ...(isExternal(dlq) ? {} : { targetId: dlq.logicalId }), maxReceives };
     }
     const statements: Array<{ service: string; sourceArn: Sub }> = [];
@@ -431,7 +431,7 @@ export function buildBlueprint(model: AppModel, config: Config, catalog: Catalog
       if (from.kind === BUCKET) allow('s3.amazonaws.com', ctx.arnSub(from));
     }
     for (const c of connections) {
-      if (typeof c.options['dlq'] !== 'string' || ctx.byName(c.options['dlq'])?.id !== r.id) continue;
+      if (typeof c.options['dlq'] !== 'string' || ctx.byName(c.options['dlq'], QUEUE)?.id !== r.id) continue;
       if (ctx.resource(c.from).kind === BUS) allow('events.amazonaws.com', 'arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/*');
     }
     if (statements.length > 0) spec.policy = { id: `${r.logicalId}Policy`, statements };
@@ -535,7 +535,7 @@ export function buildBlueprint(model: AppModel, config: Config, catalog: Catalog
   const siblings = (c: Connection) => connections.filter((x) => x.from === c.from && x.to === c.to);
   const isPrimary = (c: Connection) => siblings(c).map((x) => x.id).sort()[0] === c.id;
   const named = (name: unknown): Resource | undefined => {
-    const r = typeof name === 'string' ? ctx.byName(name) : undefined;
+    const r = typeof name === 'string' ? ctx.byName(name, QUEUE) : undefined;
     return r && !skippedResources.has(r.id) ? r : undefined;
   };
   const leftOut = (c: Connection, why: string) => {

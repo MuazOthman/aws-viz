@@ -10,6 +10,8 @@
  * Commas are also accepted between `key=value` pairs, as aws-viz 0.0.x did. Repeated keys add up.
  */
 
+import { isReservedName } from './util.js';
+
 export interface LabelProblem {
   message: string;
   /** Character position in the label, for error messages. */
@@ -33,21 +35,34 @@ function unquote(s: string): string {
   return t.replace(/"/g, '');
 }
 
+/**
+ * Where the text quoted from `start` ends, or -1 if the character there opens nothing. An apostrophe only
+ * quotes a whole value, so the one in `prefix=men's/` is a letter like any other.
+ */
+function closingQuote(label: string, start: number): number {
+  if (label[start] === '"') return label.indexOf('"', start + 1);
+  let before = start - 1;
+  while (label[before] === ' ' || label[before] === '\t') before--;
+  if (before >= 0 && !'=:,;\n\r([{'.includes(label[before])) return -1;
+  for (let end = label.indexOf("'", start + 1); end >= 0; end = label.indexOf("'", end + 1)) {
+    let after = end + 1;
+    while (label[after] === ' ' || label[after] === '\t') after++;
+    if (after >= label.length || ':,;\n\r)]}'.includes(label[after])) return end;
+  }
+  return -1;
+}
+
 /** Splits on separators that are outside quotes and brackets, keeping each part's position. */
 function split(label: string, separators: string): Array<{ text: string; position: number }> {
   const parts: Array<{ text: string; position: number }> = [];
   let start = 0;
-  let quote = '';
   let depth = 0;
   for (let i = 0; i <= label.length; i++) {
     const ch = label[i];
     if (i < label.length) {
-      if (quote) {
-        if (ch === quote) quote = '';
-        continue;
-      }
       if (ch === '"' || ch === "'") {
-        quote = ch;
+        const end = closingQuote(label, i);
+        if (end > 0) i = end;
         continue;
       }
       if (ch === '(' || ch === '[' || ch === '{') depth++;
@@ -63,6 +78,7 @@ function split(label: string, separators: string): Array<{ text: string; positio
 
 export function parseLabel(label: string): ParsedLabel {
   const result: ParsedLabel = { words: [], pairs: {}, problems: [] };
+  const pairs = new Map<string, Set<string>>();
   for (const statement of split(label ?? '', '\n\r;')) {
     // A comma separates key=value pairs, but is part of a plain word such as "GET /a,b".
     const pieces = statement.text.includes('=') ? split(statement.text, ',') : [statement];
@@ -83,10 +99,14 @@ export function parseLabel(label: string): ParsedLabel {
         result.problems.push({ message: `Option '${key}' has no value.`, position, text: piece.text });
         continue;
       }
-      (result.pairs[key] ??= []).push(value);
+      if (isReservedName(key)) {
+        result.problems.push({ message: `'${key}' can't be used as a name.`, position, text: piece.text });
+        continue;
+      }
+      (pairs.get(key) ?? pairs.set(key, new Set()).get(key)!).add(value);
     }
   }
-  for (const key of Object.keys(result.pairs)) result.pairs[key] = [...new Set(result.pairs[key])];
+  for (const [key, values] of pairs) result.pairs[key] = [...values];
   return result;
 }
 

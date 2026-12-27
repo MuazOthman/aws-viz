@@ -1,5 +1,5 @@
 import { Diagnostics } from './diagnostics.js';
-import { isPlainObject, stableStringify } from './util.js';
+import { isPlainObject, normalisePath, stableStringify } from './util.js';
 
 export interface LockShape {
   file: string;
@@ -68,7 +68,7 @@ export function parseLock(text: string | undefined, diagnostics?: Diagnostics): 
   if (typeof version !== 'number' || version < 1) return bad(`${LOCK_FILE_NAME} has no lockVersion.`);
   if (version > 1) return bad(`${LOCK_FILE_NAME} was written by a newer aws-viz (lockVersion ${version}).`);
   const lock = emptyLock();
-  if (Array.isArray(raw['diagrams'])) lock.diagrams = raw['diagrams'].filter((d): d is string => typeof d === 'string');
+  if (Array.isArray(raw['diagrams'])) lock.diagrams = raw['diagrams'].filter((d): d is string => typeof d === 'string').map(normalisePath);
   if (isPlainObject(raw['project']) && raw['project']['build'] === 'webpack') lock.project.build = 'webpack';
   if (isPlainObject(raw['resources'])) {
     for (const [id, value] of Object.entries(raw['resources'])) {
@@ -78,7 +78,8 @@ export function parseLock(text: string | undefined, diagnostics?: Diagnostics): 
       const shapes: LockShape[] = [];
       for (const s of Array.isArray(value['shapes']) ? value['shapes'] : []) {
         if (isPlainObject(s) && typeof s['file'] === 'string' && typeof s['page'] === 'string' && typeof s['cell'] === 'string') {
-          shapes.push({ file: s['file'], page: s['page'], cell: s['cell'] });
+          // Older versions stored a path as it was typed.
+          shapes.push({ file: normalisePath(s['file']), page: s['page'], cell: s['cell'] });
         }
       }
       lock.resources[id] = {
@@ -108,6 +109,11 @@ export function parseLock(text: string | undefined, diagnostics?: Diagnostics): 
     }
   }
   return lock;
+}
+
+/** Every diagram that something in the lock file comes from, whether or not the last run read it. */
+export function recordedDiagrams(lock: LockFile): string[] {
+  return [...new Set([...lock.diagrams, ...Object.values(lock.resources).flatMap((r) => r.shapes.map((s) => s.file))])].sort();
 }
 
 /** Every template value recorded in the lock, in one map. */

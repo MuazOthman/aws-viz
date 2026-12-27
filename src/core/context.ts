@@ -49,7 +49,7 @@ export function createContext(model: AppModel, config: Config, catalog: Catalog,
     outgoing: (r) => out.get(r.id) ?? [],
     incoming: (r) => inc.get(r.id) ?? [],
     kindOf,
-    byName: (name) => resourceByName(model.resources, name),
+    byName: (name, kind) => resourceByName(kind === undefined ? model.resources : model.resources.filter((r) => r.kind === kind), name),
     container: (id) => (id === undefined ? undefined : model.containers.find((c) => c.id === id)),
     refSub(r) {
       const e = external(r);

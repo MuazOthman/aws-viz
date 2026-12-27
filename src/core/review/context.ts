@@ -1,3 +1,4 @@
+import { QUEUE } from '../kinds/aws/helpers.js';
 import type { ModelContext, ReviewRule } from '../kinds/registry.js';
 import type { Connection, Diagnostic, DiagramEdit, Resource } from '../model.js';
 import { getAt, isPlainObject } from '../util.js';
@@ -58,7 +59,7 @@ export function extendContext(base: ModelContext, template: unknown, currentTemp
   const dlqTargets = new Set<string>();
   const noteDlq = (name: unknown) => {
     if (typeof name !== 'string' || name === '') return;
-    const target = base.byName(name);
+    const target = base.byName(name, QUEUE);
     if (target) dlqTargets.add(target.id);
   };
   for (const r of base.model.resources) noteDlq(r.settings['dlq']);

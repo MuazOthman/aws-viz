@@ -16,7 +16,8 @@ the similarly named VPC "Endpoints" icon is not an API endpoint. Both the resour
 
 **The name is the label.** "Get Items" becomes the logical ID `GetItems` in the template. Two shapes
 with the same name and kind, on the same page or on different pages, are the same resource: draw a
-table once on each page that uses it.
+table once on each page that uses it. The same holds for a VPC. Settings can be on any one of the shapes, but
+must not contradict each other ([AVZ204](diagnostics/AVZ204.md)).
 
 ## Properties
 
@@ -60,6 +61,9 @@ separated by new lines or semicolons:
 | Topic → Queue | `filter.type=refund; raw=true` | Filtered subscription |
 | Function → Function | `invoke; async=true` | Invoke permission |
 
+A value that contains `;` or `,` goes in quotes: `prefix="a;b/"`. An apostrophe inside a word needs none:
+`prefix=men's/`. A key can't have `__proto__`, `constructor` or `prototype` in it.
+
 Long settings can go in the arrow's own properties (Edit Data) instead of the label. Every arrow,
 its default, its verbs and its options are in the [connection reference](connections.md).
 
@@ -72,6 +76,11 @@ An endpoint named with a method and path (`GET /items`, `ANY /{proxy+}`) is an H
 endpoint whose arrows are labelled with route keys (`$connect`, `$disconnect`, `sendMessage`) is a
 WebSocket API. An arrow from a function to a WebSocket API lets the function send messages to
 connected clients.
+
+An endpoint with neither a route as its name nor a route key on an arrow is an error
+([AVZ208](diagnostics/AVZ208.md)), so a mistyped route such as `GET items` is not taken for something else.
+To send every request to one function, name the endpoint `ANY /{proxy+}`. For a WebSocket API with one
+route, label its arrow `$default`.
 
 ## Containers
 

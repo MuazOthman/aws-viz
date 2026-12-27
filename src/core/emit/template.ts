@@ -16,7 +16,7 @@ export function isIntrinsic(v: unknown): boolean {
 export class TemplateBuilder {
   readonly template: Template = {};
   /** Logical ID in the template → Resource.id in the model. */
-  readonly owners: Record<string, string> = {};
+  readonly owners: Record<string, string> = Object.create(null) as Record<string, string>;
   /** Logical IDs that two different resources were written under: [logical ID, Resource.id of the first, of the second]. */
   readonly clashes: Array<[string, string | undefined, string | undefined]> = [];
 
@@ -24,7 +24,7 @@ export class TemplateBuilder {
   merge(path: string[], value: unknown): void {
     let node: Record<string, unknown> = this.template;
     for (let i = 0; i < path.length - 1; i++) {
-      if (!isPlainObject(node[path[i]])) node[path[i]] = {};
+      if (!Object.hasOwn(node, path[i]) || !isPlainObject(node[path[i]])) node[path[i]] = {};
       node = node[path[i]] as Record<string, unknown>;
     }
     const key = path[path.length - 1];
@@ -50,7 +50,7 @@ export class TemplateBuilder {
   push(path: string[], item: unknown): void {
     let node: Record<string, unknown> = this.template;
     for (let i = 0; i < path.length - 1; i++) {
-      if (!isPlainObject(node[path[i]])) node[path[i]] = {};
+      if (!Object.hasOwn(node, path[i]) || !isPlainObject(node[path[i]])) node[path[i]] = {};
       node = node[path[i]] as Record<string, unknown>;
     }
     const key = path[path.length - 1];
@@ -61,7 +61,7 @@ export class TemplateBuilder {
   get(path: string[]): unknown {
     let node: unknown = this.template;
     for (const p of path) {
-      if (!isPlainObject(node)) return undefined;
+      if (!isPlainObject(node) || !Object.hasOwn(node, p)) return undefined;
       node = node[p];
     }
     return node;

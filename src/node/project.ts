@@ -2,11 +2,13 @@ import * as fs from 'fs';
 import { createRequire } from 'module';
 import * as path from 'path';
 import { Config, normaliseConfig } from '../core/config.js';
-import { Diagnostics } from '../core/diagnostics.js';
+import { Diagnostics, warningsAsErrors } from '../core/diagnostics.js';
 import { Catalog, defaultCatalog, Plugin } from '../core/kinds/index.js';
+import { LOCK_FILE_NAME, parseLock, recordedDiagrams } from '../core/lock.js';
 import { extractDrawioFromPng } from '../core/parser/drawio.js';
 import { plan, Plan, PlanInput } from '../core/plan.js';
 import type { Diagnostic } from '../core/model.js';
+import { normalisePath, uniq } from '../core/util.js';
 
 export const CONFIG_FILE_NAME = 'aws-viz.config.json';
 const DIAGRAM_EXTENSIONS = ['.drawio', '.dio', '.drawio.svg', '.drawio.png', '.drawio.xml'];
@@ -36,6 +38,16 @@ export function resolveInside(root: string, relative: string): string {
 
 export function toPosix(p: string): string {
   return p.split(path.sep).join('/');
+}
+
+/**
+ * The one way a diagram is named: relative to the project folder, however it was typed. Shapes are recognised by
+ * this name, so './app.drawio' and 'app.drawio' must be the same diagram.
+ */
+export function diagramPath(root: string, file: string): string {
+  if (!path.isAbsolute(file)) return normalisePath(toPosix(file));
+  const real = fs.existsSync(file) ? fs.realpathSync(file) : file;
+  return normalisePath(toPosix(path.relative(fs.realpathSync(root), real)));
 }
 
 export function readProjectFile(root: string, relative: string): string | undefined {
@@ -153,18 +165,59 @@ export interface ProjectOptions extends Omit<PlanInput, 'diagrams' | 'config' | 
   read?: (path: string) => string | undefined;
 }
 
+/**
+ * Reports diagrams that the lock file knows and this run did not read. What only they hold counts as no longer
+ * drawn, so it would leave the template, although nobody took it out of a diagram.
+ */
+function leftOut(root: string, result: Plan, lockText: string | undefined, { allowRemove = [], noRemove }: ProjectOptions): Diagnostic[] {
+  const lock = parseLock(lockText);
+  if (!lock) return [];
+  const real = (file: string) => {
+    const full = path.join(root, file);
+    return fs.existsSync(full) ? fs.realpathSync.native(full) : undefined;
+  };
+  const read = result.changeSet.summary.diagrams;
+  const readFiles = new Set(read.map(real));
+  // A diagram that was deleted or renamed is really gone.
+  const missing = recordedDiagrams(lock).filter((file) => !read.includes(file) && real(file) !== undefined && !readFiles.has(real(file)));
+  const from = Object.entries(lock.resources).filter(([, r]) => r.shapes.some((s) => missing.includes(s.file)));
+  const drawn = new Set(result.model.resources.map((r) => r.id));
+  const shared = from.filter(([id]) => drawn.has(id)).map(([, r]) => r);
+  // With `noRemove` these stay in the template.
+  const gone = noRemove ? [] : from.filter(([id]) => !drawn.has(id)).map(([, r]) => r);
+  const allow = new Set(allowRemove.map((n) => n.toLowerCase()));
+  const refused = gone.filter((r) => !allow.has(r.label.toLowerCase()) && !allow.has(r.logicalId.toLowerCase()));
+  if (from.length === 0 || allow.has('*') || (refused.length === 0 && (gone.length > 0 || shared.length === 0))) return [];
+  const names = (list: string[]) => (list.length > 5 ? `${list.slice(0, 5).join(', ')} and ${list.length - 5} more` : list.join(', '));
+  const files = missing.filter((file) => from.some(([, r]) => r.shapes.some((s) => s.file === file)));
+  const [are, add] = files.length === 1 ? ['is', 'it adds'] : ['are', 'they add'];
+  const outside = files.filter((file) => file.startsWith('../') || path.isAbsolute(file));
+  const diagnostics = new Diagnostics();
+  diagnostics.add({
+    code: 'AVZ230',
+    message: `${files.join(', ')} ${are} part of this project but not of this run, so what ${add} would be removed: ${refused.length > 0 ? names(refused.map((r) => `'${r.label}'`).sort()) : `arrows and settings of ${names(shared.map((r) => `'${r.label}'`).sort())}`}.`,
+    hint:
+      (outside.length > 0
+        ? `Move ${outside.join(', ')} into the project folder and name every diagram: the command line reads only diagrams inside it.`
+        : `Name every diagram (${[...read, ...files].sort().join(' ')}), or list them under 'diagrams' in ${CONFIG_FILE_NAME} and name none.`) +
+      ` To remove it, confirm with --allow-remove ${refused.length > 0 && refused.length <= 5 ? refused.map((r) => r.logicalId).sort().join(' --allow-remove ') : "'*'"}.`,
+  });
+  return diagnostics.items;
+}
+
 /** Reads a project from disk and plans it. This is the only place planning touches the file system. */
 export function planProject(options: ProjectOptions): Plan {
   const { root, diagrams: wanted, config: givenConfig, catalog: givenCatalog, plugins: usePlugins, pluginDiagnostics, diagramText, read = (p: string) => readProjectFile(root, p), ...rest } = options;
   const loaded = givenConfig ? { config: givenConfig, diagnostics: [] as Diagnostic[] } : loadConfig(root, read);
   const config = loaded.config;
-  const files = wanted && wanted.length > 0 ? wanted : config.diagrams.length > 0 ? config.diagrams : findDiagrams(root);
+  const files = uniq((wanted && wanted.length > 0 ? wanted : config.diagrams.length > 0 ? config.diagrams : findDiagrams(root)).map((file) => diagramPath(root, file)));
+  const texts = new Map(Object.entries(diagramText ?? {}).map(([file, text]) => [diagramPath(root, file), text]));
   if (files.length === 0) {
     throw new ProjectError(`No diagram found in ${root}.`, "Run 'aws-viz init' to create one, or name a .drawio file.");
   }
-  const diagrams = files.map((file) => {
-    const relative = toPosix(path.isAbsolute(file) ? path.relative(fs.realpathSync(root), fs.realpathSync(file)) : file);
-    if (diagramText && relative in diagramText) return { file: relative, text: diagramText[relative] };
+  const diagrams = files.map((relative) => {
+    const given = texts.get(relative);
+    if (given !== undefined) return { file: relative, text: given };
     const full = resolveInside(root, relative);
     if (!fs.existsSync(full)) throw new ProjectError(`Diagram '${relative}' does not exist.`);
     return { file: relative, text: readDiagram(full) };
@@ -172,26 +225,30 @@ export function planProject(options: ProjectOptions): Plan {
   const loadedPlugins = givenCatalog ? { plugins: [], diagnostics: pluginDiagnostics ?? [] } : loadPlugins(root, config.plugins, usePlugins === true);
   const catalog = givenCatalog ?? defaultCatalog(loadedPlugins.plugins);
   const result = plan({ ...rest, diagrams, config, catalog, read });
-  const extra = [...loaded.diagnostics, ...loadedPlugins.diagnostics];
-  if (extra.length > 0) {
-    result.changeSet.diagnostics = [...extra, ...result.changeSet.diagnostics];
-    result.model.diagnostics = result.changeSet.diagnostics;
-    if (extra.some((d) => d.severity === 'error')) result.blocked = true;
-  }
+  // `--strict` holds for these too. `plan` has done it for its own.
+  const strictly = (items: Diagnostic[]) => (rest.strict ? warningsAsErrors(items) : items);
+  const add = (items: Diagnostic[]) => {
+    result.changeSet.diagnostics = [...strictly(items), ...result.changeSet.diagnostics];
+    if (result.changeSet.diagnostics.some((d) => d.severity === 'error')) result.blocked = true;
+  };
+  add([...loaded.diagnostics, ...loadedPlugins.diagnostics]);
   // Handlers written for AWS SDK v2 don't run on current runtimes.
   if (result.adopted) {
     const v2 = Object.values(result.lock.resources)
       .filter((r) => r.handlerDir)
       .filter((r) => /from ['"]aws-sdk/.test(read(`${r.handlerDir}/${r.logicalId}.ts`) ?? ''));
     if (v2.length > 0) {
-      result.changeSet.diagnostics.push({
+      const diagnostics = new Diagnostics(config.rules);
+      diagnostics.add({
         code: 'AVZ410',
-        severity: 'warning',
         message: `${v2.length} existing handler${v2.length === 1 ? ' imports' : 's import'} 'aws-sdk' (version 2), which Node.js 18 and later runtimes don't include: ${v2.map((r) => r.logicalId).join(', ')}.`,
         hint: "Add 'aws-sdk' to dependencies and remove it from 'externals' in webpack.config.ts, or move the handlers to AWS SDK v3. See docs/migration.md.",
-        shapes: [],
       });
+      add(diagnostics.items);
     }
   }
+  result.model.diagnostics = result.changeSet.diagnostics;
+  // An earlier version of a project (`read`) is only looked at.
+  if (!options.read && !rest.adoptOnly) add(leftOut(root, result, read(LOCK_FILE_NAME), options));
   return result;
 }

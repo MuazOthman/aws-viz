@@ -49,9 +49,11 @@ fail at start-up until you do one of these:**
 | `new AWSViz(options)`, `listFilesToBeUpdated`, `updateWorkspace` | Same signatures, new engine. Without a lock file, the first run adopts the project and removes nothing |
 | `aws-viz.config.json` with `readerOptions` and `codeGeneratorOptions` | Works as it is. `aws-viz config upgrade` rewrites it in the new format |
 | Colour mappings for runtime and API type | Still supported, under `legacy` in the new format |
-| `ignoreBusNamePattern` | Still supported. The `external` property on a shape is the replacement |
-| `afterAppCompiled` callback | Still called, with the old model shape |
-| Webpack-based projects | Keep their webpack build, `CodeUri` and `Handler` |
+| `ignoreBusNamePattern` | Still supported. If the template declares a parameter or a resource with the name of the bus, aws-viz writes `!Ref` to it, as 0.0.x did. If not, it uses the name on the shape and says so ([AVZ231](diagnostics/AVZ231.md)). The `external` property on a shape is the replacement: a name, or `${SharedBus}` for a parameter |
+| `afterAppCompiled` callback | Still called, with the old model shape, for the diagram you pass. `getComponentByName` takes the label or the name in the template |
+| Several diagrams in one workspace | Calls add up, as before: `updateWorkspace` also reads the other diagrams in the lock file. What is only in a diagram you deleted is removed; anything that holds data stops the run |
+| A diagram outside the workspace | Still works from code. The command line reads only diagrams in the project folder |
+| Webpack-based projects | Keep their webpack build, `CodeUri` and `Handler`, also for functions that a colour gives a Python runtime ([AVZ232](diagnostics/AVZ232.md)) |
 | Handler files | Never modified |
 
 ## What breaks
@@ -64,6 +66,10 @@ fail at start-up until you do one of these:**
   an unnamed function ([AVZ202](diagnostics/AVZ202.md)), an arrow between kinds that can't be
   connected ([AVZ301](diagnostics/AVZ301.md)), an event rule with no filter
   ([AVZ305](diagnostics/AVZ305.md)). Each message says what to change.
+- **An API endpoint needs a route.** 0.0.x sent every request to the function when the name of the endpoint
+  was not a route. Now that is an error ([AVZ208](diagnostics/AVZ208.md)): name the endpoint `ANY /{proxy+}`
+  to keep it, or label its arrows with route keys if it is a WebSocket API.
+- **`Diagram.Reader` throws an error for a file that is not a diagram,** with a message that says why.
 - **WebSocket APIs are recognised from the diagram.** A colour mapping is no longer needed; it still
   works as an override.
 - **Node.js 22.13 or later** is needed to run aws-viz.
