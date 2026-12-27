@@ -8,11 +8,12 @@ import { buildModel } from './core/build.js';
 import { Config, normaliseConfig } from './core/config.js';
 import { Diagnostics } from './core/diagnostics.js';
 import { defaultCatalog } from './core/kinds/index.js';
+import { LOCK_FILE_NAME, parseLock, recordedDiagrams } from './core/lock.js';
 import type { AppModel } from './core/model.js';
 import { parseDrawio } from './core/parser/drawio.js';
 import type { Plan } from './core/plan.js';
 import { applyPlan } from './node/apply.js';
-import { planProject, readDiagram, toPosix } from './node/project.js';
+import { diagramPath, isDiagram, planProject, readDiagram, readProjectFile } from './node/project.js';
 
 export type ComponentType = 'Browser' | 'Bucket' | 'EventBus' | 'Function' | 'Queue' | 'ApiEndpoint' | 'Schedule' | 'Table' | 'Topic';
 
@@ -47,12 +48,15 @@ export class Component {
 /** The 0.0.x model: components with inbound and outbound connections. Built from the new model. */
 export class Application {
   private readonly _components = new Map<string, Component>();
+  /** 0.0.x named components by their label. */
+  private readonly _byLabel = new Map<string, Component>();
   readonly isCompiled = true;
   get components(): Component[] {
     return [...this._components.values()];
   }
+  /** Finds a component by its name in the template, or by its label in the diagram. */
   getComponentByName(name: string): Component | undefined {
-    return this._components.get(name);
+    return this._components.get(name) ?? this._byLabel.get(name);
   }
   /** Kept for compatibility: applications are complete when they are created. */
   compile(): void {
@@ -72,6 +76,7 @@ export class Application {
       const c = new Component(name, type, properties);
       byId.set(r.id, c);
       app._components.set(c.name, c);
+      if (!app._byLabel.has(r.label)) app._byLabel.set(r.label, c);
     }
     for (const c of model.connections) {
       const source = byId.get(c.from);
@@ -93,6 +98,9 @@ export class Reader {
     const diagnostics = new Diagnostics();
     const config = normaliseConfig({ readerOptions: this._options });
     const parsed = parseDrawio(readDiagram(filePath), path.basename(filePath), diagnostics);
+    // An empty application would look like an empty diagram.
+    const unreadable = diagnostics.items.filter((d) => d.severity === 'error');
+    if (unreadable.length > 0) throw new Error(unreadable.map((d) => `${d.code} ${d.message}`).join('\n'));
     return Application.fromModel(buildModel({ diagrams: [parsed], config, catalog: defaultCatalog(), diagnostics }));
   }
 }
@@ -124,17 +132,32 @@ export class AWSViz {
     this._config = normaliseConfig(rest);
   }
 
-  /** Plans without writing. The first run on a project without a lock file adopts it and never removes anything. */
+  /**
+   * Plans without writing. The first run on a project without a lock file adopts it and never removes anything.
+   *
+   * Calls for several diagrams add up, as they did in 0.0.x: the other diagrams the project was made from are
+   * planned with this one. The diagram may be outside the workspace; it is only read.
+   */
   public plan(file: string, workspaceRoot: string): Plan {
     const root = fs.realpathSync(workspaceRoot);
-    const relative = toPosix(path.relative(root, fs.realpathSync(file)));
-    const hasLock = fs.existsSync(path.join(root, 'aws-viz.lock.json'));
-    return planProject({ root, diagrams: [relative], config: this._config, noRemove: !hasLock });
+    const relative = diagramPath(root, path.resolve(file));
+    const lock = parseLock(readProjectFile(root, LOCK_FILE_NAME));
+    const others = (lock ? recordedDiagrams(lock) : []).filter((f) => f !== relative && isDiagram(f) && fs.existsSync(path.join(root, f)));
+    const outside = [relative, ...others].filter((f) => f.startsWith('../') || path.isAbsolute(f));
+    const diagramText = Object.fromEntries(outside.map((f) => [f, readDiagram(f === relative ? file : path.join(root, f))]));
+    const hasLock = fs.existsSync(path.join(root, LOCK_FILE_NAME));
+    const result = planProject({ root, diagrams: [relative, ...others], diagramText, config: this._config, noRemove: !hasLock });
+    // Applying a plan checks that its files have not changed, and refuses to look outside the workspace.
+    for (const f of outside) delete result.inputs[f];
+    return result;
   }
 
   private _run(scenario: string, file: string, workspaceRoot: string): Plan {
     const result = this.plan(file, workspaceRoot);
-    this._options.afterAppCompiled?.(scenario, Application.fromModel(result.model));
+    // The callback gets the application in the given file, not what the other diagrams add.
+    const relative = diagramPath(fs.realpathSync(workspaceRoot), path.resolve(file));
+    const here = <T extends { shapes: Array<{ file: string }> }>(items: T[]) => items.filter((x) => x.shapes.some((s) => s.file === relative));
+    this._options.afterAppCompiled?.(scenario, Application.fromModel({ ...result.model, resources: here(result.model.resources), connections: here(result.model.connections) }));
     return result;
   }
 
@@ -147,7 +170,7 @@ export class AWSViz {
     const result = this._run('updateWorkspace', file, workspaceRoot);
     if (result.blocked) {
       const errors = result.changeSet.diagnostics.filter((d) => d.severity === 'error');
-      const lines = [...errors.map((d) => `${d.code} ${d.message}`), ...result.changeSet.conflicts.filter(() => errors.length === 0).map((c) => c.message)];
+      const lines = [...errors.map((d) => `${d.code} ${d.message}${d.shapes[0] ? ` (in ${d.shapes[0].file})` : ''}`), ...result.changeSet.conflicts.filter(() => errors.length === 0).map((c) => c.message)];
       throw new Error(`aws-viz found problems, so nothing was written:\n${lines.join('\n')}`);
     }
     applyPlan(fs.realpathSync(workspaceRoot), result);

@@ -145,7 +145,8 @@ const report: Command = {
     const changeSet = changeSetFromModels(before.model, after.model, catalog, deployed);
 
     // Removing a stateful resource is decided by the approval label, not by the plan's own refusal.
-    const own = (d: Diagnostic) => d.code !== 'AVZ403' && d.code !== 'AVZ404';
+    // Only the diagrams named on the command line are compared, so one that is left out is no problem here.
+    const own = (d: Diagnostic) => d.code !== 'AVZ403' && d.code !== 'AVZ404' && !(d.code === 'AVZ230' && diagramArgs.length > 0);
     const findings = [...after.changeSet.diagnostics.filter(own), ...review({ model: after.model, config, catalog, template: after.template })];
     const findingsBefore = [...before.changeSet.diagnostics.filter(own), ...review({ model: before.model, config: configBefore, catalog, template: before.template })];
     const fresh = splitFindings(findings, findingsBefore).fresh;

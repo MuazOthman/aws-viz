@@ -7,7 +7,7 @@ import type { AppModel } from '../../core/model.js';
 import { extractDrawioFromPng } from '../../core/parser/drawio.js';
 import { formatPatterns, getPattern, listPatterns } from '../../core/patterns/index.js';
 import { pageOrder } from '../../core/render/index.js';
-import { findDiagrams, loadConfig, planProject, ProjectError, resolveInside, toPosix } from '../../node/project.js';
+import { diagramPath, findDiagrams, loadConfig, planProject, ProjectError, resolveInside, toPosix } from '../../node/project.js';
 import { Command, CommandContext, EXIT } from '../command.js';
 
 const patterns: Command = {
@@ -97,7 +97,8 @@ const history: Command = {
       return EXIT.problems;
     }
     const config = loadConfig(ctx.cwd).config;
-    const diagram = toPosix(ctx.args[0] ?? config.diagrams[0] ?? findDiagrams(ctx.cwd)[0] ?? '');
+    const named = ctx.args[0] ?? config.diagrams[0] ?? findDiagrams(ctx.cwd)[0] ?? '';
+    const diagram = named === '' ? '' : diagramPath(ctx.cwd, named);
     if (diagram === '') throw new ProjectError(`No diagram found in ${ctx.cwd}.`, 'Name a .drawio file.');
     // Refuses a path outside the project, and one that would be read as an option.
     resolveInside(ctx.cwd, diagram);
