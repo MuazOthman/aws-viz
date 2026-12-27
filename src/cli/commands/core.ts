@@ -24,8 +24,8 @@ export { exitCodeFor };
 
 const PLAN_FLAGS: Record<string, FlagSpec> = {
   'allow-remove': { type: 'string', multiple: true, value: 'name', doc: 'Allow a stateful resource to be removed or replaced. Repeat for more.' },
-  'accept-diagram': { type: 'string', multiple: true, value: 'path', doc: "Where you and the diagram changed the same value, take the diagram's. '*' for all." },
-  'keep-mine': { type: 'string', multiple: true, value: 'path', doc: "Where you and the diagram changed the same value, keep yours. '*' for all." },
+  'accept-diagram': { type: 'string', multiple: true, value: 'path', doc: "Where you and the diagram changed the same value, take the diagram's. Also confirms that hand edits are left behind when the target changes. '*' for all." },
+  'keep-mine': { type: 'string', multiple: true, value: 'path', doc: "Where you and the diagram changed the same value, keep yours. '*' for all. A path you name is kept even if only the diagram changed it." },
   prune: { type: 'string', multiple: true, value: 'logical-id', doc: 'Delete a resource that is in the template but not in the diagram.' },
   strict: { type: 'boolean', doc: 'Treat warnings as errors.' },
   plugins: { type: 'boolean', doc: 'Load the plugins named in the config. Plugins run code.' },
@@ -222,8 +222,13 @@ function writeLockOnly(ctx: CommandContext, what: string): number {
     return EXIT.problems;
   }
   fs.writeFileSync(path.join(ctx.cwd, LOCK_FILE_NAME), p.writes[LOCK_FILE_NAME] ?? readProjectFile(ctx.cwd, LOCK_FILE_NAME) ?? '');
-  const notes = p.changeSet.diagnostics.filter((d) => d.code === 'AVZ406' || d.code === 'AVZ410');
-  ctx.out(`${what} ${LOCK_FILE_NAME}: ${Object.keys(p.lock.resources).length} resources matched to the diagram. Nothing else was changed.\n`);
+  const notes = p.changeSet.diagnostics.filter((d) => ['AVZ406', 'AVZ410', 'AVZ427'].includes(d.code));
+  // Shapes that create no resource of their own, such as a route, are not in the template by name.
+  const recorded = [...Object.values(p.lock.resources).map((r) => r.generated), ...Object.values(p.lock.stacks ?? {})];
+  const drawn = p.model.resources.filter((r) => !p.catalog.kind(r.kind)?.virtual && r.settings['external'] === undefined);
+  const pending = drawn.filter((r) => !recorded.some((values) => `/Resources/${r.logicalId}/Type` in values));
+  ctx.out(`${what} ${LOCK_FILE_NAME}: ${drawn.length - pending.length} of the ${drawn.length} resources in the diagram ${drawn.length - pending.length === 1 ? 'is' : 'are'} in the template. Nothing else was changed.\n`);
+  if (pending.length > 0) ctx.out(`Not in the template yet: ${pending.map((r) => r.logicalId).join(', ')}.\n`);
   if (notes.length > 0) ctx.out(formatDiagnostics(notes) + '\n');
   ctx.out("Run 'aws-viz plan' to see what aws-viz would now correct.\n");
   return EXIT.ok;

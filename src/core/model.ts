@@ -161,7 +161,12 @@ export interface ValueChange {
   after?: unknown;
   source?: SettingSource;
   note?: string;
+  /** The template it is in, if that is not the main one, or if a whole resource leaves it. */
+  file?: string;
 }
+
+/** A change to a part of the template that belongs to no single shape, such as Globals, a parameter or the HTTP API. */
+export type SharedChange = ValueChange;
 
 export interface Conflict {
   path: string;
@@ -185,6 +190,8 @@ export interface ResourceChange {
   dataLoss: 'none' | 'orphaned' | 'destroyed';
   details: ValueChange[];
   note?: string;
+  /** With 'replace': the resource stays, but what it holds is replaced. */
+  inPlace?: true;
 }
 
 export interface FileChange {
@@ -198,6 +205,8 @@ export interface FileChange {
 
 export interface ChangeSet {
   resources: ResourceChange[];
+  /** Missing when two models are compared, because only a plan has a template. */
+  shared?: SharedChange[];
   permissions: { added: Grant[]; removed: Grant[] };
   files: FileChange[];
   conflicts: Conflict[];

@@ -21,7 +21,7 @@ event types, SDK clients and environment names, so a new arrow updates them with
 
 - The versions in your `package.json` are never changed. Newer defaults are used only for packages that are missing.
 - The runtime of functions is different: if nothing in your project sets one, functions move to the new
-  default the next time you generate. `plan` shows it first. To stay, set it in `aws-viz.config.json`:
+  default the next time you generate. `plan` shows it first, under "Shared settings". To stay, set it in `aws-viz.config.json`:
   `"defaults": { "aws.lambda.function": { "runtime": "nodejs24.x" } }`.
 - In a Terraform project, run `terraform plan` and read it before you apply files from a newer version.
 
@@ -36,6 +36,12 @@ After a bad merge, rebuild it:
 ```bash
 npx @muazothman/aws-viz lock --repair
 ```
+
+It records the values that are in the templates now, those of nested stacks included. Which shape is which
+resource comes from the old lock file, or from both sides of the merge conflict in it, so earlier renames are
+kept. If nothing in the old file can be read, and a shape may be a resource that has another name in the template,
+it stops and asks you to set `logicalId` on the shape ([AVZ427](diagnostics/AVZ427.md)). Edits you made by hand to
+values aws-viz manages count as generated afterwards, so read the next `plan`.
 
 ### How a shape is matched to a resource
 
@@ -76,7 +82,13 @@ holds data is refused until you confirm it by name:
 ```
 
 The plan says whether the data would be kept (the resource has `DeletionPolicy: Retain`, so it is
-orphaned) or destroyed.
+orphaned) or destroyed. A resource that `--prune` names is shown and confirmed the same way, and is refused while
+something still uses it. Changing how a secret's value is generated (`length`, `excludePunctuation`) also needs
+`--allow-remove`, because Secrets Manager then replaces the value the secret holds. What you already deleted from the
+template yourself is not asked about.
+
+Changes that belong to no single shape, such as `Globals`, parameters, outputs and the HTTP API, are listed under
+"Shared settings".
 
 ## Several diagrams
 
@@ -114,6 +126,21 @@ A conflict looks like this, and is resolved either way:
       yours: 300   diagram: 512   before: 256
       --keep-mine /Resources/Worker/Properties/MemorySize   or   --accept-diagram /Resources/Worker/Properties/MemorySize
 ```
+
+`--keep-mine` with a path also keeps a value that only the diagram changed. `--keep-mine '*'` settles conflicts only.
+
+### Moving to another template
+
+When a resource moves into or out of a stack box, your edits to it go along. Comments inside it don't, and the plan
+says so. When a stack box is renamed, its whole template moves to the new file as it is. If an edit refers to
+something the new template does not have, the plan stops ([AVZ426](diagnostics/AVZ426.md)).
+
+### Changing the target
+
+CDK and Terraform projects have no template to merge, so hand edits in `template.yaml` are not carried over. The
+first plan for the new target, and `aws-viz switch cdk`, list each one, and `generate` stops until you confirm
+them with `--accept-diagram` ([AVZ425](diagnostics/AVZ425.md)). Make the same changes in the files of the new project
+that are yours first, above all an authoriser on an API.
 
 ## Applying
 

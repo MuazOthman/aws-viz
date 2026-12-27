@@ -145,6 +145,11 @@ const COMMON = ['logicalId', 'description', 'external', 'tags', 'cost'];
     AVZ410: "Add `aws-sdk` to dependencies and remove it from `externals` in webpack.config.ts, or move the handlers to AWS SDK v3.",
     AVZ411: 'Correct `aws-viz.config.json`. Its schema gives completion in most editors.',
     AVZ412: 'Install the plugin in the project, and pass `--plugins` (plugins run code, so they are off by default). For the GitHub Action, the MCP server and the playground, see [Loading plugins](../extending.md#loading-plugins).',
+    AVZ425: "Targets other than `sam` write their own files and never read the SAM template, so what you added there is not carried over. Make the same changes in the files of the new project that are yours (`lib/app-stack.ts` for CDK, `infra/main.tf` for Terraform), above all those that decide who has access. Then confirm each edit with `--accept-diagram <path>`, or all with `--accept-diagram '*'`. It is asked once.",
+    AVZ426: 'A resource that moves to the template of another stack takes your edits along, but a template can only refer to what is in it. Take the edit out first and add it again, with what it needs, in the new template; or drop all your edits to the resource with `--accept-diagram /Resources/<name>`.',
+    AVZ427: 'Without the old lock file, aws-viz can\'t tell a renamed shape from a new one. Set the property `logicalId` on the shape: to the name in the template if it is the same resource, or to a new name if it is not.',
+    AVZ428: 'Correct `package.json`, then run the command again.',
+    AVZ429: 'Remove what still refers to the resource first. A role that a function uses, for example, is not a leftover.',
     AVZ703: 'This comes from a plugin. Report the message to its author. The service is listed without a price, and is not in the total.',
   };
   const review = new Map(REVIEW_RULES.map((r) => [r.code, r]));

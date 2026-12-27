@@ -34,6 +34,11 @@ const CREATE_ONLY: Record<string, string[]> = {
   'AWS::IAM::Role': ['RoleName', 'Path'],
 };
 
+/** Properties whose change gives the resource, which stays, another value than the one it holds now. */
+const NEW_VALUE: Record<string, string[]> = {
+  'AWS::SecretsManager::Secret': ['GenerateSecretString', 'SecretString'],
+};
+
 /**
  * Writes simple intrinsic functions one way, so that `!Sub ${EnvironmentName}-Shop` and a join that
  * means the same compare equal.
@@ -108,6 +113,8 @@ export interface DataLoss {
   /** Reads on from the name of the resource: 'its KeySchema can't be changed in place'. */
   reason: string;
   retained: boolean;
+  /** The resource itself stays; the value it holds is replaced. No policy keeps it. */
+  inPlace?: true;
 }
 
 /** The resources with data that deploying `after` over `before` would delete, or delete and create again. */
@@ -124,6 +131,10 @@ export function findDataLoss(before: Record<string, TemplateResource>, after: Re
     const changed = now.type === type ? createOnlyChanges(type, properties, now.properties, more) : [];
     if (now.type !== type) out.push({ logicalId, type, op: 'replace', reason: `its type changes from ${type} to ${now.type}`, retained: retained.replace });
     else if (changed.length > 0) out.push({ logicalId, type, op: 'replace', reason: `its ${changed.join(' and ')} can't be changed in place`, retained: retained.replace });
+    else {
+      const renewed = (NEW_VALUE[type] ?? []).filter((p) => stableStringify(canonical(properties[p])) !== stableStringify(canonical(now.properties[p])));
+      if (renewed.length > 0) out.push({ logicalId, type, op: 'replace', reason: `a change to its ${renewed.join(' and ')} gives it a new value`, retained: false, inPlace: true });
+    }
   }
   return out;
 }

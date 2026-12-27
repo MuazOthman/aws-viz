@@ -21,12 +21,16 @@ The first `plan` then lists what aws-viz would now correct. Typical entries:
 - Topic → Queue and Topic → Function arrows get the subscriptions that were missing.
 - An unlabelled Bucket → Function arrow gets `s3:ObjectCreated:*` instead of an empty event list.
 
-Read the plan before you accept it. To keep a value as it is, edit it in the template to what you
-want and pass `--keep-mine <path>`; the path is printed with each conflict.
+Read the plan before you accept it. To keep a value as it is in the template, pass `--keep-mine <path>`, for
+example `--keep-mine /Globals/Function/Runtime`.
+
+Settings of a table that you changed by hand (keys, attributes, indexes, billing, encryption, stream) are kept, as
+0.0.x kept them. If a property on the shape asks for something else, that is a conflict.
 
 Resources that are in the template but not in the diagram (leftovers from earlier renames, or things
 you added) are listed as [AVZ406](diagnostics/AVZ406.md) and left alone. Remove a leftover with
-`--prune <LogicalId>`.
+`--prune <LogicalId>`; one that holds data also needs `--allow-remove <LogicalId>`. One that something still uses,
+such as the role of a function, is not a leftover.
 
 ## Existing handlers and AWS SDK v2
 
@@ -40,7 +44,7 @@ fail at start-up until you do one of these:**
 2. Better: move the handler to AWS SDK v3. `src/generated/<Function>.ts` already exports v3 clients
    and the environment names; import them and replace the v2 calls.
 
-`plan` warns about this ([AVZ410](diagnostics/AVZ410.md)) and names the handlers.
+`plan` warns about this ([AVZ410](diagnostics/AVZ410.md)) and names the handlers, until you have done one of them.
 
 ## What stays the same
 
