@@ -15,7 +15,7 @@ export function createTargetContext(target: TargetDefinition, model: AppModel, c
   return {
     ...base,
     template: clone(sam.template),
-    owners: { ...sam.owners },
+    owners: Object.assign(Object.create(null) as Record<string, string>, sam.owners),
     blueprint: (options = {}) => buildBlueprint(model, config, catalog, diagnostics, target.title, target.name, options.cloudFormation === true),
     runtimeOf: (fn) => runtimeOf(fn, base),
     languageOf: (fn) => languageOf(fn, base),

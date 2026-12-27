@@ -26,6 +26,7 @@ export const CODES: Record<string, { severity: Severity; meaning: string }> = {
   AVZ221: { severity: 'warning', meaning: 'Shapes with the same name are different resources, because of their logicalId' },
   AVZ222: { severity: 'warning', meaning: 'Box would be replaced, with everything in it' },
   AVZ223: { severity: 'error', meaning: 'Logical ID belongs to a deployed resource of another type' },
+  AVZ224: { severity: 'warning', meaning: 'Boxes with one name are different resources, because they were generated under different names' },
   AVZ230: { severity: 'error', meaning: 'A diagram of this project was left out of the run, so what it added would be removed' },
   AVZ231: { severity: 'warning', meaning: 'An existing event bus is used by the name on its shape' },
   AVZ232: { severity: 'warning', meaning: 'A function keeps the code location of an older project, which does not fit its language' },

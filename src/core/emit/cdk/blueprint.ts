@@ -20,7 +20,8 @@ import {
 } from '../../kinds/aws/helpers.js';
 import { s3DetailTypes } from '../../kinds/aws/common.js';
 import { combineFilters, isWebSocket, routeNames, usesScheduler } from '../../kinds/aws/serverless.js';
-import { parseHttpRoute } from '../../labels.js';
+import { routeOf } from '../../labels.js';
+import { BLUEPRINT_KINDS } from '../../targets/writes.js';
 import { AppModel, Connection, Resource } from '../../model.js';
 import { configuredAlarms } from '../../ops/alarms.js';
 import { isPlainObject, shortHash, stableStringify } from '../../util.js';
@@ -276,8 +277,6 @@ export const HTTP_API_ID = 'HttpApiResource';
 /** The diagnostic for anything an output can't express. Never silent. */
 export const UNSUPPORTED_CODE = 'AVZ413';
 
-const SUPPORTED_KINDS = new Set([FUNCTION, TABLE, BUCKET, QUEUE, TOPIC, BUS, SCHEDULE, ENDPOINT, CLIENT]);
-
 /** The arrows of the nine kinds, as `from->to`. */
 const SUPPORTED_ARROWS = new Set([
   `${CLIENT}->${ENDPOINT}`, `${CLIENT}->${BUCKET}`, `${ENDPOINT}->${FUNCTION}`, `${FUNCTION}->${ENDPOINT}`,
@@ -321,7 +320,7 @@ export function buildBlueprint(model: AppModel, config: Config, catalog: Catalog
   const carries = (emit: Record<string, unknown> | undefined) => cloudFormation || (carry !== '' && carry !== 'sam' && emit?.[carry] !== undefined);
   const skippedResources = new Set<string>();
   for (const r of model.resources) {
-    if (SUPPORTED_KINDS.has(r.kind)) continue;
+    if (BLUEPRINT_KINDS.has(r.kind)) continue;
     if (carries(catalog.kind(r.kind)?.emit)) {
       bp.services.push({ resource: r, kind: catalog.kind(r.kind)! });
       continue;
@@ -577,7 +576,7 @@ export function buildBlueprint(model: AppModel, config: Config, catalog: Catalog
     const fn = to.logicalId;
     if (from.kind === ENDPOINT) {
       if (isWebSocket(from)) continue; // Routes are listed with the API.
-      const route = parseHttpRoute(from.label);
+      const route = routeOf(from);
       if (!route) continue;
       if (!bp.httpApi || !httpEndpoints.includes(from)) {
         leftOut(c, 'the endpoint already exists outside this application');

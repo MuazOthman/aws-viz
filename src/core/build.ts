@@ -8,6 +8,7 @@ import { AppModel, Connection, Container, Resource, SettingSource, ShapeRef } fr
 import { cleanString, labelKey, LOGICAL_ID_PATTERN, normaliseLabel, toLogicalId, uniqueName } from './names.js';
 import type { Cell, Page, ParsedDiagram } from './parser/drawio.js';
 import { flattenSettings, validateSettings } from './settings.js';
+import { writesKind } from './targets/writes.js';
 import { compareStrings, isPlainObject, nearest, shortHash, uniq } from './util.js';
 
 export interface BuildInput {
@@ -124,6 +125,10 @@ export function buildModel(input: BuildInput): AppModel {
   /** Whether a box creates something of its own in the template, under its logical ID. */
   const createsResources = (c: Container) => c.kind === 'stack' || catalog.kind(c.kind)?.emitContainer !== undefined;
 
+  /** Whether the target has it in its output. What a box that is left out creates is no reason to stop. */
+  const target = catalog.target(config.target);
+  const isWritten = (c: Container) => writesKind(target, c.kind === 'stack' ? 'stack' : catalog.kind(c.kind)!);
+
   // ---- 1. Recognise every shape -------------------------------------------------------------
   const candidates = new Map<string, Candidate>();
   const cellOwner = new Map<string, string>(); // shapeKey → candidate key
@@ -181,7 +186,7 @@ export function buildModel(input: BuildInput): AppModel {
           const other = explicitBoxes.get(explicitId);
           // A VPC can be drawn on several pages. A stack box is always a stack of its own.
           if (other && (other.kind !== c.kind || c.kind === 'stack' || labelKey(other.label) !== labelKey(c.label))) {
-            diagnostics.add({ code: 'AVZ211', message: `The boxes '${other.label}' and '${c.label}' both have logicalId=${explicitId}.`, hint: 'If one is a copy of the other, remove the property logicalId from the copy.', shapes: [other.shapes[0], ref] });
+            diagnostics.add({ code: 'AVZ211', ...(isWritten(c) ? {} : { severity: 'warning' as const }), message: `The boxes '${other.label}' and '${c.label}' both have logicalId=${explicitId}.`, hint: 'If one is a copy of the other, remove the property logicalId from the copy.', shapes: [other.shapes[0], ref] });
             return;
           }
           explicitBoxes.set(explicitId, other ?? c);
@@ -321,7 +326,7 @@ export function buildModel(input: BuildInput): AppModel {
 
   for (const [id, box] of explicitBoxes) {
     const c = candidates.get(`id|${id}`);
-    if (c) diagnostics.add({ code: 'AVZ211', message: `logicalId '${id}' is set on '${c.label}' and on the box '${box.label}'.`, shapes: [c.cells[0].ref, box.shapes[0]] });
+    if (c) diagnostics.add({ code: 'AVZ211', ...(isWritten(box) ? {} : { severity: 'warning' as const }), message: `logicalId '${id}' is set on '${c.label}' and on the box '${box.label}'.`, shapes: [c.cells[0].ref, box.shapes[0]] });
   }
   // A shape without a logicalId is the resource of the same name that has one.
   for (const c of [...candidates.values()].filter((x) => !x.explicitId).sort((a, b) => compareStrings(a.key, b.key))) {
@@ -410,8 +415,19 @@ export function buildModel(input: BuildInput): AppModel {
       diagnostics.add({ code: 'AVZ205', message: `The name '${wanted}' is already used by the box '${holder.label}', so the box '${c.label}' is called '${c.logicalId}' in the template.`, hint: 'Rename one of the boxes, or set a logicalId property, to choose the name yourself.', shapes: c.shapes });
     }
     if (!boxNames.has(boxKey(c.kind, c.logicalId))) boxNames.set(boxKey(c.kind, c.logicalId), c);
+    // One of several boxes that were drawn for one VPC, and the only one with a new label.
+    const joined = isWritten(c) ? lockBoxes.find((old) => old.kind === c.kind && old.logicalId !== c.logicalId && sameShape(c)(old)) : undefined;
+    const other = joined && boxNames.get(boxKey(c.kind, joined.logicalId));
+    if (joined && other) {
+      diagnostics.add({
+        code: 'AVZ220',
+        message: `'${c.label}' and '${other.label}' were generated as one ${catalog.kind(c.kind)?.title ?? c.kind}, '${joined.logicalId}'. Their names differ, so '${c.label}' is now a new one, '${c.logicalId}', and what is in it moves there.`,
+        hint: 'If they are the same, give all its boxes the same label.',
+        shapes: [...c.shapes, ...other.shapes],
+      });
+    }
   }
-  mergeSameBoxes(containerRaw, catalog, diagnostics);
+  mergeSameBoxes(containerRaw, boxesWithId, catalog, isWritten, diagnostics);
 
   // ---- 3. Match candidates to the lock file -------------------------------------------------
   const lockResources = lock?.resources ?? {};
@@ -956,36 +972,62 @@ export function buildModel(input: BuildInput): AppModel {
   return model;
 }
 
-/** Boxes of one kind with one name are one resource in the template, such as a VPC drawn on two pages: their settings must agree. */
-function mergeSameBoxes(written: Map<Container, Record<string, string>>, catalog: Catalog, diagnostics: Diagnostics): void {
-  const groups = new Map<string, Container[]>();
-  const where = (c: Container) => shapeKey(c.shapes[0].file, c.shapes[0].pageId, c.shapes[0].cellId);
-  for (const c of [...written.keys()].sort((a, b) => compareStrings(where(a), where(b)))) {
-    const key = `${c.kind}|${c.logicalId}`;
-    (groups.get(key) ?? groups.set(key, []).get(key)!).push(c);
+/**
+ * Boxes of one kind with one name are one resource in the template, such as a VPC drawn on two pages: their settings
+ * must agree. Two that were generated under other names and now have one stay two, because joining them would delete one.
+ */
+function mergeSameBoxes(written: Map<Container, Record<string, string>>, withId: Set<Container>, catalog: Catalog, isWritten: (c: Container) => boolean, diagnostics: Diagnostics): void {
+  interface Group {
+    kind: KindDefinition;
+    boxes: Container[];
+    values: Map<string, { value: string; box: Container }>;
   }
-  for (const boxes of groups.values()) {
-    const kind = catalog.kind(boxes[0].kind)!;
+  const groups = new Map<string, Group>();
+  const where = (c: Container) => shapeKey(c.shapes[0].file, c.shapes[0].pageId, c.shapes[0].cellId);
+  /** Takes over a setting of another box with the same name. False if the two differ. */
+  const agree = (group: Group, key: string, value: string, box: Container): boolean => {
+    const first = group.values.get(key);
+    if (!first) group.values.set(key, { value, box });
+    if (!first || first.value === value) return true;
+    const title = group.kind.title;
+    diagnostics.add({
+      code: 'AVZ204',
+      ...(isWritten(box) ? {} : { severity: 'warning' as const }),
+      message: `The ${title} '${box.label || box.logicalId}' has ${key}=${first.value} on one box and ${key}=${value} on another.`,
+      hint: `Boxes with the same name are the same ${title}, so their settings must agree. If they are different ones, give them different names.`,
+      shapes: [...first.box.shapes, ...box.shapes],
+    });
+    return false;
+  };
+  for (const c of [...written.keys()].sort((a, b) => compareStrings(where(a), where(b)))) {
+    const kind = catalog.kind(c.kind)!;
     // A box that creates nothing, such as a subnet group, is only a place.
-    if (boxes.length < 2 || !kind.emitContainer) continue;
-    const values = new Map<string, { value: string; box: Container }>();
-    for (const box of boxes) {
-      for (const [k, value] of Object.entries(written.get(box)!)) {
-        const first = values.get(k);
-        if (!first) values.set(k, { value, box });
-        else if (first.value !== value) {
-          diagnostics.add({
-            code: 'AVZ204',
-            message: `The ${kind.title} '${box.label || box.logicalId}' has ${k}=${first.value} on one box and ${k}=${value} on another.`,
-            hint: `Boxes with the same name are the same ${kind.title}, so their settings must agree. If they are different ones, give them different names.`,
-            shapes: [...first.box.shapes, ...box.shapes],
-          });
-        }
-      }
-    }
+    if (!kind.emitContainer) continue;
+    const key = `${c.kind}|${c.logicalId}`;
+    const group = groups.get(key) ?? groups.set(key, { kind, boxes: [], values: new Map() }).get(key)!;
+    group.boxes.push(c);
+    for (const [k, value] of Object.entries(written.get(c)!)) agree(group, k, value, c);
+  }
+  for (const { kind, boxes, values } of groups.values()) {
+    if (boxes.length < 2) continue;
     // A setting written on one of the boxes holds for all, as it does for shapes.
     const settings = validateSettings(kind.settings, Object.fromEntries([...values].map(([k, v]) => [k, v.value]))).values;
     for (const box of boxes) Object.assign(box.settings, settings);
+  }
+  const list = [...groups.values()];
+  for (const [i, b] of list.entries()) {
+    const a = list.slice(0, i).find((x) => x.kind === b.kind && labelKey(x.boxes[0].label) === labelKey(b.boxes[0].label));
+    // Someone who gives each a logicalId of its own means two.
+    if (!a || !isWritten(b.boxes[0]) || [...a.boxes, ...b.boxes].every((c) => withId.has(c))) continue;
+    const both = { ...a, values: new Map(a.values) };
+    if (![...b.values].map(([k, v]) => agree(both, k, v.value, v.box)).every(Boolean)) continue;
+    const [first, second] = [a.boxes[0], b.boxes[0]];
+    diagnostics.add({
+      code: 'AVZ224',
+      message: `Two boxes are called '${second.label || second.logicalId}', but they are two ${b.kind.title}s in the template, '${first.logicalId}' and '${second.logicalId}', and stay two.`,
+      hint: `If they are different ones, give them different names. If they are the same, set logicalId=${first.logicalId} on both: what is in '${second.logicalId}' then moves there, and '${second.logicalId}' is deleted.`,
+      shapes: [...first.shapes, ...second.shapes],
+    });
   }
 }
 

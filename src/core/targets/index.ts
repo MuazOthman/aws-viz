@@ -40,6 +40,7 @@ export const cdk = defineTarget({
   name: 'cdk',
   title: 'AWS CDK (TypeScript)',
   npm: true,
+  partial: true,
   deploy: 'npx cdk deploy',
   emit(ctx) {
     const httpApi = ctx.httpApi ?? httpApiStyle(ctx.read(CDK_GENERATED_STACK), ctx.read(ctx.config.template));
@@ -50,6 +51,7 @@ export const cdk = defineTarget({
 export const terraform = defineTarget({
   name: 'terraform',
   title: 'Terraform',
+  partial: true,
   deploy: 'bash infra/build.sh && terraform -chdir=infra apply',
   emit: (ctx) => emitTerraform(ctx.model, ctx.config, ctx.catalog, ctx.diagnostics),
 });

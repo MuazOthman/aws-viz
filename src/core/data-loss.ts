@@ -95,7 +95,7 @@ export function resourcesWithData(template: unknown, catalog: Catalog): Record<s
   const types = new Set([...STATEFUL_TYPES, ...catalog.kinds.filter((k) => k.stateful).flatMap((k) => k.cfnTypes ?? [])]);
   // The logs of a function or a service go with it, and those can be removed without confirmation.
   types.delete('AWS::Logs::LogGroup');
-  const out: Record<string, TemplateResource> = {};
+  const out = Object.create(null) as Record<string, TemplateResource>;
   for (const [id, r] of Object.entries(resources)) {
     if (!isPlainObject(r) || typeof r['Type'] !== 'string' || !types.has(r['Type'])) continue;
     const properties = isPlainObject(r['Properties']) ? r['Properties'] : {};

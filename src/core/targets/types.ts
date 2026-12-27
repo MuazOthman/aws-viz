@@ -69,6 +69,11 @@ export interface TargetDefinition {
    * it. A blueprint has only the common values, so without this such values are an error (AVZ214).
    */
   environments?: boolean;
+  /**
+   * The output is made from a plain `blueprint()`: services without an `emit` entry for this target, and boxes such
+   * as a VPC, are left out of it (and reported as AVZ413). A plan then never stops because of what would happen to them.
+   */
+  partial?: boolean;
   /** Only for SAM: the template on disk is merged with the wanted one, keeping hand edits. */
   mergesTemplate?: boolean;
   /** The command that deploys the project, shown by `aws-viz deploy`, which itself runs SAM only. */

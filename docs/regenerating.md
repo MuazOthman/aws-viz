@@ -39,8 +39,10 @@ npx @muazothman/aws-viz lock --repair
 
 It records the values that are in the templates now, those of nested stacks included. Which shape is which
 resource comes from the old lock file, or from both sides of the merge conflict in it, so earlier renames are
-kept. If nothing in the old file can be read, and a shape may be a resource that has another name in the template,
-it stops and asks you to set `logicalId` on the shape ([AVZ427](diagnostics/AVZ427.md)). Edits you made by hand to
+kept. If the old file is missing or nothing in it can be read, and a shape or box may be something that has another name
+in the template, it stops and asks you to set `logicalId` on it ([AVZ427](diagnostics/AVZ427.md)). With a missing file it
+stops only for what can hold data or is a VPC or a stack; the rest is a warning. `adopt` and `generate` without a lock file
+give the same message as a warning, so read it before you deploy. Edits you made by hand to
 values aws-viz manages count as generated afterwards, so read the next `plan`.
 
 ### How a shape is matched to a resource

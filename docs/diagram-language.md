@@ -98,7 +98,10 @@ endpoint whose arrows are labelled with route keys (`$connect`, `$disconnect`, `
 WebSocket API. An arrow from a function to a WebSocket API lets the function send messages to
 connected clients.
 
-An endpoint with neither a route as its name nor a route key on an arrow is an error
+The route can also be the label of the arrow: an endpoint `Orders API` with an arrow `GET /items` to a function is that
+HTTP route. An endpoint is one route, so draw one for each, and draw each route once.
+
+An endpoint with neither a route nor a route key, in its name or on an arrow, is an error
 ([AVZ208](diagnostics/AVZ208.md)), so a mistyped route such as `GET items` is not taken for something else.
 To send every request to one function, name the endpoint `ANY /{proxy+}`. For a WebSocket API with one
 route, label its arrow `$default`.
@@ -114,6 +117,10 @@ route, label its arrow `$default`.
 
 A VPC or stack box keeps its name in the template when you change its label, as shapes do. Set `logicalId` on it to
 choose the name.
+
+VPC boxes with one name are one VPC, and their settings must agree ([AVZ204](diagnostics/AVZ204.md)). Two that were
+generated under different names and only later got the same one stay two, because joining them would delete one. aws-viz
+says so ([AVZ224](diagnostics/AVZ224.md)); the same `logicalId` on both joins them.
 
 A shape belongs to its draw.io parent. If it is only drawn on top of a container, aws-viz warns
 ([AVZ206](diagnostics/AVZ206.md)) and offers a fix, instead of guessing.
@@ -136,7 +143,7 @@ Values that differ by environment live in the config, not in copies of the diagr
 
 aws-viz writes one template. Each value that differs becomes a lookup keyed by the `EnvironmentName`
 parameter, so the same template deploys to every environment. Environments can change single values
-such as memory, timeout and capacity; they cannot add or remove resources.
+such as memory, timeout, capacity and the value of a tag; they cannot add or remove resources or tags.
 
 Under `resources`, a name is a logical ID or, if there is none, a label. With `"env": { "URL": "..." }` only that
 variable changes. A function's memory, timeout and runtime can differ even if the shape does not set them; any other

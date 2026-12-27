@@ -149,6 +149,7 @@ What `ctx` offers, besides the model:
 | `ctx.template` | The finished SAM template as data |
 | `ctx.artifactOf(fn)` | Where a function's code is and how it is packaged, in any language |
 | `environments: true` on the target | Saying that you write the lookups and `Mappings` of `ctx.template`. Without it, values that differ by environment are an error |
+| `partial: true` on the target | Saying that your output has only what a plain `ctx.blueprint()` has: other services and VPC boxes are left out. A plan then does not stop because of what would happen to them |
 | `httpApi` in the result, and `ctx.httpApi` | Remembering in the lock file whether the HTTP API is written as routes or as an OpenAPI document. Changing it gives a deployed API a new address |
 | `ctx.unsupported(message, on)` | Reporting what the target leaves out |
 

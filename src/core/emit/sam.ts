@@ -94,6 +94,8 @@ export function emitSam(model: AppModel, config: Config, catalog: Catalog, diagn
 function reportCycles(t: TemplateBuilder, model: AppModel, diagnostics: Diagnostics): void {
   const byId = new Map(model.resources.map((r) => [r.id, r]));
   for (const loop of findCycles(dependencyGraph(t.template['Resources'] as Record<string, Record<string, unknown>>))) {
+    // Two resources under one name look like a loop, and are reported already.
+    if (loop.some((name) => t.clashes.some(([clash]) => clash === name))) continue;
     const owners = loop.map((name) => byId.get(t.owners[name]));
     const steps = loop.map((name, i) => (owners[i] ? `'${owners[i].label}'` : name)).filter((x, i, all) => x !== all[i - 1]);
     const inside = new Set(owners.map((r) => r?.id));

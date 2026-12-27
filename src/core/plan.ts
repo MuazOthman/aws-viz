@@ -8,7 +8,8 @@ import { Diagnostics, warningsAsErrors } from './diagnostics.js';
 import { emitHandlers, projectFiles } from './emit/handlers.js';
 import { emitSam } from './emit/sam.js';
 import { createTargetContext } from './targets/context.js';
-import { splitStacks } from './emit/stacks.js';
+import { writesKind } from './targets/writes.js';
+import { splitStacks, stackOf } from './emit/stacks.js';
 import { applyEnvironments, configFor } from './environments.js';
 import { findHandEdits, HandEdit, readOldTemplate, touchesAccess } from './hand-edits.js';
 import { withBuiltInOutputs } from './kinds/index.js';
@@ -16,7 +17,7 @@ import type { Catalog } from './kinds/registry.js';
 import { FUNCTION, languageOf } from './kinds/aws/helpers.js';
 import { allGenerated, emptyLock, identities, LOCK_FILE_NAME, LockContainer, LockFile, parseLock, salvageLock, serialiseLock } from './lock.js';
 import { flattenTemplate, isSetList, keyedBy, mergeTemplate, policiesIn } from './merge.js';
-import { AppModel, ChangeSet, Container, FileChange, Grant, ResourceChange, SharedChange, ValueChange } from './model.js';
+import { AppModel, ChangeSet, Container, FileChange, Grant, ResourceChange, ShapeRef, SharedChange, ValueChange } from './model.js';
 import { covers, hasComments, MovedResource, moveResource, namesIn, referencesOf } from './moves.js';
 import { parseDrawio, ParsedDiagram } from './parser/drawio.js';
 import { clone, deepEqual, getAt, isPlainObject, normalisePath, pathOf, pointerOf, setAt, sha256, shortenPair, stableStringify, uniq } from './util.js';
@@ -45,6 +46,8 @@ export interface PlanInput {
    * and change nothing else. Used by `aws-viz adopt` and `aws-viz lock --repair`.
    */
   adoptOnly?: boolean;
+  /** With `adoptOnly`: the project had a lock file, also if it is gone. A shape that may be a renamed resource with data is then an error. */
+  repair?: boolean;
 }
 
 export interface Plan {
@@ -223,23 +226,29 @@ function memo<T>(make: (key: string) => T): (key: string) => T {
   };
 }
 
-/** Logical ID → type, for every resource in a template that is there already, and in the nested stacks beside it. */
-function existingTypes(template: unknown, file: string, read: (path: string) => string | undefined): Record<string, string> {
-  const out: Record<string, string> = {};
-  const collect = (value: unknown, nested: boolean) => {
-    const resources = getAt(value, ['Resources']);
-    if (!isPlainObject(resources)) return;
-    for (const [id, body] of Object.entries(resources)) {
-      if (!isPlainObject(body) || typeof body['Type'] !== 'string') continue;
-      out[id] ??= body['Type'];
-      const location = getAt(body, ['Properties', 'Location']);
-      if (nested || body['Type'] !== 'AWS::Serverless::Application' || typeof location !== 'string' || !/^\.\/[^/\\]+$/.test(location)) continue;
-      const text = read(`${file.slice(0, file.lastIndexOf('/') + 1)}${location.slice(2)}`);
-      const child = text === undefined ? undefined : readYaml(text);
-      if (child && child.errors.length === 0) collect(child.value, true);
+/** File → content, for a template that is there already and the nested stacks beside it that it uses. */
+function templatesOnDisk(template: unknown, file: string, read: (path: string) => string | undefined): Record<string, unknown> {
+  const out: Record<string, unknown> = { [file]: template };
+  for (const body of Object.values((getAt(template, ['Resources']) ?? {}) as Record<string, unknown>)) {
+    const location = getAt(body, ['Properties', 'Location']);
+    if (getAt(body, ['Type']) !== 'AWS::Serverless::Application' || typeof location !== 'string' || !/^\.\/[^/\\]+$/.test(location)) continue;
+    const path = `${file.slice(0, file.lastIndexOf('/') + 1)}${location.slice(2)}`;
+    const text = path in out ? undefined : read(path);
+    const child = text === undefined ? undefined : readYaml(text);
+    if (child && child.errors.length === 0) out[path] = child.value;
+  }
+  return out;
+}
+
+/** Logical ID → type, for every resource in these templates. */
+function typesIn(templates: unknown[]): Record<string, string> {
+  const out = Object.create(null) as Record<string, string>;
+  for (const template of templates) {
+    for (const [id, body] of Object.entries((getAt(template, ['Resources']) ?? {}) as Record<string, unknown>)) {
+      const type = getAt(body, ['Type']);
+      if (typeof type === 'string') out[id] ??= type;
     }
-  };
-  collect(template, false);
+  }
   return out;
 }
 
@@ -300,7 +309,9 @@ function boxChanges(before: LockContainer[], drawn: Container[], catalog: Catalo
       }
       continue;
     }
-    const note = `its logical ID changes from ${id} to ${boxId(now)}, so CloudFormation creates a new ${title} and everything in it, and deletes the old one`;
+    const note = oldKeys.has(key(now))
+      ? `the box is now ${boxId(now)}, which exists already, so what is in it moves there, and ${id} is deleted`
+      : `its logical ID changes from ${id} to ${boxId(now)}, so CloudFormation creates a new ${title} and everything in it, and deletes the old one`;
     change('replace', now.id, id, now.label, old.kind, note);
     diagnostics.add({
       code: 'AVZ222',
@@ -352,6 +363,7 @@ export function plan(input: PlanInput): Plan {
     config.handlers = { ...config.handlers, language: 'typescript' };
   }
   const target = catalog.target(config.target)!;
+  const isWritten = (kind: string) => (kind === 'stack' ? writesKind(target, kind) : !catalog.kind(kind) || writesKind(target, catalog.kind(kind)!));
 
   const parsed: ParsedDiagram[] = input.diagrams.map((d) => parseDrawio(d.text, d.file, diagnostics));
   // Only SAM has a template that people edit. For other targets, what is there now is what was generated last time.
@@ -373,10 +385,11 @@ export function plan(input: PlanInput): Plan {
   const inTemplateFiles = (name: string) => [currentValue, ...oldStackFiles.map((f) => stackTemplate(f).value)].some((v) => getAt(v, ['Resources', name]) !== undefined);
   const beforeRepair = salvaged.length > 0 ? identities(salvaged, (name) => inTemplateFiles(name)) : undefined;
   const identified = lock ?? beforeRepair;
+  const onDisk = lock ? {} : templatesOnDisk(currentValue, config.template, read);
   /** What both the lock file and the template tell about the names in use. */
   const known = {
     // Without a lock file, the names in the template are the ones to keep.
-    ...(identified ? { lock: identified } : { existing: existingTypes(currentValue, config.template, read) }),
+    ...(identified ? { lock: identified } : { existing: typesIn(Object.values(onDisk)) }),
     ...(config.legacy.ignoreBusNamePattern && merges ? { declared: declaredNames(currentValue, identified) } : {}),
   };
   const model = buildModel({ diagrams: parsed, config, catalog, diagnostics, ...known });
@@ -513,6 +526,10 @@ export function plan(input: PlanInput): Plan {
   const allowed = (label: string, logicalId: string) => allow.has('*') || allow.has(label.toLowerCase()) || allow.has(logicalId.toLowerCase());
   const resources: ResourceChange[] = [];
   const lockResources = lock?.resources ?? {};
+  // After a run with SAM, a stack made from the template may still have it.
+  const wroteTemplate = lock?.project.target !== undefined ? catalog.target(lock.project.target)?.mergesTemplate === true : templateText !== undefined;
+  /** What neither the last run nor this one writes: what happens to it in the template that is worked out here deletes nothing. */
+  const leftOut = (kind: string) => !wroteTemplate && !isWritten(kind);
   const modelIds = new Set(model.resources.map((r) => r.id));
   const removedLock = Object.entries(lockResources).filter(
     // After a merge of two branches that drew the same resource there are two entries for it. One is enough.
@@ -528,7 +545,7 @@ export function plan(input: PlanInput): Plan {
 
   for (const [id, old] of removedLock.sort(([a], [b]) => (a < b ? -1 : 1))) {
     const kind = catalog.kind(old.kind);
-    const stateful = kind?.stateful ?? true;
+    const stateful = (kind?.stateful ?? true) && !leftOut(old.kind);
     const replacement = model.resources.find((r) => r.logicalId === old.logicalId && r.match === 'new');
     const typePointer = `/Resources/${old.logicalId}/Type`;
     const policyPointer = `/Resources/${old.logicalId}/DeletionPolicy`;
@@ -579,7 +596,7 @@ export function plan(input: PlanInput): Plan {
     resources.push(change);
   }
   const drawnBoxes = model.containers.filter((c) => boxId(c) !== undefined && boxId(c)! in split.location);
-  if (lock) resources.push(...boxChanges(recordedBoxes(lock, catalog), drawnBoxes, catalog, diagnostics, allowed));
+  if (lock) resources.push(...boxChanges(recordedBoxes(lock, catalog).filter((c) => isWritten(c.kind)), drawnBoxes.filter((c) => isWritten(c.kind)), catalog, diagnostics, allowed));
   const pruned: string[] = [];
   for (const name of merges ? uniq(input.prune ?? []) : []) {
     const node = currentResource(name);
@@ -664,7 +681,7 @@ export function plan(input: PlanInput): Plan {
     }
     return out;
   };
-  const previousLocation: Record<string, string> = {};
+  const previousLocation = Object.create(null) as Record<string, string>;
   for (const pointer of Object.keys(base)) if (pathOf(pointer)[0] === 'Resources') previousLocation[pathOf(pointer)[1]] = config.template;
   for (const [file, values] of Object.entries(lock?.stacks ?? {})) {
     // Without its template on disk, the stack was only ever drawn: a target without nested stacks wrote the lock file.
@@ -844,22 +861,56 @@ export function plan(input: PlanInput): Plan {
       hint: 'Remove what uses it first, or leave it where it is.',
     });
   }
-  if (input.adoptOnly && salvaged.length === 0) {
+  if (adopted && merges) {
     // Without an old lock file, nothing says that a renamed shape is the resource with the old name.
-    const files: Array<[string, unknown, unknown]> = [[config.template, currentValue, sam.template], ...Object.keys(split.children).map((f): [string, unknown, unknown] => [f, stackTemplate(f).value, split.children[f]])];
-    const inFiles = new Set(files.flatMap(([, value]) => Object.keys((getAt(value, ['Resources']) ?? {}) as Record<string, unknown>)));
-    const left = files.flatMap(([, value, wanted]) => notDrawn(value, wanted).map((name) => ({ name, type: getAt(value, ['Resources', name, 'Type']) })));
-    for (const r of model.resources) {
-      const type = files.map(([, , wanted]) => getAt(wanted, ['Resources', r.logicalId, 'Type'])).find((t) => t !== undefined);
-      const decided = r.shapes.some((s) => parsed.some((d) => d.file === s.file && d.pages.some((p) => p.id === s.pageId && p.cells.some((c) => c.id === s.cellId && c.properties['logicalId'] !== undefined))));
-      const candidates = type === undefined || inFiles.has(r.logicalId) || decided ? [] : left.filter((x) => x.type === type).map((x) => x.name);
-      if (candidates.length === 0) continue;
+    const files: Record<string, { now: unknown; wanted: unknown }> = {};
+    for (const f of uniq([...Object.keys(onDisk), ...Object.keys(split.children)])) files[f] = { now: onDisk[f] ?? (f === config.template ? undefined : stackTemplate(f).value), wanted: f === config.template ? sam.template : split.children[f] };
+    const inFiles = typesIn(Object.values(files).map((f) => f.now));
+    const wantedTypes = typesIn(Object.values(files).map((f) => f.wanted));
+    const left = Object.entries(files).flatMap(([file, { now }]) =>
+      Object.entries(typesIn([now])).filter(([name]) => !(name in wantedTypes) && !shownOnly.some((e) => e.pointer === pointerOf(['Resources', name]))).map(([name, type]) => ({ name, type, file })),
+    );
+    const decided = (shapes: ShapeRef[]) => shapes.some((s) => parsed.some((d) => d.file === s.file && d.pages.some((p) => p.id === s.pageId && p.cells.some((c) => c.id === s.cellId && c.properties['logicalId'] !== undefined))));
+    const ask = (label: string, id: string, candidates: string[], shapes: ShapeRef[], risky: boolean, would: string) =>
       diagnostics.add({
         code: 'AVZ427',
         // Repairing would lose the match for good. A project from 0.0.x never had one.
-        severity: lockText === undefined ? 'warning' : 'error',
-        message: `'${r.label}' is not in the template as '${r.logicalId}', and ${candidates.map((c) => `'${c}'`).join(', ')} of the same type ${candidates.length === 1 ? 'has' : 'have'} no shape. If the shape was renamed, generating would create a second, empty resource.`,
-        hint: `Set the property logicalId on the shape: to ${candidates.join(' or ')} if that is the same resource, or to ${r.logicalId} if it is a new one.`,
+        severity: input.adoptOnly && (lockText !== undefined || (input.repair && risky)) ? 'error' : 'warning',
+        message: `'${label}' is not in the template as '${id}', and ${candidates.map((c) => `'${c}'`).join(', ')} of the same type ${candidates.length === 1 ? 'has' : 'have'} no shape. If the shape was renamed, generating would create ${would}.`,
+        hint: `Set the property logicalId on the shape: to ${candidates.join(' or ')} if that is the same resource, or to ${id} if it is a new one.`,
+        shapes,
+      });
+    // Lock files from before boxes were recorded know the shapes, but not the boxes.
+    const asked = new Set<string>();
+    if (salvaged.every((l) => l.containers === undefined)) {
+      for (const c of drawnBoxes) {
+        const id = boxId(c)!;
+        const candidates = id in inFiles || decided(c.shapes) ? [] : left.filter((x) => x.type === wantedTypes[id]).map((x) => x.name);
+        if (candidates.length === 0 || asked.has(`${c.kind}|${id}`)) continue;
+        asked.add(`${c.kind}|${id}`);
+        asked.add(c.id);
+        ask(c.label, id, candidates, c.shapes, true, c.kind === 'stack' ? 'a second stack, with new and empty copies of what is in it' : `a second ${catalog.kind(c.kind)?.title ?? c.kind}`);
+      }
+    }
+    for (const r of salvaged.length === 0 ? model.resources : []) {
+      const stateful = catalog.kind(r.kind)?.stateful === true;
+      const type = wantedTypes[r.logicalId];
+      // On a normal run only what could hold data: a new function is a new function.
+      if (type === undefined || (!input.adoptOnly && !stateful)) continue;
+      if (!(r.logicalId in inFiles)) {
+        const candidates = decided(r.shapes) ? [] : left.filter((x) => x.type === type).map((x) => x.name);
+        if (candidates.length > 0) ask(r.label, r.logicalId, candidates, r.shapes, stateful, stateful ? 'a second, empty resource' : 'a second resource');
+        continue;
+      }
+      const box = stackOf(r, model);
+      const has = (file: string) => getAt(files[file]?.now, ['Resources', r.logicalId]) !== undefined;
+      if (!stateful || has(split.location[r.logicalId]) || (box && asked.has(box.id))) continue;
+      const was = Object.keys(files).find(has)!;
+      diagnostics.add({
+        code: 'AVZ427',
+        severity: 'warning',
+        message: `'${r.label}' is '${r.logicalId}' in ${was}, but the diagram puts it in ${split.location[r.logicalId]}. Generating would create a second, empty resource there.`,
+        hint: 'Draw it in the same stack box as before, with the same name on the box. If you did move it, move its data yourself.',
         shapes: r.shapes,
       });
     }
@@ -882,7 +933,7 @@ export function plan(input: PlanInput): Plan {
   for (const r of model.resources) {
     const was = previousLocation[r.logicalId];
     const now = split.location[r.logicalId];
-    if (!was || !now || was === now || !catalog.kind(r.kind)?.stateful || allowed(r.label, r.logicalId)) continue;
+    if (!was || !now || was === now || !catalog.kind(r.kind)?.stateful || allowed(r.label, r.logicalId) || leftOut(r.kind)) continue;
     diagnostics.add({
       code: 'AVZ404',
       message: target.stacks
@@ -894,23 +945,23 @@ export function plan(input: PlanInput): Plan {
   }
 
   // ---- data lost by a change inside a resource that stays in the diagram -----------------------------
-  const inTemplates = (texts: Array<[string, string | undefined]>) => Object.assign({}, ...texts.map(([, text]) => resourcesWithData(text === undefined ? {} : readYaml(text).value, catalog))) as ReturnType<typeof resourcesWithData>;
+  const inTemplates = (texts: Array<[string, string | undefined]>) => Object.assign(Object.create(null), ...texts.map(([, text]) => resourcesWithData(text === undefined ? {} : readYaml(text).value, catalog))) as ReturnType<typeof resourcesWithData>;
   const recordedStacks = Object.entries(lock?.stacks ?? {});
   const removedNames = new Set(removedLock.map(([, old]) => old.logicalId));
   if (!input.adoptOnly && !templateBroken) {
-    const recorded = Object.assign({}, ...[base, ...recordedStacks.map(([, values]) => values)].map((values) => resourcesWithData(unflatten(values), catalog))) as ReturnType<typeof resourcesWithData>;
+    const recorded = Object.assign(Object.create(null), ...[base, ...recordedStacks.map(([, values]) => values)].map((values) => resourcesWithData(unflatten(values), catalog))) as ReturnType<typeof resourcesWithData>;
     // Where templates are edited, what counts is what is in the files now and what this run would write.
     const files = [...new Set([...recordedStacks.map(([f]) => f), ...Object.keys(split.children)])];
-    const onDisk = merges ? inTemplates([[config.template, templateText], ...files.map((f): [string, string | undefined] => [f, stackFiles[f]?.text ?? read(f)])]) : {};
+    const dataOnDisk = merges ? inTemplates([[config.template, templateText], ...files.map((f): [string, string | undefined] => [f, stackFiles[f]?.text ?? read(f)])]) : inTemplates([]);
     const next = merges
       ? inTemplates([[config.template, newTemplate], ...files.map((f): [string, string | undefined] => [f, stackFiles[f] ? stackFiles[f].next : input.noRemove ? read(f) : undefined])])
       : withData;
     // One that you already deleted from its template is not lost by this run.
     const deletedByHand = (id: string) => {
       const file = previousLocation[id];
-      return merges && onDisk[id] === undefined && file !== undefined && (file === config.template ? templateText : stackTemplate(file).text) !== undefined;
+      return merges && dataOnDisk[id] === undefined && file !== undefined && (file === config.template ? templateText : stackTemplate(file).text) !== undefined;
     };
-    const now = Object.fromEntries(Object.entries(recorded).filter(([id]) => !deletedByHand(id)).map(([id, r]) => [id, onDisk[id] ?? r]));
+    const now = Object.fromEntries(Object.entries(recorded).filter(([id]) => !deletedByHand(id)).map(([id, r]) => [id, dataOnDisk[id] ?? r]));
     /** The shape a resource came from. For one that is gone from a nested stack, the lock file has only the names. */
     const ownerName = (name: string) =>
       Object.values(lockResources).find((r) => `/Resources/${name}/Type` in r.generated)?.logicalId ??
@@ -920,6 +971,8 @@ export function plan(input: PlanInput): Plan {
       const owner = model.resources.find((r) => (ownerId !== undefined ? r.id === ownerId : r.logicalId === ownerName(loss.logicalId)));
       // The removal of a whole shape, and a move to another stack, are asked about above.
       if (removedNames.has(loss.logicalId) || removedNames.has(ownerName(loss.logicalId) ?? '') || pruned.includes(loss.logicalId)) continue;
+      const from = owner?.kind ?? Object.values(lockResources).find((r) => r.logicalId === ownerName(loss.logicalId))?.kind;
+      if (from !== undefined && leftOut(from)) continue;
       const [was, is] = [previousLocation[loss.logicalId], split.location[loss.logicalId]];
       if (was && is && was !== is) continue;
       const own = owner?.logicalId === loss.logicalId ? owner : undefined;
@@ -1240,7 +1293,8 @@ export function plan(input: PlanInput): Plan {
       generated: {},
     };
   }
-  for (const c of drawnBoxes) {
+  // A nested stack that this target does not write keeps its name for when another one does.
+  for (const c of model.containers.filter((x) => drawnBoxes.includes(x) || (x.kind === 'stack' && !target.stacks && x.stackId !== undefined))) {
     (newLock.containers ??= {})[c.id] = {
       kind: c.kind,
       label: c.label,
@@ -1309,7 +1363,7 @@ export function plan(input: PlanInput): Plan {
   };
   const deployed: Deployed = {
     ...(target.stacks ? { stacks: split.stack } : {}),
-    data: Object.fromEntries(Object.entries(withData).map(([id, r]) => [id, { ...r, owner: sam.owners[id] ?? '' }])),
+    data: Object.fromEntries(Object.entries(withData).filter(([id]) => isWritten(model.resources.find((r) => r.id === sam.owners[id])?.kind ?? '')).map(([id, r]) => [id, { ...r, owner: sam.owners[id] ?? '' }])),
     template: whole,
     owners: sam.owners,
   };

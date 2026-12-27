@@ -115,7 +115,7 @@ class Writer {
         parts.push(p.text);
         continue;
       }
-      if (p.attribute === undefined && PSEUDO[p.ref]) {
+      if (p.attribute === undefined && Object.hasOwn(PSEUDO, p.ref)) {
         this.pseudo.add(PSEUDO[p.ref].split('.').slice(0, 3).join('.'));
         parts.push(expr(PSEUDO[p.ref]));
         continue;

@@ -38,7 +38,8 @@ describe('a resource you deleted from the template by hand', () => {
   });
 });
 
-describe.each(['sam', 'cdk', 'terraform'])('the generated value of a secret, target %s', (target) => {
+// CDK and Terraform output has no secrets, so with those nothing is asked (fix-shared-names.spec.ts).
+describe.each(['sam'])('the generated value of a secret, target %s', (target) => {
   test.each<Record<string, string>>([{ length: '48' }, { excludePunctuation: 'true' }])('is not replaced without a question: %o', (props) => {
     const project = memoryProject({ 'app.drawio': drawio({ shapes: [secret()] }) }, { target });
     project.generate();

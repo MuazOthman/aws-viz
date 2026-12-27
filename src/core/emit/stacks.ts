@@ -91,7 +91,7 @@ const original = (ref: Reference): unknown => (ref.attribute ? { 'Fn::GetAtt': [
 
 export function splitStacks(template: Template, owners: Record<string, string>, model: AppModel, config: Config, diagnostics: Diagnostics): SplitResult {
   const stacks = model.containers.filter((c) => c.kind === 'stack');
-  const result: SplitResult = { root: template, children: {}, location: {}, stack: {} };
+  const result: SplitResult = { root: template, children: {}, location: Object.create(null) as Record<string, string>, stack: Object.create(null) as Record<string, string> };
   const resources = (isPlainObject(template['Resources']) ? template['Resources'] : {}) as Record<string, Record<string, unknown>>;
   for (const name of Object.keys(resources)) result.location[name] = config.template;
   if (stacks.length === 0) return result;
