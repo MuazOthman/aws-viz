@@ -11,7 +11,7 @@ A worked example of a plugin that adds a programming language. Functions become 
 npx aws-viz generate --plugins
 ```
 
-To write only some functions in Java, leave `handlers.language` as it is and set `runtime` to `java21` on their shapes.
+To write only some functions in Java, leave `handlers.language` as it is and set `runtime` to `java25` on their shapes.
 
 - **SAM** builds the code itself.
 - **Terraform** builds it in `infra/build.sh`, if that file was created with the plugin loaded.

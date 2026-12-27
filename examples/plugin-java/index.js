@@ -61,13 +61,13 @@ function signature(triggers) {
   return { event: EVENTS + known[0], result: returns ? EVENTS + known[1] : 'Void', ret: returns ? full(known[2]) : 'null' };
 }
 
-const version = (runtime) => /\d+/.exec(runtime)?.[0] ?? '21';
+const version = (runtime) => /\d+/.exec(runtime)?.[0] ?? '25';
 
 function pom(name, java, packages) {
   const dependency = ([group, artifact, v]) => `    <dependency>\n      <groupId>${group}</groupId>\n      <artifactId>${artifact}</artifactId>\n${v ? `      <version>${v}</version>\n` : ''}    </dependency>\n`;
   const dependencies = [
-    ['com.amazonaws', 'aws-lambda-java-core', '1.2.3'],
-    ['com.amazonaws', 'aws-lambda-java-events', '3.14.0'],
+    ['com.amazonaws', 'aws-lambda-java-core', '1.4.1'],
+    ['com.amazonaws', 'aws-lambda-java-events', '3.17.0'],
     ...packages.map((p) => p.split(':')),
   ];
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -87,7 +87,7 @@ function pom(name, java, packages) {
       <dependency>
         <groupId>software.amazon.awssdk</groupId>
         <artifactId>bom</artifactId>
-        <version>2.29.0</version>
+        <version>2.61.7</version>
         <type>pom</type>
         <scope>import</scope>
       </dependency>
@@ -102,7 +102,7 @@ ${dependencies.map(dependency).join('')}  </dependencies>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-shade-plugin</artifactId>
-        <version>3.6.0</version>
+        <version>3.6.2</version>
         <executions>
           <execution>
             <phase>package</phase>
@@ -122,7 +122,7 @@ const java = {
   name: 'java',
   title: 'Java',
   matches: (runtime) => runtime.startsWith('java'),
-  defaultRuntime: 'java21',
+  defaultRuntime: 'java25',
   cdkRuntimeFamily: 'JAVA',
   gitignore: ['target/'],
   artifact(fn, config) {

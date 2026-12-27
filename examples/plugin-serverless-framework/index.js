@@ -125,7 +125,8 @@ const target = {
         'serverless.yml': `# Created once by aws-viz; this file is yours.
 # Functions and resources come from ${GENERATED}, which aws-viz rewrites on every run.
 service: my-service
-frameworkVersion: '>=3'
+# Version 4 needs a sign-in or a licence key: https://www.serverless.com/framework/docs/guides/upgrading-v4
+frameworkVersion: '^4'
 provider:
   name: aws
 ${bp.httpApi?.cors ? '  httpApi:\n    cors: true\n' : ''}functions: \${file(./${GENERATED}):functions}
