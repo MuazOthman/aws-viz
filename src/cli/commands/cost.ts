@@ -23,6 +23,7 @@ const cost: Command = {
   },
   help:
     'Usage is read from properties on shapes, such as cost.requests=2M/month and cost.duration=120ms, and follows the arrows.\n' +
+    'A period can also be written as rps, rpm, hourly or daily; a number without a period is a month\'s worth.\n' +
     'A resource with no usage is shown as a range from low to high usage. Prices ship with aws-viz, so this works offline.\n' +
     'Data transfer, the free tier, discounts, taxes and logs are never included.',
   run(ctx) {

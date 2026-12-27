@@ -153,6 +153,7 @@ export function checkCapacity(model: AppModel, catalog: Catalog, input: Capacity
       return;
     }
     bump(events, r.id, rate);
+    const subscribed = new Set<string>();
     for (const c of g.out(r)) {
       const to = g.resource(c.to);
       const hook = catalog.rule(r.kind, to.kind)?.simulate;
@@ -168,6 +169,11 @@ export function checkCapacity(model: AppModel, catalog: Catalog, input: Capacity
         } catch (e) {
           notes.add(`The load carried from ${q(r.label)} to ${q(to.label)} is assumed to be one for one, because the plugin failed: ${hookError(e)}.`);
         }
+      }
+      // Several arrows from a topic to one target are one subscription, which delivers a message once.
+      if (r.kind === TOPIC && (to.kind === FUNCTION || to.kind === QUEUE)) {
+        if (subscribed.has(to.id)) continue;
+        subscribed.add(to.id);
       }
       if (r.kind === FUNCTION) {
         if (to.kind === TABLE) {

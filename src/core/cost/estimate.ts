@@ -135,6 +135,48 @@ function rateInvocations(expression: string): number | undefined {
   return perMonth / Number(m[1]);
 }
 
+/** How many steps are spent on following every way through a group of loops. Real diagrams need a few dozen. */
+const MAX_LOOP_STEPS = 20000;
+
+/**
+ * Resources that are on loops with each other: resource ID → the group it is in. `tangled` are the groups with so
+ * many loops that following every way through them would take too long: arrows inside them are not counted.
+ * Which groups those are depends on the arrows alone, never on names or on the order of the shapes.
+ */
+function findLoops(resources: Resource[], connections: Connection[]): { loopOf: Map<string, string>; tangled: Set<string> } {
+  const next = new Map<string, string[]>();
+  const previous = new Map<string, string[]>();
+  for (const c of connections) {
+    (next.get(c.from) ?? next.set(c.from, []).get(c.from)!).push(c.to);
+    (previous.get(c.to) ?? previous.set(c.to, []).get(c.to)!).push(c.from);
+  }
+  const reach = (from: string, arrows: Map<string, string[]>): Set<string> => {
+    const seen = new Set([from]);
+    for (const id of seen) for (const to of arrows.get(id) ?? []) seen.add(to);
+    return seen;
+  };
+  const loopOf = new Map<string, string>();
+  const tangled = new Set<string>();
+  for (const r of resources) {
+    if (loopOf.has(r.id)) continue;
+    const back = reach(r.id, previous);
+    const group = [...reach(r.id, next)].filter((id) => back.has(id));
+    if (group.length < 2) continue;
+    for (const id of group) loopOf.set(id, r.id);
+    const members = new Set(group);
+    let steps = 0;
+    const walk = (id: string, path: Set<string>): void => {
+      if (++steps > MAX_LOOP_STEPS) return;
+      path.add(id);
+      for (const from of previous.get(id) ?? []) if (members.has(from) && !path.has(from)) walk(from, path);
+      path.delete(id);
+    };
+    for (const id of group) walk(id, new Set());
+    if (steps > MAX_LOOP_STEPS) tangled.add(r.id);
+  }
+  return { loopOf, tangled };
+}
+
 /**
  * Estimates what the application in `model` costs a month.
  * Throws if the price data has no prices for the region: an estimate with another region's prices would mislead.
@@ -185,7 +227,7 @@ export function estimateCost(model: AppModel, options: CostOptions): CostEstimat
         });
         continue;
       }
-      const parsed = parseUsage(spec.type, raw);
+      const parsed = parseUsage(spec.type, raw, [spec.name, ...(spec.aliases ?? [])]);
       if ('error' in parsed) {
         diagnostics.push({ code: 'AVZ701', severity: 'warning', message: `cost.${key}=${String(raw)} on ${name(r)} ${parsed.error}, so it was not used.`, hint: `For example: ${spec.example}.`, shapes: r.shapes });
         continue;
@@ -212,12 +254,17 @@ export function estimateCost(model: AppModel, options: CostOptions): CostEstimat
     const hook = catalog.rule(from.kind, to.kind)?.cost;
     if (hook) {
       try {
-        const f = hook.feeds(c, from, to).find((x) => x.metric === metric);
+        const all = hook.feeds(c, from, to);
+        const unknown = all.find((x) => !spec(to, x.metric));
+        if (unknown) problem(`The usage carried by the arrow from ${name(from)} to ${name(to)} is not counted in part: '${unknown.metric}' is not a usage name of ${name(to)}.`, to);
+        // A plugin may use an alias of a usage name, as people can.
+        const f = all.find((x) => spec(to, x.metric)?.name === metric);
         if (!f) return undefined;
         const times = f.times ?? 1;
-        if (!spec(from, f.from)) throw new Error(`'${f.from}' is not a usage name of ${name(from)}`);
+        const source = spec(from, f.from);
+        if (!source) throw new Error(`'${f.from}' is not a usage name of ${name(from)}`);
         if (!Number.isFinite(times) || times <= 0) throw new Error(`times is ${times}, not a number above 0`);
-        return one(f.from, f.how ?? (times === 1 ? `one for each of the ${f.from} of ${name(from)}` : `${formatCount(times)} for each of the ${f.from} of ${name(from)}`), 1 / times);
+        return one(source.name, f.how ?? (times === 1 ? `one for each of the ${f.from} of ${name(from)}` : `${formatCount(times)} for each of the ${f.from} of ${name(from)}`), 1 / times);
       } catch (e) {
         problem(`The usage carried by the arrow from ${name(from)} to ${name(to)} could not be worked out, so it is not counted: ${hookError(e)}.`, to);
         return undefined;
@@ -241,6 +288,8 @@ export function estimateCost(model: AppModel, options: CostOptions): CostEstimat
     if ((to.kind === QUEUE || to.kind === TOPIC || to.kind === BUS) && metric === 'messages') {
       if (from.kind === FUNCTION) return one('requests', `one per invocation of ${name(from)}`);
       if (from.kind === TOPIC) return one('messages', `one per message published to ${name(from)}${filtered}`);
+      if (from.kind === BUS) return one('messages', `one per event on ${name(from)}${filtered}`);
+      if (from.kind === SCHEDULE) return one('requests', `one each time ${name(from)} fires`);
       if (from.kind === BUCKET) return one('writes', `one per object written to ${name(from)}`);
       return undefined;
     }
@@ -254,27 +303,51 @@ export function estimateCost(model: AppModel, options: CostOptions): CostEstimat
     }
     return undefined;
   }
-  const feeds = (r: Resource, metric: string): Feed[] => incoming(r).map((c) => feed(c, r, metric)).filter((f): f is Feed => f !== undefined);
+  /** Several arrows from a topic to one function or queue are one subscription, which delivers a message once. */
+  const oncePerTopic = (arrows: Connection[], to: Resource): Connection[] =>
+    to.kind !== FUNCTION && to.kind !== QUEUE ? arrows : arrows.filter((c) => byId.get(c.from)!.kind !== TOPIC || arrows.find((x) => x.from === c.from) === c);
+  const feeds = (r: Resource, metric: string): Feed[] => oncePerTopic(incoming(r), r).map((c) => feed(c, r, metric)).filter((f): f is Feed => f !== undefined);
+  /** True when arrows out of `r` start something for each of its `metric`, as uploads to a bucket start a function. */
+  const starts = (r: Resource, metric: string): boolean =>
+    outgoing(r).some((c) => (usageOf(byId.get(c.to)!.kind, catalog) ?? []).some((s) => feed(c, byId.get(c.to)!, s.name)?.fromMetric === metric));
   /** True when the diagram says anything about how much a table or bucket is used. */
   const somethingKnown = (r: Resource): boolean => ['reads', 'writes'].some((m) => own(r, m) !== undefined || feeds(r, m).length > 0);
+  /** Browsers and other callers that upload straight to a bucket. How often is never known from the arrow. */
+  const uploaders = (r: Resource): Resource[] => (r.kind === BUCKET ? incoming(r).map((c) => byId.get(c.from)!).filter((from) => from.kind === CLIENT) : []);
 
+  // A loop is cut where it would come back to something that is being worked out. Where that is depends on
+  // where the work started, so a result is kept only if nothing else cut it, and used again only where the work
+  // did not come through the same loop. Then every row is what it would be if it were worked out alone,
+  // whatever the shapes are called.
+  const { loopOf, tangled } = findLoops(resources, connections);
   const memo = new Map<string, Volume>();
-  const inProgress = new Set<string>();
+  /** What is being worked out: key → the resource. */
+  const inProgress = new Map<string, Resource>();
 
-  /** Events a month for one metric of one resource. Undefined only inside a loop of arrows. */
-  function volume(r: Resource, metric: string): Volume | undefined {
+  /**
+   * Events a month for one metric of one resource. Undefined only inside a loop of arrows, when nothing but
+   * the loop feeds it. `cuts` collects what the result was cut off at.
+   */
+  function volume(r: Resource, metric: string, cuts = new Set<string>()): Volume | undefined {
     const key = `${r.id}\u0000${metric}`;
+    if (inProgress.has(key)) {
+      cuts.add(key);
+      return undefined;
+    }
+    const loop = loopOf.get(r.id);
     const done = memo.get(key);
-    if (done) return done;
-    if (inProgress.has(key)) return undefined;
-    inProgress.add(key);
-    const result = work(r, metric);
+    if (done && (loop === undefined || ![...inProgress.values()].some((x) => loopOf.get(x.id) === loop))) return done;
+    inProgress.set(key, r);
+    const mine = new Set<string>();
+    const result = work(r, metric, key, mine);
     inProgress.delete(key);
-    memo.set(key, result);
+    mine.delete(key);
+    if (mine.size === 0 && result) memo.set(key, result);
+    for (const cut of mine) cuts.add(cut);
     return result;
   }
 
-  function work(r: Resource, metric: string): Volume {
+  function work(r: Resource, metric: string, key: string, cuts: Set<string>): Volume | undefined {
     const given = own(r, metric);
     if (given !== undefined) return { v: [given, given, given], basis: 'usage', note: `${formatCount(given)} ${metric} a month (cost.${metric})` };
 
@@ -294,13 +367,20 @@ export function estimateCost(model: AppModel, options: CostOptions): CostEstimat
       }
     }
 
-    const parts: Array<{ feed: Feed; vol: Volume }> = [];
+    const parts: Array<{ feed: Pick<Feed, 'how' | 'divide'>; vol: Volume }> = [];
     const loops: Feed[] = [];
     for (const f of feeds(r, metric)) {
-      const vol = volume(f.from, f.fromMetric);
+      const loop = loopOf.get(r.id);
+      const vol = loop !== undefined && loop === loopOf.get(f.from.id) && tangled.has(loop) ? undefined : volume(f.from, f.fromMetric, cuts);
       if (vol) parts.push({ feed: f, vol });
       else loops.push(f);
     }
+    const levels = spec(r, metric)?.levels ?? [0, 0, 0];
+    const clients = metric === 'writes' ? uploaders(r) : [];
+    // Only a loop feeds it, and the loop is being worked out from elsewhere. Callers reach an endpoint and a
+    // bucket they upload to from outside, so those are where such a loop starts.
+    if (parts.length === 0 && clients.length === 0 && r.kind !== ENDPOINT && [...cuts].some((cut) => cut !== key)) return undefined;
+    if (parts.length > 0 && clients.length > 0) parts.push({ feed: { how: `uploads from ${clients.map(name).join(', ')}`, divide: 1 }, vol: { v: [...levels], basis: 'range', note: '' } });
     const loop = loops.length > 0 ? ` (the arrow back from ${loops.map((f) => name(f.from)).join(', ')} closes a loop and is not counted)` : '';
     if (parts.length > 0) {
       const v: Triple = [0, 0, 0];
@@ -310,11 +390,12 @@ export function estimateCost(model: AppModel, options: CostOptions): CostEstimat
       return { v, basis, note: `${amount(v)} ${metric} a month: ${how}${loop}${basis === 'range' ? ', whose usage is not given' : ''}` };
     }
 
-    if ((r.kind === TABLE || r.kind === BUCKET) && somethingKnown(r)) {
+    // No arrow writes to it. If a client uploads to it, or its writes start something, there are writes all the
+    // same: their number is not known, and a zero would spread to everything they start.
+    if ((r.kind === TABLE || r.kind === BUCKET) && clients.length === 0 && !starts(r, metric) && somethingKnown(r)) {
       return { v: [0, 0, 0], basis: 'usage', note: `no ${metric}: nothing in the diagram ${metric === 'reads' ? 'reads from' : 'writes to'} it and cost.${metric} is not set` };
     }
-    const levels = spec(r, metric)?.levels ?? [0, 0, 0];
-    const why = r.kind === SCHEDULE ? 'cron expressions are not worked out (set cost.requests)' : `no usage is given (set cost.${metric})`;
+    const why = r.kind === SCHEDULE ? 'cron expressions are not worked out (set cost.requests)' : clients.length > 0 ? `how much ${clients.map(name).join(', ')} uploads is not given (set cost.${metric})` : `no usage is given (set cost.${metric})`;
     return { v: [...levels], basis: 'range', note: `${amount(levels)} ${metric} a month: ${why}, so low, medium and high usage are shown${loop}` };
   }
 
@@ -445,7 +526,7 @@ export function estimateCost(model: AppModel, options: CostOptions): CostEstimat
       const n = vol(r, 'messages');
       const fifo = r.settings['fifo'] === true;
       const price = fifo ? p.sns.fifoPublish.usd : p.sns.publish.usd;
-      const targets = outgoing(r).map((c) => byId.get(c.to)!);
+      const targets = [...new Set(outgoing(r).map((c) => byId.get(c.to)!))];
       const toFunctions = targets.filter((t) => t.kind === FUNCTION).length;
       const toQueues = targets.filter((t) => t.kind === QUEUE).length;
       const delivery = toFunctions * p.sns.lambdaDelivery.usd + toQueues * p.sns.sqsDelivery.usd;

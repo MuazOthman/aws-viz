@@ -4,13 +4,14 @@
  */
 import { BUCKET, BUS, ENDPOINT, FUNCTION, QUEUE, SCHEDULE, TABLE, TOPIC } from '../kinds/aws/helpers.js';
 import type { Catalog } from '../kinds/registry.js';
+import { compareStrings } from '../util.js';
 
 /** A month is 730 hours everywhere in the estimate (8,760 hours a year / 12). */
 export const HOURS_PER_MONTH = 730;
 
 /**
  * - `rate`: how often something happens, kept per month. `2M/month`, `100/second`, `1.5K per day`, `40000`.
- *   A number with no period is per month.
+ *   A number with no period is per month. A word for what is counted may follow the number; any other word is an error.
  * - `duration`: kept in milliseconds. `120ms`, `1.5s`, `2min`. A bare number is milliseconds.
  * - `size`: kept in bytes. `512B`, `4KB`, `1.5MB`. A bare number is bytes. 1 KB is 1,024 bytes.
  * - `storage`: kept in GB. `50GB`, `2TB`, `500MB`. A bare number is GB.
@@ -76,7 +77,7 @@ export function usageSpec(kind: string, name: string, catalog?: Catalog): UsageS
   return (usageOf(kind, catalog) ?? []).find((s) => s.name.toLowerCase() === n || (s.aliases ?? []).some((a) => a.toLowerCase() === n));
 }
 
-const SCALE: Record<string, number> = { k: K, thousand: K, m: M, mn: M, million: M, b: B, bn: B, billion: B };
+const SCALE: Record<string, number> = { k: K, thousand: K, thousands: K, m: M, mn: M, million: M, millions: M, b: B, bn: B, billion: B, billions: B };
 const PER_MONTH: Record<string, number> = {
   s: HOURS_PER_MONTH * 3600, sec: HOURS_PER_MONTH * 3600, second: HOURS_PER_MONTH * 3600,
   min: HOURS_PER_MONTH * 60, minute: HOURS_PER_MONTH * 60,
@@ -86,6 +87,15 @@ const PER_MONTH: Record<string, number> = {
   mo: 1, month: 1,
   y: 1 / 12, yr: 1 / 12, year: 1 / 12,
 };
+/** Words that name a period by themselves. */
+const PERIOD_WORDS: Record<string, string> = {
+  rps: 'second', tps: 'second', qps: 'second', rpm: 'minute', tpm: 'minute', hourly: 'hour', daily: 'day', weekly: 'week', monthly: 'month', yearly: 'year', annually: 'year',
+};
+/** What a rate may count. Any other word is refused: a period or a scale that is not known must not be read as nothing. */
+const COUNTED = [
+  'request', 'message', 'event', 'invocation', 'execution', 'run', 'call', 'read', 'write', 'operation', 'item', 'record', 'object', 'file',
+  'upload', 'download', 'put', 'get', 'publish', 'delivery', 'connection', 'user', 'order', 'time',
+];
 const MILLISECONDS: Record<string, number> = { ms: 1, millisecond: 1, milliseconds: 1, s: 1000, sec: 1000, secs: 1000, second: 1000, seconds: 1000, m: 60000, min: 60000, mins: 60000, minute: 60000, minutes: 60000 };
 const BYTES: Record<string, number> = { b: 1, byte: 1, bytes: 1, kb: 1024, kib: 1024, mb: 1024 ** 2, mib: 1024 ** 2, gb: 1024 ** 3, gib: 1024 ** 3, tb: 1024 ** 4, tib: 1024 ** 4, pb: 1024 ** 5, pib: 1024 ** 5 };
 
@@ -97,16 +107,28 @@ function number(text: string): number {
 
 export type Parsed = { value: number } | { error: string };
 
-/** Reads one usage value. Never throws; returns what was wrong instead. */
-export function parseUsage(type: UsageType, raw: unknown): Parsed {
+/** The counted words with their plurals, as part of a pattern. Longer words first, so that none stops at the start of another. */
+function countedPattern(names: string[]): string {
+  const all = [...COUNTED, ...names.flatMap((n) => [n, ...n.split(/(?=[A-Z])/)]).map((n) => n.toLowerCase()).filter((n) => /^[a-z]+$/.test(n))];
+  const forms = all.flatMap((w) => [w, `${w}s`, `${w}es`, w.replace(/y$/, 'ies')]).filter((w) => !Object.prototype.hasOwnProperty.call(PERIOD_WORDS, w));
+  return [...new Set(forms)].sort((a, b) => b.length - a.length || compareStrings(a, b)).join('|');
+}
+
+/**
+ * Reads one usage value. Never throws; returns what was wrong instead.
+ * `names` are more words for what a rate counts: the usage name and its aliases, so `cost.searches=200 searches/day` works.
+ * A period or scale that is not known is an error, never left out: `100 rps` is 100 a second, not 100 a month.
+ */
+export function parseUsage(type: UsageType, raw: unknown, names: string[] = []): Parsed {
   const text = String(raw ?? '').trim().toLowerCase();
   if (text === '') return { error: 'is empty' };
   let value: number;
   if (type === 'rate') {
-    const m = new RegExp(`^${NUMBER}\\s*(k|mn|m|bn|b|thousand|million|billion)?(?:\\s+[a-z]{3,})?\\s*(?:(?:/|\\bper\\b|\\ba\\b|\\ban\\b)\\s*([a-z]+))?$`).exec(text);
+    const m = new RegExp(`^${NUMBER}\\s*(${Object.keys(SCALE).join('|')})?(?:\\s+(?:${countedPattern(names)}))?\\s*(?:(?:/|\\bper\\b|\\ba\\b|\\ban\\b)\\s*([a-z]+)|(${Object.keys(PERIOD_WORDS).join('|')}))?$`).exec(text);
     if (!m) return { error: "is not an amount such as '2M/month', '100/second' or '40000'" };
-    const period = m[3] === undefined ? 1 : PER_MONTH[m[3]] ?? PER_MONTH[m[3].replace(/s$/, '')];
-    if (period === undefined) return { error: `has a period '${m[3]}' that is not second, minute, hour, day, week, month or year` };
+    const given = m[3] ?? (m[4] !== undefined ? PERIOD_WORDS[m[4]] : 'month');
+    const period = PER_MONTH[given] ?? PER_MONTH[given.replace(/s$/, '')];
+    if (period === undefined) return { error: `has a period '${given}' that is not second, minute, hour, day, week, month or year` };
     value = number(m[1]) * (m[2] ? SCALE[m[2]] : 1) * period;
   } else if (type === 'duration') {
     const m = new RegExp(`^${NUMBER}\\s*([a-z]+)?$`).exec(text);
