@@ -4,7 +4,7 @@ import * as path from 'path';
 import { formatChangeSet } from '../../core/format.js';
 import { isPlainObject } from '../../core/util.js';
 import { loadCatalog, loadConfig, planProject, readProjectFile } from '../../node/project.js';
-import { ChangeSetReport, nestedChangeSetRequest, readChangeSet, statefulTypes } from '../change-set.js';
+import { ChangeSetReport, dataTypes, nestedChangeSetRequest, readChangeSet } from '../change-set.js';
 import { Command, EXIT } from '../command.js';
 import { defaultDeployOptions, hasOption, optionValue, samDeploySettings } from '../sam-options.js';
 import { runTool } from '../tools.js';
@@ -21,7 +21,7 @@ export const deploy: Command = {
   flags: {
     'stack-name': { type: 'string', value: 'name', doc: 'CloudFormation stack name. Defaults to samconfig.toml.' },
     yes: { type: 'boolean', short: 'y', doc: 'Deploy without asking. Does not allow the loss of data.' },
-    'allow-data-loss': { type: 'boolean', doc: 'Go on when something that holds data would or could be replaced or deleted, or when that could not be checked. Without it such a deployment is always refused.' },
+    'allow-data-loss': { type: 'boolean', doc: 'Go on when something that holds data would or could be replaced or deleted, when it is of a type aws-viz does not know, or when that could not be checked. Without it such a deployment is always refused.' },
     plugins: { type: 'boolean', doc: 'Load the plugins named in the config. Plugins run code.' },
   },
   help:
@@ -87,12 +87,12 @@ export const deploy: Command = {
     const where = ['--region', arn.split(':')[3], ...(profile !== undefined ? ['--profile', profile] : [])];
     const aws = (args: string[], capture = true) => run('aws', ['cloudformation', ...args, ...where, ...(capture ? ['--output', 'json'] : [])], capture);
 
-    const stateful = statefulTypes(catalog);
+    const holdsData = dataTypes(catalog);
     const risks: string[] = [];
     const unchecked: string[] = [];
     const describe = (changeSet: string, within: string): ChangeSetReport => {
       const r = aws(['describe-change-set', '--change-set-name', changeSet]);
-      if (r.status === 0) return readChangeSet(r.stdout, stateful, within);
+      if (r.status === 0) return readChangeSet(r.stdout, holdsData, within);
       return { risks: [], unchecked: [r.missing ? 'the AWS CLI was not found' : 'the AWS CLI could not read the change set'], nested: [], unseen: [] };
     };
     /** Adds what a change set and the ones below it would do. */

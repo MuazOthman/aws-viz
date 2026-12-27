@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { nestedChangeSetRequest, readChangeSet, statefulTypes } from '../cli/change-set.js';
+import { dataTypes, nestedChangeSetRequest, readChangeSet } from '../cli/change-set.js';
 import { main } from '../cli/main.js';
 import { defaultDeployOptions, optionValue, samDeploySettings } from '../cli/sam-options.js';
 import { findOnWindows, invocation, quoteForBatch } from '../cli/tools.js';
@@ -165,11 +165,11 @@ process.exitCode = (fake.exit ?? {})[command] ?? 0;`),
 });
 
 describe('reading a change set', () => {
-  const stateful = statefulTypes(defaultCatalog());
-  const risks = (...changes: Change[]) => readChangeSet(JSON.stringify(described(changes)), stateful).risks;
+  const holdsData = dataTypes(defaultCatalog());
+  const risks = (...changes: Change[]) => readChangeSet(JSON.stringify(described(changes)), holdsData).risks;
 
   test('the logs of a removed service go with it, other logs do not', () => {
-    expect(risks(change('Remove', 'WebService', 'AWS::ECS::Service'), change('Remove', 'WebLogGroup', 'AWS::Logs::LogGroup'))).toEqual([]);
+    expect(risks(change('Remove', 'Web', 'AWS::ECS::Service'), change('Remove', 'WebLogGroup', 'AWS::Logs::LogGroup'))).toEqual([]);
     expect(risks(change('Remove', 'AuditLogGroup', 'AWS::Logs::LogGroup'))).toEqual(['DELETE AuditLogGroup (AWS::Logs::LogGroup)']);
   });
 
