@@ -4,7 +4,7 @@ import { IMPORT_CODES, importToPages, importTemplate, ImportResult, parseTemplat
 import { importTerraformState } from '../../core/import/terraform-state.js';
 import { defaultCatalog } from '../../core/kinds/index.js';
 import { AwsCliError, CommandRunner, getStackTemplate, IMPORT_POLICY } from '../../node/aws.js';
-import { loadConfig, loadPlugins, ProjectError, readProjectFile, resolveInside } from '../../node/project.js';
+import { loadConfig, loadPlugins, ProjectError, readForEdit, readProjectFile, resolveInside } from '../../node/project.js';
 import { Command, CommandContext, EXIT } from '../command.js';
 
 export const DEFAULT_IMPORT_OUTPUT = 'architecture.drawio';
@@ -115,7 +115,7 @@ export function importCommands(deps: { run?: CommandRunner } = {}): Command[] {
 
       const existing = text(ctx.flags['update']);
       if (existing !== undefined) {
-        const before = readProjectFile(ctx.cwd, existing);
+        const before = readForEdit(ctx.cwd, existing);
         if (before === undefined) throw new ProjectError(`'${existing}' does not exist in ${ctx.cwd}.`);
         const updated = updateDiagram(before, template, { catalog, file: existing, templateFile: source });
         if (updated.imported.notes.some((n) => n.severity === 'error')) {

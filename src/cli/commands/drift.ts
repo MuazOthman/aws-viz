@@ -5,7 +5,7 @@ import { DeployedState, detectDrift, DRIFT_ACCEPTED_FILE_NAME, DRIFT_WORKFLOW, D
 import { parseTemplateText } from '../../core/import/index.js';
 import { defaultCatalog } from '../../core/kinds/index.js';
 import { AwsCliError, CommandRunner, readDeployedState } from '../../node/aws.js';
-import { loadConfig, loadPlugins, planProject, readProjectFile, resolveInside } from '../../node/project.js';
+import { loadConfig, loadPlugins, planProject, readForEdit, readProjectFile, resolveInside } from '../../node/project.js';
 import { Command, EXIT, list } from '../command.js';
 
 const text = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined);
@@ -82,7 +82,7 @@ export function driftCommands(deps: { run?: CommandRunner; sleep?: (ms: number) 
             return EXIT.problems;
           }
           const file = edits[0].shape!.file;
-          const before = readProjectFile(ctx.cwd, file);
+          const before = readForEdit(ctx.cwd, file);
           if (before === undefined) {
             ctx.err(`'${file}' could not be read.\n`);
             return EXIT.problems;

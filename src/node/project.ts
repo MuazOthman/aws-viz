@@ -38,6 +38,7 @@ export function toPosix(p: string): string {
   return p.split(path.sep).join('/');
 }
 
+/** Reads a file of the project. Undefined only if it does not exist: a file that can't be read must not be taken for a new one. */
 export function readProjectFile(root: string, relative: string): string | undefined {
   let full: string;
   try {
@@ -48,9 +49,28 @@ export function readProjectFile(root: string, relative: string): string | undefi
   try {
     if (!fs.statSync(full).isFile()) return undefined;
     return fs.readFileSync(full, 'utf-8');
-  } catch {
-    return undefined;
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return undefined;
+    throw new ProjectError(`AVZ423: '${relative}' exists but could not be read (${code ?? (e as Error).message}), so nothing was done.`, 'Check who owns the file and its permissions, then run the command again.');
   }
+}
+
+/** True if a file has bytes that are not UTF-8. They are lost when it is read as text and written again. */
+export function isNotUtf8(root: string, relative: string): boolean {
+  try {
+    new TextDecoder('utf-8', { fatal: true }).decode(fs.readFileSync(resolveInside(root, relative)));
+    return false;
+  } catch (e) {
+    return e instanceof TypeError;
+  }
+}
+
+/** Reads a file of the project that is going to be edited. */
+export function readForEdit(root: string, relative: string): string | undefined {
+  const text = readProjectFile(root, relative);
+  if (text?.includes('\uFFFD') && isNotUtf8(root, relative)) throw new ProjectError(`AVZ422: '${relative}' is not UTF-8 text, so editing it would damage it. Nothing was written.`, 'Save it as UTF-8 first.');
+  return text;
 }
 
 /** Reads a diagram file as text, unwrapping `.drawio.png`. */
@@ -177,6 +197,14 @@ export function planProject(options: ProjectOptions): Plan {
     result.changeSet.diagnostics = [...extra, ...result.changeSet.diagnostics];
     result.model.diagnostics = result.changeSet.diagnostics;
     if (extra.some((d) => d.severity === 'error')) result.blocked = true;
+  }
+  // Files that are edited keep every byte that is not ours, which takes reading them without loss.
+  if (options.read === undefined) {
+    for (const f of result.changeSet.files) {
+      if (f.op !== 'edit' || f.owner !== 'shared' || !f.before?.includes('\uFFFD') || !isNotUtf8(root, f.path)) continue;
+      result.changeSet.diagnostics.push({ code: 'AVZ422', severity: 'error', file: f.path, message: `${f.path} is not UTF-8 text, so editing it would damage it. Nothing is written.`, hint: 'Save it as UTF-8 first.', shapes: [] });
+      result.blocked = true;
+    }
   }
   // Handlers written for AWS SDK v2 don't run on current runtimes.
   if (result.adopted) {
