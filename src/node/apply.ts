@@ -63,6 +63,13 @@ export function applyPlan(root: string, plan: Plan): ApplyResult {
       staged.push({ target, temp, relative });
     }
     const deleteTargets = plan.deletes.map((relative) => ({ relative, target: resolveInside(root, relative) }));
+    // Deleted files go first: where case is ignored, a file to delete can be the one another name is written to.
+    for (const d of deleteTargets) {
+      if (!fs.existsSync(d.target)) continue;
+      const backup = `${d.target}${suffix}.bak`;
+      fs.renameSync(d.target, backup);
+      removed.push({ target: d.target, backup });
+    }
     // Swap.
     for (const s of staged) {
       if (fs.existsSync(s.target)) {
@@ -71,12 +78,6 @@ export function applyPlan(root: string, plan: Plan): ApplyResult {
         fs.renameSync(s.target, s.backup);
       }
       fs.renameSync(s.temp, s.target);
-    }
-    for (const d of deleteTargets) {
-      if (!fs.existsSync(d.target)) continue;
-      const backup = `${d.target}${suffix}.bak`;
-      fs.renameSync(d.target, backup);
-      removed.push({ target: d.target, backup });
     }
   } catch (e) {
     // Put everything back.

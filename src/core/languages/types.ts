@@ -37,7 +37,10 @@ export interface FunctionTarget {
   sdk?: SdkSpec;
 }
 
-/** One function, described without reference to any language. */
+/**
+ * One function, described without reference to any language. The labels of `fn`, of what triggers it and of what it
+ * uses, and `what` of a trigger, are safe to paste into a comment or a docstring. They are not safe in a string literal.
+ */
 export interface FunctionDescription {
   fn: Resource;
   /** Folder of the function, relative to the project. */
@@ -52,7 +55,7 @@ export interface FunctionDescription {
 
 /** Where a function's code is, for each way of packaging it. */
 export interface CodeArtifact {
-  /** For the SAM template: `sam build` compiles what is in `codeUri`. */
+  /** For the SAM template: `sam build` compiles what is in `codeUri`, a path relative to the project folder. */
   sam: { codeUri: string; handler: string; metadata?: Record<string, unknown> };
   /**
    * For outputs that don't build code. Either a TypeScript entry point, which CDK bundles itself, or a

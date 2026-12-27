@@ -12,6 +12,30 @@ export function generatedDir(config: Config): string {
   return parent ? `${parent}/generated` : 'generated';
 }
 
+/**
+ * The file of a helper that all functions share, without its ending. It has the plain name (`runtime`) unless a
+ * function has that name too, in any case: on macOS and Windows both would be the same file.
+ */
+export function helperFile(ctx: ModelContext, name: string): string {
+  const taken = ctx.model.resources.some((r) => r.kind === FUNCTION && r.logicalId.toLowerCase() === name);
+  return `${generatedDir(ctx.config)}/${taken ? `_${name}` : name}`;
+}
+
+/**
+ * Text from a diagram as it can stand in a comment or a docstring of any language: on one line, unable to end or
+ * open a comment (`*\/`), or a docstring (`"""`), and without backslashes, which mean something in a docstring and,
+ * as `\u000a`, anywhere in a Java file. Doing it twice changes nothing.
+ */
+export function commentSafe(text: string): string {
+  return text
+    // Line breaks and other control characters, and the marks that make text read in another order than it is.
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]+/g, ' ')
+    .replace(/\\/g, '/')
+    .replace(/\*(?=\/)/g, '* ')
+    .replace(/\/(?=\*)/g, '/ ')
+    .replace(/"(?=")/g, '" ');
+}
+
 export function relativeImport(fromDir: string, to: string): string {
   const a = fromDir.split('/').filter(Boolean);
   const b = to.split('/').filter(Boolean);
@@ -66,18 +90,23 @@ export const SAMPLE_EVENTS: Record<string, unknown> = {
   invoke: {},
 };
 
+/**
+ * Describes one function. Its labels, and every other text that is written into comments, are safe there, so a
+ * language can paste them, also one that a plugin adds.
+ */
 export function describeFunction(ctx: ModelContext, fn: Resource): FunctionDescription {
+  const labelled = (r: Resource): Resource => ({ ...r, label: commentSafe(r.label) });
   const triggers: FunctionTrigger[] = [];
   for (const c of ctx.incoming(fn)) {
     const from = ctx.resource(c.from);
     const t = ctx.catalog.rule(from.kind, fn.kind)?.trigger?.(c, ctx) ?? triggerOf(c, from);
-    if (t && !triggers.some((x) => x.type === t.type && x.what === t.what)) triggers.push({ ...t, connection: c, from });
+    if (t && !triggers.some((x) => x.type === t.type && x.what === commentSafe(t.what))) triggers.push({ ...t, what: commentSafe(t.what), connection: c, from: labelled(from) });
   }
   const targets: FunctionTarget[] = [];
   const sockets: FunctionTarget[] = [];
   const use = (list: FunctionTarget[], c: Connection, r: Resource, envName: string) => {
     const sdk = ctx.kindOf(r).sdk;
-    if (!list.some((x) => x.envName === envName)) list.push({ c, r, envName, prop: toCamelCase(envName), ...(sdk ? { sdk } : {}) });
+    if (!list.some((x) => x.envName === envName)) list.push({ c, r: labelled(r), envName, prop: toCamelCase(envName), ...(sdk ? { sdk } : {}) });
   };
   for (const c of ctx.outgoing(fn)) {
     const r = ctx.resource(c.to);
@@ -93,5 +122,5 @@ export function describeFunction(ctx: ModelContext, fn: Resource): FunctionDescr
     use(targets, c, r, `${r.logicalId}${sdk.env}`);
   }
   const sample = triggers[0]?.sample ?? 'invoke';
-  return { fn, dir: `${ctx.config.handlers.directory}/${fn.logicalId}`, triggers, targets, sockets, sampleEvent: typeof sample === 'string' ? SAMPLE_EVENTS[sample] : sample };
+  return { fn: labelled(fn), dir: `${ctx.config.handlers.directory}/${fn.logicalId}`, triggers, targets, sockets, sampleEvent: typeof sample === 'string' ? SAMPLE_EVENTS[sample] : sample };
 }
