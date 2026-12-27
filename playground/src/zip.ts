@@ -35,7 +35,6 @@ export function crc32(data: Uint8Array): number {
  */
 export function safeZipName(path: string): string | undefined {
   const name = path.replace(/\\/g, '/').replace(/^(\.\/)+/, '');
-  // eslint-disable-next-line no-control-regex
   if (name === '' || name.startsWith('/') || /^[A-Za-z]:/.test(name) || /[\u0000-\u001f\u007f]/.test(name)) return undefined;
   const parts = name.split('/');
   if (parts.some((p) => p === '' || p === '.' || p === '..')) return undefined;

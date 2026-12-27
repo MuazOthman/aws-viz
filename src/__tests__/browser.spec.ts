@@ -21,7 +21,7 @@ const ENGINE_BUDGET_BYTES = 800 * 1024;
 const NODE_BUILTINS = ['fs', 'path', 'child_process', 'os', 'crypto', 'http', 'https', 'net', 'url', 'util', 'stream', 'zlib', 'buffer', 'events', 'module', 'process'];
 
 // A computed path: playground/ is outside the TypeScript project of src/.
-// eslint-disable-next-line @typescript-eslint/no-require-imports
+// oxlint-disable-next-line typescript/no-require-imports
 const zip = require(path.join(ROOT, 'playground', 'src', 'zip.ts')) as {
   createZip(files: Record<string, string | Uint8Array>, options?: { deflateRaw?: (d: Uint8Array) => Uint8Array }): Uint8Array;
   crc32(data: Uint8Array): number;

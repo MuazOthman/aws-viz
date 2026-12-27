@@ -172,7 +172,6 @@ describe('buildPrComment', () => {
       expect(md).not.toMatch(/&#58;(\/\/|&#47;&#47;)/);
       expect(md.replace(/Run `aws-viz generate`/, '')).not.toContain('`');
       expect(md).not.toMatch(/~~|\*bold\*|::error::/);
-      // eslint-disable-next-line no-control-regex
       expect(comment).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f\u202a-\u202e\u2028\u2029]/);
       // Tables keep their shape: every row of a table has as many cells as its header.
       const rows = md.split('\n');
@@ -345,7 +344,6 @@ describe('annotations', () => {
     const text = formatAnnotations(a);
     const lines = text.trimEnd().split('\n');
     expect(lines).toHaveLength(2);
-    // eslint-disable-next-line no-control-regex
     expect(text).not.toMatch(/[\r\u2028\u0000]/);
     for (const line of lines) {
       const m = /^::(error|warning|notice) ([^:]*)::/.exec(line);

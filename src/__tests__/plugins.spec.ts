@@ -46,7 +46,7 @@ describe('plugins (E-06)', () => {
 
   test('its review rule runs with the built-in ones', () => {
     const p = planProject({ root, plugins: true });
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    // oxlint-disable-next-line typescript/no-require-imports
     const catalog = defaultCatalog([require(path.join(root, 'node_modules', 'aws-viz-plugin-example'))]);
     const findings = review({ model: p.model, config: normaliseConfig(undefined), catalog, template: p.template });
     expect(findings.find((d) => d.code === 'EXAMPLE001')?.message).toContain("'Unused'");

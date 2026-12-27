@@ -34,7 +34,6 @@ export interface DrawioPage {
 }
 
 // Characters XML 1.0 does not allow at all.
-// eslint-disable-next-line no-control-regex
 const INVALID_XML = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g;
 
 /** Escapes a value for use inside a double-quoted XML attribute. */

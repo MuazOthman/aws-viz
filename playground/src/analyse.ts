@@ -66,7 +66,6 @@ export function readConfig(text: string): ConfigResult {
 /** A file name that is safe to show and to record in the lock file. */
 export function diagramName(name: string | undefined): string {
   const base = (name ?? '').replace(/\\/g, '/').split('/').pop() ?? '';
-  // eslint-disable-next-line no-control-regex
   const clean = base.replace(/[\u0000-\u001f\u007f]/g, '').trim();
   return clean === '' ? 'diagram.drawio' : clean;
 }

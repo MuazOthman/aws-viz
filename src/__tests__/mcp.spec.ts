@@ -12,7 +12,7 @@ import { drawio, TestEdge, TestShape } from '../testing';
 
 const available = (name: string): boolean => {
   try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    // oxlint-disable-next-line typescript/no-require-imports
     require(`../core/${name}`);
     return true;
   } catch {

@@ -85,11 +85,11 @@ export const Diagram = {
   Reader: legacy.Reader,
   Model: { Application: legacy.Application, Component: legacy.Component, Connection: legacy.Connection },
 };
-// eslint-disable-next-line @typescript-eslint/no-namespace, @typescript-eslint/no-redeclare
+// oxlint-disable-next-line typescript/no-namespace
 export namespace Diagram {
   export type Reader = legacy.Reader;
   export type ReaderOptions = legacy.ReaderOptions;
-  // eslint-disable-next-line @typescript-eslint/no-namespace
+  // oxlint-disable-next-line typescript/no-namespace
   export namespace Model {
     export type Application = legacy.Application;
     export type Component = legacy.Component;
@@ -103,7 +103,7 @@ export namespace Diagram {
  * replaced by plugins (see docs/migration.md). The option type and the helpers remain.
  */
 export const SAMGenerator = { parseSimpleFilters };
-// eslint-disable-next-line @typescript-eslint/no-namespace, @typescript-eslint/no-redeclare
+// oxlint-disable-next-line typescript/no-namespace
 export namespace SAMGenerator {
   export type CodeGeneratorOptions = legacy.CodeGeneratorOptions;
 }

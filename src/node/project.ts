@@ -110,7 +110,7 @@ export function loadPlugins(root: string, names: string[], trusted: boolean): { 
     }
     try {
       const resolved = require.resolve(name, { paths: [root] });
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      // oxlint-disable-next-line typescript/no-require-imports
       const mod = require(resolved) as { default?: Plugin } & Plugin;
       const plugin = mod.default ?? mod;
       if (!plugin || typeof plugin.name !== 'string') throw new Error('it does not export a plugin');

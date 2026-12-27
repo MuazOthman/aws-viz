@@ -75,7 +75,6 @@ describe('buildHistory', () => {
   it('prints one line for the commit and one for the change, and nothing that moves the cursor', () => {
     const text = formatHistory([...entries, { ...entries[0], subject: 'red\u001b[31m\nline', author: 'x\u0007' }]);
     expect(text.split('\n').slice(0, 4)).toEqual(['aaaaaaaa  2024-01-01T10:00:00+00:00  Ada  First', '    +1 function, +1 queue, +1 arrow, 1 permission change', 'bbbbbbbb  2024-02-01T10:00:00+00:00  Second', '    +2 functions, +1 table, \u22121 queue, +2 arrows, \u22121 arrow, 3 permission changes']);
-    // eslint-disable-next-line no-control-regex
     expect(/[\u0000-\u0009\u000B-\u001F]/.test(text)).toBe(false);
     expect(formatHistory([])).toBe('No versions.\n');
   });

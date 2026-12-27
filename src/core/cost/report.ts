@@ -40,7 +40,6 @@ function pad(cells: string[][], rightAligned: Set<number>): string[] {
 
 /** One line, with control characters removed, for text output. */
 function plain(text: string): string {
-  // eslint-disable-next-line no-control-regex
   return text.replace(/[\u0000-\u001F\u007F-\u009F]+/g, ' ').trim();
 }
 
@@ -89,7 +88,6 @@ export function formatCost(estimate: CostEstimate): string {
 export function escapeMarkdown(text: string): string {
   return (
     text
-      // eslint-disable-next-line no-control-regex
       .replace(/[\u0000-\u001F\u007F-\u009F\u2028\u2029]+/g, ' ')
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')

@@ -27,7 +27,6 @@ export function utf8Length(text: string): number {
 
 // Control characters, line and paragraph separators, characters that change the direction of text
 // (they can make text read differently from what it is), invisible characters, and lone surrogates.
-// eslint-disable-next-line no-control-regex
 const INVISIBLE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
 
 /** Removes what a reader cannot see. Line breaks and tabs stay. */

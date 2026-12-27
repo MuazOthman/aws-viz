@@ -20,7 +20,6 @@ const SAFE_SCHEMES = new Set(['http', 'https', 'mailto']);
 /** The address if a link may point to it, or undefined. Relative addresses and fragments are allowed. */
 function safeUrl(url) {
   // Browsers ignore control characters and spaces inside a scheme, so they are removed before looking at it.
-  // eslint-disable-next-line no-control-regex
   const clean = String(url).replace(/[\u0000-\u0020\u007f-\u009f\u200b\u2028\u2029\ufeff]/g, '');
   const scheme = /^([A-Za-z][A-Za-z0-9+.-]*):/.exec(clean);
   if (scheme && !SAFE_SCHEMES.has(scheme[1].toLowerCase())) return undefined;

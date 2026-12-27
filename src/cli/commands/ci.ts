@@ -40,7 +40,7 @@ function readLabels(value: string | boolean | string[] | undefined): string[] {
 /** The cost module is loaded when it is there; the report is complete without it. */
 function costFor(model: AppModel, before: AppModel, catalog: Catalog, env: NodeJS.ProcessEnv, wantedRegion: string | undefined): { markdown?: string; html?: HtmlReportInput['cost']; note?: string } {
   try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    // oxlint-disable-next-line typescript/no-require-imports
     const cost = require('../../core/cost') as typeof import('../../core/cost');
     const prices = cost.loadPrices();
     const has = (r: string | undefined): r is string => r !== undefined && Object.prototype.hasOwnProperty.call(prices.regions, r);

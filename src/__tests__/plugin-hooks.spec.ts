@@ -8,7 +8,7 @@ import { liveOverlays, metricQueries, summarise } from '../core/live';
 import { checkCapacity, walkEvent, walkFailure, walkToTest } from '../core/simulate';
 import { drawio, memoryProject, TestEdge, TestShape } from '../testing';
 
-// eslint-disable-next-line @typescript-eslint/no-require-imports
+// oxlint-disable-next-line typescript/no-require-imports
 const places = require(path.join(__dirname, '..', '..', 'examples', 'plugin-example')) as Plugin;
 
 /** A stream that calls functions: the other direction from the example, where a plugin's service is the source. */

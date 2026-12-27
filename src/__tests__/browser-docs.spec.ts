@@ -12,7 +12,7 @@ interface Rendered {
   headings: Array<{ level: number; text: string; id: string }>;
 }
 // A computed path: site/ is outside the TypeScript project of src/.
-// eslint-disable-next-line @typescript-eslint/no-require-imports
+// oxlint-disable-next-line typescript/no-require-imports
 const { renderMarkdown, safeUrl, slugify } = require(path.join(ROOT, 'site', 'markdown.cjs')) as {
   renderMarkdown(text: string, options?: { resolveLink?: (href: string) => string | undefined; resolveImage?: (src: string) => string | undefined; reservedIds?: string[] }): Rendered;
   safeUrl(url: string): string | undefined;

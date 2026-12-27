@@ -108,7 +108,7 @@ Bugs found and fixed while building that the plan did not list:
 | Task | | Where |
 |---|---|---|
 | F-01 Test safety net | ✔ | `.github/workflows/build.yml`, `src/__tests__`, `scripts/check-output.js` |
-| F-02 Typed model and pure engine | ✔ | `src/core`, lint rule in `.eslintrc.js` |
+| F-02 Typed model and pure engine | ✔ | `src/core`, lint rule in `.oxlintrc.json` |
 | F-03 Diagnostics | ✔ | `src/core/diagnostics.ts`, [diagnostics.md](diagnostics.md) |
 | F-04 Robust parser | ✔ | `src/core/parser` |
 | F-05 Pages, identity and merging | ✔ | `src/core/build.ts` |

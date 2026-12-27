@@ -150,7 +150,6 @@ const targetText = (r: PermissionRow) => `${r.target}${r.scope ? ` (${r.scope})`
 
 /** Labels come from diagrams: keep them on one line and free of control characters. */
 function oneLine(text: string): string {
-  // eslint-disable-next-line no-control-regex
   return text.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').trim();
 }
 

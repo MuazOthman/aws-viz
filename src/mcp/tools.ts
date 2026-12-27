@@ -168,11 +168,11 @@ interface ImportModule {
   importToDrawio(templateText: string, options: { catalog: Catalog; file?: string }): unknown;
 }
 
-/* eslint-disable @typescript-eslint/no-require-imports */
+/* oxlint-disable typescript/no-require-imports */
 const loadReview = (): ReviewModule => optionalModule<ReviewModule>('The review', () => require('../core/review'), (m) => typeof m['review'] === 'function');
 const loadCost = (): CostModule => optionalModule<CostModule>('The cost estimate', () => require('../core/cost'), (m) => typeof m['estimateCost'] === 'function');
 const loadImport = (): ImportModule => optionalModule<ImportModule>('Importing a template', () => require('../core/import'), (m) => typeof m['importToDrawio'] === 'function');
-/* eslint-enable @typescript-eslint/no-require-imports */
+/* oxlint-enable typescript/no-require-imports */
 
 const SIMULATION_NOTE = "It models AWS's documented behaviour from the diagram; it does not run the user's code and reads nothing from their AWS account. Say so when you report the result.";
 

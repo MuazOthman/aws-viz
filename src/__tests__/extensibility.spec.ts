@@ -11,7 +11,7 @@ import { defineTarget, TargetContext } from '../core/targets';
 import { drawio, memoryProject, TestEdge, TestShape } from '../testing';
 
 const EXAMPLES = path.join(__dirname, '..', '..', 'examples');
-// eslint-disable-next-line @typescript-eslint/no-require-imports
+// oxlint-disable-next-line typescript/no-require-imports
 const example = (name: string) => require(path.join(EXAMPLES, name)) as Plugin;
 const places = example('plugin-example');
 const java = example('plugin-java');

@@ -7,7 +7,7 @@ import type { Catalog } from '../core/kinds';
 import { drawio, memoryProject, TestPage } from '../testing';
 
 // The structure check of scripts/check-terraform.js: strings closed, braces balanced.
-// eslint-disable-next-line @typescript-eslint/no-require-imports
+// oxlint-disable-next-line typescript/no-require-imports
 const { structure } = require('../../scripts/check-terraform.js') as { structure(text: string, file: string): string[] };
 
 function terraform(page: TestPage, config?: unknown, catalog: Catalog = defaultCatalog()) {

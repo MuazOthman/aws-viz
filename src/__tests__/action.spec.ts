@@ -10,7 +10,7 @@ import { drawio, memoryProject } from '../testing';
 
 const ROOT = path.join(__dirname, '..', '..');
 const text = (file: string) => fs.readFileSync(path.join(ROOT, file), 'utf-8');
-// eslint-disable-next-line @typescript-eslint/no-require-imports
+// oxlint-disable-next-line typescript/no-require-imports
 const post = require('../../action/post-comment.js');
 
 type Step = { name?: string; uses?: string; run?: string; shell?: string; env?: Record<string, string>; with?: Record<string, unknown>; if?: string };
