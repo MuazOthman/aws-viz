@@ -1,7 +1,7 @@
 import { countBySeverity, formatDiagnostics } from './diagnostics.js';
 import type { Catalog } from './kinds/registry.js';
-import { AppModel, ChangeSet, Grant, ResourceChange, ValueChange } from './model.js';
-import { pathOf } from './util.js';
+import { AppModel, ChangeSet, Grant, ResourceChange, SharedChange, ValueChange } from './model.js';
+import { pathOf, pointerOf } from './util.js';
 
 const SYMBOL: Record<string, string> = { add: '+', update: '~', relabel: '=', remove: '-', replace: '!' };
 
@@ -27,14 +27,29 @@ function short(v: unknown): string {
   return s.length > 60 ? `${s.slice(0, 57)}...` : s;
 }
 
+/** Both values, cut around the first difference if they are long and start the same. */
+function shortPair(before: unknown, after: unknown): string {
+  const [a, b] = [short(before), short(after)];
+  if (a !== b) return `${a} → ${b}`;
+  const [x, y] = [before, after].map((v) => (typeof v === 'string' ? v : (JSON.stringify(v) ?? '')));
+  let i = 0;
+  while (i < x.length && x[i] === y[i]) i++;
+  const cut = (s: string) => `...${s.slice(Math.max(0, i - 15), i + 42)}${s.length > i + 42 ? '...' : ''}`;
+  return `${cut(x)} → ${cut(y)}`;
+}
+
 function describeDetail(d: ValueChange): string {
   const path = pathOf(d.path);
+  if (path[0] === 'Resources' && path.length === 2) {
+    // The whole resource: a part of a shape that goes, or a shape that moves to another template.
+    return d.note === 'resource removed' ? `- ${path[1]}: removed${d.file ? ` from ${d.file}` : ''}` : (d.note ?? 'changed');
+  }
   const name = path.slice(path[0] === 'Resources' ? 2 : 0).filter((p) => p !== 'Properties').join('.');
   if (d.note === 'list item added') return `+ ${name}: ${short(d.after)}`;
   if (d.note === 'list item removed') return `- ${name}: ${short(d.before)}`;
   if (d.before === undefined) return `+ ${name}: ${short(d.after)}`;
   if (d.after === undefined) return `- ${name}`;
-  return `${name} ${short(d.before)} → ${short(d.after)}${d.note ? ` (${d.note})` : ''}`;
+  return `${name} ${shortPair(d.before, d.after)}${d.note ? ` (${d.note})` : ''}`;
 }
 
 function describeResource(r: ResourceChange): string[] {
@@ -51,7 +66,7 @@ function describeResource(r: ResourceChange): string[] {
         ? ['REMOVED. The deployed resource is kept but no longer managed.', `Confirm with --allow-remove ${r.logicalId}`]
         : ['REMOVED. Its data is deleted on the next deployment.', `Confirm with --allow-remove ${r.logicalId}`];
     case 'replace':
-      return [`REPLACED: ${r.note ?? 'a new resource takes its place'}`, ...(r.stateful ? [`Confirm with --allow-remove ${r.logicalId}`] : [])];
+      return [`${r.inPlace ? 'LOSES ITS VALUE' : 'REPLACED'}: ${r.note ?? 'a new resource takes its place'}`, ...(r.stateful ? [`Confirm with --allow-remove ${r.logicalId}`] : [])];
     case 'update': {
       const lines = r.details.filter((d) => !/\/Policies$/.test(d.path)).map(describeDetail);
       const policies = r.details.filter((d) => /\/Policies$/.test(d.path)).length;
@@ -59,6 +74,40 @@ function describeResource(r: ResourceChange): string[] {
       return lines.length > 0 ? lines : [r.note ?? 'changed'];
     }
   }
+}
+
+/** Changes that belong to no shape, one line for each value. An entry that is new or gone is one line. */
+function describeShared(changes: SharedChange[]): string[] {
+  const groups = new Map<string, SharedChange[]>();
+  for (const c of changes) {
+    const key = `${c.file ?? ''}|${pointerOf(pathOf(c.path).slice(0, 2))}`;
+    (groups.get(key) ?? groups.set(key, []).get(key)!).push(c);
+  }
+  // The same line for several templates is written once.
+  const lines = new Map<string, Array<string | undefined>>();
+  const add = (line: string, file: string | undefined) => (lines.get(line) ?? lines.set(line, []).get(line)!).push(file);
+  for (const group of groups.values()) {
+    const [section, name] = pathOf(group[0].path);
+    const title = section === 'Resources' ? name : `${section}.${name}`;
+    // The one value every entry of a section must have, so its change means that the entry comes or goes.
+    const needed = { Resources: 'Type', Parameters: 'Type', Outputs: 'Value' }[section];
+    const main = group.find((c) => pathOf(c.path).length === 2 ? section === 'Resources' : pathOf(c.path)[2] === needed && pathOf(c.path).length === 3);
+    const file = group[0].file;
+    if (main && pathOf(main.path).length === 2) add(main.note === 'resource removed' ? `- ${title}: removed` : `~ ${title} ${main.note ?? 'changed'}`, main.note === 'resource removed' ? undefined : file);
+    else if (main && main.before === undefined) add(`+ ${title}: new${section === 'Resources' ? ` (${short(main.after)})` : ''}`, file);
+    else if (main && main.after === undefined) add(`- ${title}: removed`, file);
+    else {
+      for (const c of group) {
+        const text = describeDetail(c);
+        const [sign, rest] = /^[+-] /.test(text) ? [text.slice(0, 2), text.slice(2)] : ['~ ', text];
+        add(`${sign}${section === 'Resources' ? `${title}.` : ''}${rest}`, c.file);
+      }
+    }
+  }
+  return [...lines].map(([line, files]) => {
+    const others = files.filter((f) => f !== undefined);
+    return `  ${line}${others.length === 0 ? '' : ` (${others.length < files.length ? 'also ' : ''}in ${others.join(', ')})`}`;
+  });
 }
 
 function target(g: Grant, model: AppModel): string {
@@ -93,7 +142,9 @@ export function formatChangeSet(cs: ChangeSet, model: AppModel, options: { verbo
     lines.push(head + text[0]);
     for (const extra of text.slice(1)) lines.push(' '.repeat(head.length) + extra);
   }
-  if (cs.resources.length === 0) lines.push('  No resource changes.');
+  const shared = cs.shared ?? [];
+  if (cs.resources.length === 0 && shared.length === 0) lines.push('  No resource changes.');
+  if (shared.length > 0) lines.push(...(cs.resources.length > 0 ? [''] : []), '  Shared settings', ...describeShared(shared));
   const byId = new Map(model.resources.map((r) => [r.id, r.logicalId]));
   const principal = (g: Grant) => byId.get(g.principal) ?? g.principal;
   if (cs.permissions.added.length + cs.permissions.removed.length > 0) {

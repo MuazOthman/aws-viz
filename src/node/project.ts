@@ -178,8 +178,10 @@ export function planProject(options: ProjectOptions): Plan {
     result.model.diagnostics = result.changeSet.diagnostics;
     if (extra.some((d) => d.severity === 'error')) result.blocked = true;
   }
-  // Handlers written for AWS SDK v2 don't run on current runtimes.
-  if (result.adopted) {
+  // Handlers written for AWS SDK v2 don't run on current runtimes. Projects from 0.0.x keep their webpack build,
+  // which leaves the SDK out of the bundle until someone changes that.
+  const bundled = (read('package.json') ?? '').includes('"aws-sdk"') && !/['"]aws-sdk['"]/.test(read('webpack.config.ts') ?? "'aws-sdk'");
+  if (result.adopted || (result.lock.project.build === 'webpack' && !bundled)) {
     const v2 = Object.values(result.lock.resources)
       .filter((r) => r.handlerDir)
       .filter((r) => /from ['"]aws-sdk/.test(read(`${r.handlerDir}/${r.logicalId}.ts`) ?? ''));

@@ -22,7 +22,11 @@ export type LockFileEntry = { owner: 'user'; scaffoldHash: string } | { owner: '
 export interface LockFile {
   lockVersion: 1;
   diagrams: string[];
-  project: { build: 'esbuild' | 'webpack' };
+  project: {
+    build: 'esbuild' | 'webpack';
+    /** The target of the last run, if it writes files of its own instead of editing the SAM template. */
+    target?: string;
+  };
   resources: Record<string, LockResource>;
   /** Template values that belong to no single resource: globals, parameters, outputs. */
   shared: { generated: Record<string, unknown> };
@@ -70,6 +74,7 @@ export function parseLock(text: string | undefined, diagnostics?: Diagnostics): 
   const lock = emptyLock();
   if (Array.isArray(raw['diagrams'])) lock.diagrams = raw['diagrams'].filter((d): d is string => typeof d === 'string');
   if (isPlainObject(raw['project']) && raw['project']['build'] === 'webpack') lock.project.build = 'webpack';
+  if (isPlainObject(raw['project']) && typeof raw['project']['target'] === 'string') lock.project.target = raw['project']['target'];
   if (isPlainObject(raw['resources'])) {
     for (const [id, value] of Object.entries(raw['resources'])) {
       if (!isPlainObject(value) || typeof value['kind'] !== 'string' || typeof value['logicalId'] !== 'string') {
@@ -116,5 +121,43 @@ export function allGenerated(lock: LockFile | undefined): Record<string, unknown
   if (!lock) return out;
   Object.assign(out, lock.shared.generated);
   for (const r of Object.values(lock.resources)) Object.assign(out, r.generated);
+  return out;
+}
+
+/** What can still be read of a lock file that is being rebuilt: the file, or both sides of a merge conflict. */
+export function salvageLock(text: string | undefined): LockFile[] {
+  if (text === undefined) return [];
+  const whole = parseLock(text);
+  if (whole) return [whole];
+  const sides: [string[], string[]] = [[], []];
+  let part: 'both' | 'ours' | 'base' | 'theirs' = 'both';
+  for (const line of text.split(/\r?\n/)) {
+    if (/^<{7}( |$)/.test(line)) part = 'ours';
+    else if (/^\|{7}( |$)/.test(line) && part === 'ours') part = 'base';
+    else if (/^={7}$/.test(line) && part !== 'both') part = 'theirs';
+    else if (/^>{7}( |$)/.test(line)) part = 'both';
+    else {
+      if (part === 'both' || part === 'ours') sides[0].push(line);
+      if (part === 'both' || part === 'theirs') sides[1].push(line);
+    }
+  }
+  return sides.map((lines) => parseLock(lines.join('\n'))).filter((l) => l !== undefined);
+}
+
+/**
+ * Which shape became which resource, from one or more versions of a lock file, without the values. Where they
+ * disagree about a shape, the name that is in the template counts.
+ */
+export function identities(locks: LockFile[], inTemplate: (logicalId: string) => boolean): LockFile {
+  const out = emptyLock();
+  for (const lock of locks) {
+    for (const [id, r] of Object.entries(lock.resources)) {
+      const known = out.resources[id];
+      // Two branches can draw the same resource, each with its own entry.
+      const twin = Object.values(out.resources).find((x) => x.kind === r.kind && x.logicalId === r.logicalId);
+      if (twin) twin.shapes.push(...r.shapes.filter((s) => !twin.shapes.some((t) => t.file === s.file && t.page === s.page && t.cell === s.cell)));
+      else if (!known || (!inTemplate(known.logicalId) && inTemplate(r.logicalId))) out.resources[id] = { ...r, shapes: [...r.shapes], generated: {} };
+    }
+  }
   return out;
 }
