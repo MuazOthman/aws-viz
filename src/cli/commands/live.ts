@@ -19,7 +19,7 @@ import {
 } from '../../core/live/index.js';
 import { pageOrder } from '../../core/render/index.js';
 import { AwsCliError, CommandRunner } from '../../node/aws.js';
-import { getMetricData, getSpend, getTrace, LIVE_CACHE_SECONDS, LIVE_POLICY, LiveCacheEntry, liveCacheFile, readLiveCache, resolvePhysicalIds, writeLiveCache } from '../../node/live.js';
+import { awsTarget, getMetricData, getSpend, getTrace, LIVE_CACHE_SECONDS, LIVE_POLICY, LiveCacheEntry, liveCacheFile, readLiveCache, resolvePhysicalIds, writeLiveCache } from '../../node/live.js';
 import { loadConfig, loadPlugins, planProject, readDiagram, resolveInside } from '../../node/project.js';
 import { Command, EXIT } from '../command.js';
 
@@ -128,7 +128,7 @@ export function liveCommands(deps: LiveDeps = {}): Command[] {
 
       // What is asked decides where the answer is kept: the same question within a minute is not asked twice.
       const estimate = estimateMetricCount(model, catalog);
-      const question = { region: awsOptions.region ?? '', profile: awsOptions.profile ?? '', minutes, spend: wantSpend, trace: traceId ?? '', metrics: estimate, shapes: model.resources.map((r) => `${r.kind} ${r.logicalId}`) };
+      const question = { region: awsOptions.region ?? '', profile: awsOptions.profile ?? '', target: awsTarget(ctx.env), minutes, spend: wantSpend, trace: traceId ?? '', metrics: estimate, shapes: model.resources.map((r) => `${r.kind} ${r.logicalId}`) };
       const cacheFile = liveCacheFile(stack, question, deps.cacheDir);
       const maxAge = watch !== undefined ? Math.min(LIVE_CACHE_SECONDS, watch) : LIVE_CACHE_SECONDS;
       const useCache = ctx.flags['no-cache'] !== true;
@@ -160,7 +160,7 @@ export function liveCommands(deps: LiveDeps = {}): Command[] {
           const queries = metricQueries(model, catalog, physical.ids, { minutes });
           const data = await getMetricData(queries, awsOptions);
           entry = { fetchedAt: data.fetchedAt, physicalIds: physical.ids, notes: physical.notes, results: data.results };
-          if (wantSpend) entry.spend = await getSpend(stack, awsOptions);
+          if (wantSpend) entry.spend = await getSpend(stack, awsOptions, physical.stacks);
           if (traceId !== undefined) entry.trace = await getTrace(traceId, awsOptions);
           if (useCache) writeLiveCache(cacheFile, entry);
         }

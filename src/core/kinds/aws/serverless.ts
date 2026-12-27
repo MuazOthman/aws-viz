@@ -7,7 +7,7 @@ import { busRuleId, s3DeliveryStatement } from './common.js';
 import { Catalog, ConnectionRule, defineConnection, defineKind, EmitContext, KindDefinition, ModelContext, Plugin } from '../registry.js';
 import {
   BUCKET, BUS, CLIENT, ENDPOINT, FUNCTION, QUEUE, SCHEDULE, TABLE, TOPIC,
-  eventKey, eventPattern, grant, languageOf, namedQueue, runtimeOf, setEnv, setEvent, tagsOf, timeoutOf, words,
+  deadLetterQueues, eventKey, eventPattern, grant, languageOf, namedQueue, runtimeOf, setEnv, setEvent, tagsOf, timeoutOf, words,
 } from './helpers.js';
 
 /** The date runtime retirement is judged against. Fixed per release so the same input gives the same output. */
@@ -344,7 +344,7 @@ const queue = defineKind({
         ctx.diag('AVZ313', `Queue '${r.label}' has a visibility timeout of ${visibility}s, shorter than the ${timeoutOf(fn)}s timeout of '${fn.label}'. Lambda will refuse this trigger.`, [r, c], 'Raise visibility on the queue to at least the function timeout; six times is recommended.');
       }
     }
-    const isDlq = ctx.model.resources.some((x) => x.settings['dlq'] === r.label || x.settings['dlq'] === r.logicalId) || ctx.model.connections.some((c) => c.options['dlq'] === r.label || c.options['dlq'] === r.logicalId);
+    const isDlq = deadLetterQueues(ctx.model).has(r.id);
     const dlq = r.settings['dlq'];
     if (consumers.length > 0 && !isDlq && (dlq === undefined || dlq === false) && !r.settings['external']) {
       ctx.diag('AVZ312', `'${r.label}' has no dead-letter queue.`, [r], "Set the property dlq=true on the queue, so messages that keep failing are kept instead of blocking or disappearing.", {

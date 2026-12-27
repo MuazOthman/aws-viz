@@ -1,6 +1,6 @@
 /** CloudWatch alarms and one dashboard for a model, as CloudFormation resources (data, not YAML). */
 import type { Catalog } from '../kinds/registry.js';
-import { DEFAULT_TIMEOUT, FUNCTION, QUEUE } from '../kinds/aws/helpers.js';
+import { deadLetterQueues, DEFAULT_TIMEOUT, FUNCTION, QUEUE } from '../kinds/aws/helpers.js';
 import type { AppModel, Resource } from '../model.js';
 import { parseDuration } from '../settings.js';
 import { compareStrings, isPlainObject } from '../util.js';
@@ -129,16 +129,7 @@ export function alarmResources(model: AppModel, catalog: Catalog, options: Alarm
   }
 
   // Queues that another queue or an arrow names as its dead-letter queue.
-  const named = new Set<string>();
-  const byName = (name: unknown): Resource | undefined => (typeof name === 'string' ? model.resources.find((r) => r.kind === QUEUE && (r.label === name || r.logicalId === name)) : undefined);
-  for (const r of model.resources) {
-    const target = byName(r.settings['dlq']);
-    if (target) named.add(target.id);
-  }
-  for (const c of model.connections) {
-    const target = byName(c.options['dlq']);
-    if (target) named.add(target.id);
-  }
+  const named = deadLetterQueues(model);
   const queueName = (logicalId: string) => [{ Name: 'QueueName', Value: { 'Fn::GetAtt': [logicalId, 'QueueName'] } }];
   const deadLetter = (owner: Resource, logicalId: string, source: Resource) => {
     const s = setting(source, 'dlq', 'count');

@@ -77,6 +77,8 @@ async function aws(options: AwsOptions, service: string, args: string[], region:
 export interface PhysicalIds {
   /** Logical ID → physical ID, for the stack and the stacks nested in it. */
   ids: Record<string, string>;
+  /** Names of the stack and of every stack nested in it. */
+  stacks: string[];
   /** Things the user should know: a stack at the limit of the API, a nested stack that could not be read. */
   notes: string[];
 }
@@ -87,7 +89,7 @@ export interface PhysicalIds {
  */
 export async function resolvePhysicalIds(stack: string, options: AwsOptions = {}): Promise<PhysicalIds> {
   checkStack(stack);
-  const out: PhysicalIds = { ids: {}, notes: [] };
+  const out: PhysicalIds = { ids: {}, stacks: [stackNameOf(stack)], notes: [] };
   const seen = new Set<string>();
   let level = [stack];
   for (let depth = 0; depth < 5 && level.length > 0; depth++) {
@@ -113,7 +115,9 @@ export async function resolvePhysicalIds(stack: string, options: AwsOptions = {}
         if (typeof logical !== 'string' || typeof physical !== 'string' || physical === '') continue;
         if (r['ResourceType'] === 'AWS::CloudFormation::Stack') {
           // The physical ID of a nested stack is its ARN.
-          if (STACK_NAME.test(physical)) next.push(physical);
+          if (!STACK_NAME.test(physical)) continue;
+          next.push(physical);
+          if (!out.stacks.includes(stackNameOf(physical))) out.stacks.push(stackNameOf(physical));
           continue;
         }
         if (!Object.prototype.hasOwnProperty.call(out.ids, logical)) out.ids[logical] = physical;
@@ -160,12 +164,14 @@ export async function getMetricData(queries: MetricQuery[], options: LiveAwsOpti
 
 /**
  * Spend of the stack this month by logical ID, from Cost Explorer. One request, which AWS charges for.
+ * The tag with the stack's name holds the name of the nested stack on what a nested stack creates, so
+ * `nested` takes those names: `resolvePhysicalIds` gives them.
  * Cost Explorer has one endpoint, in us-east-1, whatever region the stack is in.
  */
-export async function getSpend(stack: string, options: LiveAwsOptions = {}): Promise<Omit<LiveSpend, 'notInDiagram' | 'ageSeconds'>> {
+export async function getSpend(stack: string, options: LiveAwsOptions = {}, nested: string[] = []): Promise<Omit<LiveSpend, 'notInDiagram' | 'ageSeconds'>> {
   checkStack(stack);
   const now = (options.now ?? (() => new Date()))().toISOString();
-  const answer = await aws(options, 'ce', spendArguments(stackNameOf(stack), now), 'us-east-1');
+  const answer = await aws(options, 'ce', spendArguments([...new Set([stackNameOf(stack), ...nested])], now), 'us-east-1');
   return readSpend(answer, { now, fetchedAt: now });
 }
 
@@ -190,6 +196,18 @@ export interface LiveCacheEntry {
 
 export function liveCacheDir(): string {
   return path.join(os.tmpdir(), 'aws-viz-live');
+}
+
+/** Settings from the environment that decide which account and region the AWS CLI asks. */
+const AWS_TARGET_VARIABLES = [
+  'AWS_PROFILE', 'AWS_DEFAULT_PROFILE', 'AWS_REGION', 'AWS_DEFAULT_REGION', 'AWS_CONFIG_FILE', 'AWS_SHARED_CREDENTIALS_FILE',
+  'AWS_ACCESS_KEY_ID', 'AWS_ROLE_ARN', 'AWS_WEB_IDENTITY_TOKEN_FILE', 'AWS_CONTAINER_CREDENTIALS_RELATIVE_URI', 'AWS_CONTAINER_CREDENTIALS_FULL_URI',
+  'AWS_ENDPOINT_URL', 'AWS_ENDPOINT_URL_CLOUDFORMATION', 'AWS_ENDPOINT_URL_CLOUDWATCH',
+];
+
+/** Says which account and region the environment points at, as a hash. Part of what a cached answer is kept under. */
+export function awsTarget(env: NodeJS.ProcessEnv): string {
+  return sha256(JSON.stringify(AWS_TARGET_VARIABLES.map((name) => env[name] ?? '')));
 }
 
 /** The file for one stack and one set of questions. The name says nothing about either. */

@@ -4,11 +4,12 @@
  * Pure: this file builds the queries and reads the results. Calling AWS is done by `src/node/live.ts`,
  * with the user's own AWS CLI. Nothing here reads the clock: `now` is always given.
  */
-import { BUCKET, BUS, ENDPOINT, FUNCTION, QUEUE, TABLE, TOPIC } from '../kinds/aws/helpers.js';
+import { busRuleId, WORKFLOW } from '../kinds/aws/common.js';
+import { BUCKET, BUS, deadLetterQueues, ENDPOINT, eventKey, FUNCTION, QUEUE, TABLE, TOPIC } from '../kinds/aws/helpers.js';
 import { hookError } from '../kinds/hooks.js';
 import type { Catalog } from '../kinds/registry.js';
 import type { KindLive } from '../kinds/hooks.js';
-import type { AppModel, Resource } from '../model.js';
+import type { AppModel, Connection, Resource } from '../model.js';
 
 export type MetricUnit = 'count' | 'ms' | 'seconds' | 'units';
 
@@ -144,25 +145,21 @@ function lastSegment(text: string, separator: string): string {
   return text.slice(text.lastIndexOf(separator) + 1);
 }
 
-/** True when another queue or an arrow names this queue as its dead-letter queue. */
-function isDeadLetterQueue(model: AppModel, r: Resource): boolean {
-  const named = (v: unknown) => typeof v === 'string' && (v === r.label || v === r.logicalId);
-  return model.resources.some((x) => x.id !== r.id && named(x.settings['dlq'])) || model.connections.some((c) => named(c.options['dlq']));
-}
+/** Targets besides functions for which aws-viz writes the rule itself, and so knows its name. */
+const RULE_TARGETS: string[] = [QUEUE, TOPIC, WORKFLOW, BUS];
 
-/** Logical IDs of the EventBridge rules that the arrows out of a bus became, among the resources of the stack. */
-function rulesOf(model: AppModel, bus: Resource, physicalIds: Record<string, string>): string[] {
+/** Every arrow out of a bus, with the logical ID of its EventBridge rule. Undefined for a target from a plugin, which names the rule itself. */
+function rulesOf(model: AppModel, bus: Resource): Array<{ connection: Connection; target: Resource; ruleId?: string }> {
   const byId = new Map(model.resources.map((r) => [r.id, r]));
-  const out = new Set<string>();
-  for (const c of model.connections) {
-    if (c.from !== bus.id) continue;
-    const target = byId.get(c.to);
-    if (!target) continue;
-    // SAM names the rule of a function after the function and the event: <Function><Bus>Rule, <Function><Bus>Rule2, ...
-    const prefix = `${target.logicalId}${bus.logicalId}Rule`;
-    for (const id of Object.keys(physicalIds)) if (id.startsWith(prefix) && /^\d*$/.test(id.slice(prefix.length))) out.add(id);
-  }
-  return [...out].sort();
+  const naming = { model, resource: (id: string) => byId.get(id)! };
+  return model.connections
+    .filter((c) => c.from === bus.id && byId.has(c.to))
+    .map((connection) => {
+      const target = byId.get(connection.to)!;
+      // SAM names the rule of a function after the function and the event: <Function><Bus>Rule, <Function><Bus>Rule2, ...
+      if (target.kind === FUNCTION) return { connection, target, ruleId: `${target.logicalId}${eventKey(naming, connection, `${bus.logicalId}Rule`)}` };
+      return { connection, target, ...(RULE_TARGETS.includes(target.kind) ? { ruleId: busRuleId(naming, connection) } : {}) };
+    });
 }
 
 function normaliseMinutes(minutes: number): number {
@@ -261,7 +258,11 @@ export function metricQueries(model: AppModel, catalog: Catalog, physicalIds: Re
         return;
       }
       case BUS: {
-        rulesOf(model, r, physicalIds).forEach((ruleId, n) => {
+        const rules = rulesOf(model, r);
+        const missing = [...new Set(rules.filter((x) => x.ruleId === undefined || own(x.ruleId) === undefined).map((x) => x.target.label))].sort();
+        if (missing.length > 0) options.problems?.push(`The numbers of ${r.label} leave out its deliveries to ${missing.join(', ')}: the rule for them was not found in the stack.`);
+        const deployed = [...new Set(rules.map((x) => x.ruleId).filter((id): id is string => id !== undefined && own(id) !== undefined))].sort();
+        deployed.forEach((ruleId, n) => {
           // The physical ID of a rule on a custom bus is "<bus name>|<rule name>".
           const text = physicalIds[ruleId];
           const bar = text.indexOf('|');
@@ -284,20 +285,10 @@ export function metricQueries(model: AppModel, catalog: Catalog, physicalIds: Re
  */
 export function estimateMetricCount(model: AppModel, catalog: Catalog): number {
   const pretend: Record<string, string> = { [HTTP_API_LOGICAL_ID]: 'api' };
-  const byId = new Map(model.resources.map((r) => [r.id, r]));
   for (const r of model.resources) {
     pretend[r.logicalId] = r.logicalId;
     if (r.kind === QUEUE && r.settings['dlq'] === true) pretend[`${r.logicalId}DLQ`] = 'dlq';
-  }
-  const seen = new Map<string, number>();
-  for (const c of model.connections) {
-    const from = byId.get(c.from);
-    const to = byId.get(c.to);
-    if (from?.kind !== BUS || !to) continue;
-    const base = `${to.logicalId}${from.logicalId}Rule`;
-    const n = (seen.get(base) ?? 0) + 1;
-    seen.set(base, n);
-    pretend[n === 1 ? base : `${base}${n}`] = 'rule';
+    if (r.kind === BUS) for (const { ruleId } of rulesOf(model, r)) if (ruleId !== undefined) pretend[ruleId] = 'rule';
   }
   return metricQueries(model, catalog, pretend, { minutes: DEFAULT_LIVE_MINUTES, pretend: true }).length;
 }
@@ -547,6 +538,7 @@ export function summarise(model: AppModel, results: MetricResult[], options: Sum
   }
   const spendBy = options.spend?.status === 'ok' ? options.spend.byLogicalId : undefined;
   const used = new Set<string>();
+  const deadLetters = deadLetterQueues(model);
   const resources: LiveResource[] = model.resources.map((r, index) => {
     const metrics: LiveMetric[] = [];
     const values = new Map<string, number>();
@@ -562,7 +554,7 @@ export function summarise(model: AppModel, results: MetricResult[], options: Sum
     }
     const live = options.catalog?.kind(r.kind)?.live;
     const quiet = live ? undefined : NO_LIVE_METRICS[r.kind];
-    const verdict: Verdict = quiet !== undefined && metrics.length === 0 ? { health: 'unknown', headline: 'no metrics', reasons: [quiet] } : live && metrics.length > 0 ? judgeFromCatalog(r, values, metrics, (options.queries ?? []).filter((x) => x.resourceId === r.id), live) : judge(r, values, r.kind === QUEUE && isDeadLetterQueue(model, r));
+    const verdict: Verdict = quiet !== undefined && metrics.length === 0 ? { health: 'unknown', headline: 'no metrics', reasons: [quiet] } : live && metrics.length > 0 ? judgeFromCatalog(r, values, metrics, (options.queries ?? []).filter((x) => x.resourceId === r.id), live) : judge(r, values, deadLetters.has(r.id));
     if (metrics.length === 0 && quiet === undefined) verdict.reasons = ['No numbers were requested for this shape: it is not in the stack under its logical ID, or aws-viz has no metrics for its kind.'];
     const asOf = metrics.reduce((oldest, m) => (m.asOf < oldest ? m.asOf : oldest), now);
     const out: LiveResource = { resourceId: r.id, logicalId: r.logicalId, label: r.label, kind: r.kind, health: verdict.health, headline: verdict.headline, reasons: verdict.reasons, metrics, asOf, ageSeconds: ageOf(now, asOf) };

@@ -82,19 +82,22 @@ export function pushPolicyStatement(ctx: EmitContext, target: Resource, type: 'A
   return id;
 }
 
+/** All that naming an arrow needs, so that it also works where there is no full context. */
+type Naming = Pick<ModelContext, 'model' | 'resource'>;
+
 /** Arrows between the same two shapes, in a stable order. */
-export function siblingIndex(ctx: ModelContext, c: Connection): number {
+export function siblingIndex(ctx: Naming, c: Connection): number {
   return ctx.model.connections.filter((x) => x.from === c.from && x.to === c.to).map((x) => x.id).sort().indexOf(c.id);
 }
 
 /** `OrdersToJobs`, with a number after the first arrow between the same two shapes. */
-export function pairId(ctx: ModelContext, c: Connection): string {
+export function pairId(ctx: Naming, c: Connection): string {
   const index = siblingIndex(ctx, c);
   return `${ctx.resource(c.from).logicalId}To${ctx.resource(c.to).logicalId}${index <= 0 ? '' : index + 1}`;
 }
 
 /** Logical ID of the `AWS::Events::Rule` created for an arrow that leaves an event bus (or a bucket, for S3 events). */
-export function busRuleId(ctx: ModelContext, c: Connection): string {
+export function busRuleId(ctx: Naming, c: Connection): string {
   return `${pairId(ctx, c)}Rule`;
 }
 

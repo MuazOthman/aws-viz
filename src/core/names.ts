@@ -26,6 +26,12 @@ export function normaliseLabel(label: string): string {
     .replace(/[^a-z0-9]+/g, '');
 }
 
+/** The resource that a name in a setting such as `dlq=` means: the one with that logical ID, or else with that label. */
+export function resourceByName<T extends { logicalId: string; label: string }>(resources: T[], name: string): T | undefined {
+  const n = normaliseLabel(name);
+  return resources.find((r) => r.logicalId === name) ?? resources.find((r) => normaliseLabel(r.label) === n);
+}
+
 /** "ItemsTable" becomes "itemsTable", for variable names in generated code. */
 export function toCamelCase(id: string): string {
   if (/^[A-Z0-9]+$/.test(id)) return id.toLowerCase();

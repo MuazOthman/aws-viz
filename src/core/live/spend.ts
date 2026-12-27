@@ -27,8 +27,8 @@ export function spendPeriod(now: string): { start: string; end: string } {
   return { start: day(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)), end: day(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1)) };
 }
 
-/** Arguments of `aws ce get-cost-and-usage` for the spend of one stack by logical ID. */
-export function spendArguments(stackName: string, now: string): string[] {
+/** Arguments of `aws ce get-cost-and-usage` for the spend by logical ID of one stack, or of a stack and those nested in it. */
+export function spendArguments(stackName: string | string[], now: string): string[] {
   const { start, end } = spendPeriod(now);
   return [
     'get-cost-and-usage',
@@ -41,7 +41,7 @@ export function spendArguments(stackName: string, now: string): string[] {
     '--group-by',
     `Type=TAG,Key=${LOGICAL_ID_TAG}`,
     '--filter',
-    JSON.stringify({ Tags: { Key: STACK_NAME_TAG, Values: [stackName] } }),
+    JSON.stringify({ Tags: { Key: STACK_NAME_TAG, Values: Array.isArray(stackName) ? stackName : [stackName] } }),
   ];
 }
 

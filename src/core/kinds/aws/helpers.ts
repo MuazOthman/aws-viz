@@ -1,6 +1,7 @@
 import { DEFAULT_RUNTIME } from '../../config.js';
 import type { LanguageDefinition } from '../../languages/types.js';
-import { Connection, Grant, Resource } from '../../model.js';
+import { AppModel, Connection, Grant, Resource } from '../../model.js';
+import { resourceByName } from '../../names.js';
 import type { EmitContext, ModelContext } from '../registry.js';
 
 export const FUNCTION = 'aws.lambda.function';
@@ -45,6 +46,19 @@ export function grant(c: Connection, principal: Resource, target: Resource, acti
   c.grants.push({ principal: principal.id, actions, resources, target: target.id, ...extra });
 }
 
+/** `Resource.id` of every queue that another queue or an arrow names as its dead-letter queue, found as the template finds them. */
+export function deadLetterQueues(model: AppModel): Set<string> {
+  const out = new Set<string>();
+  const note = (name: unknown, by?: Resource) => {
+    if (typeof name !== 'string' || name === '') return;
+    const target = resourceByName(model.resources, name);
+    if (target?.kind === QUEUE && target !== by) out.add(target.id);
+  };
+  for (const r of model.resources) note(r.settings['dlq'], r);
+  for (const c of model.connections) note(c.options['dlq']);
+  return out;
+}
+
 export function setEnv(ctx: EmitContext, fn: Resource, name: string, value: unknown): void {
   ctx.t.merge(['Resources', fn.logicalId, 'Properties', 'Environment', 'Variables', name], value);
 }
@@ -57,7 +71,7 @@ export function setEvent(ctx: EmitContext, fn: Resource, key: string, event: Rec
  * Name of the event for one arrow. Arrows between the same two shapes get a number after the first,
  * in a stable order, so adding an arrow never renames another arrow's event.
  */
-export function eventKey(ctx: ModelContext, c: Connection, base: string): string {
+export function eventKey(ctx: Pick<ModelContext, 'model'>, c: Connection, base: string): string {
   const siblings = ctx.model.connections.filter((x) => x.from === c.from && x.to === c.to).map((x) => x.id).sort();
   const index = siblings.indexOf(c.id);
   return index <= 0 ? base : `${base}${index + 1}`;
