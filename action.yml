@@ -18,8 +18,11 @@ inputs:
     description: Folder of the aws-viz project, relative to the repository root.
     default: '.'
   base-ref:
-    description: The commit the pull request is compared with.
-    default: ${{ github.event.pull_request.base.sha }}
+    description: >-
+      What to compare with: a commit, a branch such as main, or a tag. By default, what the pull request would
+      be merged into: the base branch as it is in the checked-out merge commit, or else the commit where the
+      branch of the pull request left it.
+    default: ''
   fail-on:
     description: >-
       What fails the check, separated by commas: errors, warnings, new-findings, stale, stateful-removal.
@@ -48,8 +51,13 @@ inputs:
   approval-label:
     description: Name of the label that approves removing stateful resources.
     default: allow-remove
+  comment-id:
+    description: >-
+      Which report this is, if a pull request gets more than one. Each has a comment of its own, which is
+      updated. By default the folder of the project, so it is only needed for two reports on one folder.
+    default: ''
   artifact-name:
-    description: Name of the artifact that holds comment.md, report.html, result.json and pr-number.txt.
+    description: Name of the artifact that holds comment.md, report.html, result.json and pr-number.txt. Two uses in one workflow run need two names.
     default: aws-viz-report
   node-version:
     description: Version of Node.js to install.
@@ -57,6 +65,11 @@ inputs:
   github-token:
     description: Token used to write the comment.
     default: ${{ github.token }}
+  comment-author:
+    description: >-
+      Login of the account that `github-token` belongs to, such as my-app[bot]. Only a comment by this account
+      is updated. Needed with a token of your own if aws-viz can't find out whose it is; a warning says so.
+    default: ''
 
 outputs:
   conclusion:
@@ -81,9 +94,13 @@ runs:
         AWS_VIZ_VERSION: ${{ inputs.version }}
         AWS_VIZ_WORKDIR: ${{ inputs.working-directory }}
         AWS_VIZ_BASE: ${{ inputs.base-ref }}
+        AWS_VIZ_PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+        AWS_VIZ_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        AWS_VIZ_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         AWS_VIZ_FAIL_ON: ${{ inputs.fail-on }}
         AWS_VIZ_LABELS: ${{ inputs.labels }}
         AWS_VIZ_APPROVAL_LABEL: ${{ inputs.approval-label }}
+        AWS_VIZ_COMMENT_ID: ${{ inputs.comment-id }}
         AWS_VIZ_PR_NUMBER: ${{ github.event.pull_request.number }}
         AWS_VIZ_PLUGINS: ${{ inputs.plugins }}
         AWS_VIZ_OWN_CODE: ${{ github.event_name == 'push' || (github.event.pull_request.head.repo.full_name && github.event.pull_request.head.repo.full_name == github.repository) }}
@@ -91,6 +108,8 @@ runs:
         npm_config_ignore_scripts: 'true'
         npm_config_update_notifier: 'false'
         npm_config_fund: 'false'
+        # Without credentials for a fetch, git fails instead of asking for them.
+        GIT_TERMINAL_PROMPT: '0'
       run: |
         set -euo pipefail
         fail() { echo "::error title=aws-viz::$1"; exit 1; }
@@ -98,7 +117,7 @@ runs:
         if [[ ! "$AWS_VIZ_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ || "$AWS_VIZ_VERSION" == "0.0.0" ]]; then
           fail "The input 'version' must be a published version of @muazothman/aws-viz, such as 1.2.3."
         fi
-        if [[ -z "$AWS_VIZ_BASE" || "$AWS_VIZ_BASE" == -* || ! "$AWS_VIZ_BASE" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+        if [[ -z "$AWS_VIZ_BASE" && -z "$AWS_VIZ_PR_HEAD_SHA" ]] || [[ "$AWS_VIZ_BASE" == -* || ! "$AWS_VIZ_BASE" =~ ^[A-Za-z0-9._/-]*$ ]]; then
           fail "The input 'base-ref' is not a commit, branch or tag. On events other than pull_request, set it."
         fi
 
@@ -110,13 +129,49 @@ runs:
         esac
         if [[ "$project" == *$'\n'* ]]; then fail "The input 'working-directory' has a line break in its name."; fi
 
-        # actions/checkout fetches one commit by default; the base is needed too.
-        if ! git -C "$project" cat-file -e "${AWS_VIZ_BASE}^{commit}" 2>/dev/null; then
-          git -C "$project" fetch --quiet --no-tags --depth=1 origin "$AWS_VIZ_BASE" || true
+        # What to compare with, as a full commit ID in $base. actions/checkout fetches one commit by default, and never
+        # makes a local branch for the base.
+        repo() { git -C "$project" "$@"; }
+        commit() { repo rev-parse --verify --quiet "$1^{commit}"; }
+        shallow="$(repo rev-parse --is-shallow-repository)"
+        # Fetches one ref or commit and prints its ID. In a checkout with the whole history, that history stays whole.
+        fetch() {
+          local depth=()
+          if [[ "$shallow" == "true" ]]; then depth=(--depth=1); fi
+          repo fetch --quiet --no-tags ${depth[@]+"${depth[@]}"} origin "$1" >&2 && commit FETCH_HEAD
+        }
+        base=""
+        if [[ -n "$AWS_VIZ_BASE" ]]; then
+          name="${AWS_VIZ_BASE#origin/}"
+          base="$(commit "$AWS_VIZ_BASE" || commit "refs/remotes/origin/$name" || fetch "$name")" ||
+            fail "The commit, branch or tag in 'base-ref' was not found in the checkout, and could not be fetched. In a private repository checked out with persist-credentials: false, set fetch-depth: 0 for actions/checkout."
+        else
+          # The parents are read from the commit itself: in a shallow checkout, git log does not show them.
+          read -r -a parents <<< "$(repo cat-file commit HEAD | awk '/^$/ { exit } /^parent / { printf "%s ", $2 }')"
+          if [[ "${#parents[@]}" == "2" && "${parents[1]}" == "$AWS_VIZ_PR_HEAD_SHA" ]]; then
+            # GitHub's merge commit of the pull request. Its first parent is the base branch it was made with.
+            # (The base commit in the event is the one from when the pull request was opened, or last pushed to.)
+            base="$(commit "${parents[0]}" || fetch "${parents[0]}")" || base=""
+          elif [[ -n "$AWS_VIZ_PR_BASE_REF" ]] && repo check-ref-format "refs/heads/$AWS_VIZ_PR_BASE_REF"; then
+            # The head of the pull request, or a commit of one's own: compare with where it left the base branch.
+            if [[ "$shallow" == "true" ]]; then
+              repo fetch --quiet --no-tags --unshallow origin "+refs/heads/$AWS_VIZ_PR_BASE_REF:refs/remotes/origin/$AWS_VIZ_PR_BASE_REF" || true
+            elif ! commit "refs/remotes/origin/$AWS_VIZ_PR_BASE_REF" > /dev/null; then
+              repo fetch --quiet --no-tags origin "+refs/heads/$AWS_VIZ_PR_BASE_REF:refs/remotes/origin/$AWS_VIZ_PR_BASE_REF" || true
+            fi
+            base="$(repo merge-base HEAD "refs/remotes/origin/$AWS_VIZ_PR_BASE_REF" 2>/dev/null)" || base=""
+          fi
+          if [[ -z "$base" ]]; then
+            base="$(commit "$AWS_VIZ_PR_BASE_SHA" || fetch "$AWS_VIZ_PR_BASE_SHA")" ||
+              fail "The base of the pull request is not in the checkout and could not be fetched. Set fetch-depth: 0 for actions/checkout."
+            echo "::warning title=aws-viz::The commit the pull request starts from was not found, so it is compared with the base branch as it was when the pull request was opened. Changes merged since then can show up as part of it. Set fetch-depth: 0 for actions/checkout."
+          fi
         fi
+        if [[ ! "$base" =~ ^[0-9a-f]{40,64}$ ]]; then fail "The commit to compare with could not be worked out."; fi
 
         out=".aws-viz-report"
-        args=(ci report "--cwd=$project" "--base=$AWS_VIZ_BASE" "--out=$out")
+        args=(ci report "--cwd=$project" "--base=$base" "--out=$out")
+        if [[ -n "$AWS_VIZ_COMMENT_ID" ]]; then args+=("--comment-id=$AWS_VIZ_COMMENT_ID"); fi
         if [[ -n "$AWS_VIZ_FAIL_ON" ]]; then args+=("--fail-on=$AWS_VIZ_FAIL_ON"); fi
         if [[ -n "$AWS_VIZ_LABELS" && "$AWS_VIZ_LABELS" != "null" ]]; then args+=("--labels=$AWS_VIZ_LABELS"); fi
         if [[ -n "$AWS_VIZ_APPROVAL_LABEL" ]]; then args+=("--approval-label=$AWS_VIZ_APPROVAL_LABEL"); fi
@@ -188,6 +243,7 @@ runs:
         GITHUB_TOKEN: ${{ inputs.github-token }}
         ARTIFACT_DIR: ${{ steps.report.outputs.report-dir }}
         PR_NUMBER: ${{ github.event.pull_request.number }}
+        BOT_LOGIN: ${{ inputs.comment-author }}
       run: node "$GITHUB_ACTION_PATH/action/post-comment.js"
 
     - name: Result of the check

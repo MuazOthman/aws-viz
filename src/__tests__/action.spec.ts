@@ -44,7 +44,8 @@ describe('action.yml and the example workflows', () => {
 
   it('has the inputs, with the defaults that were promised', () => {
     expect(Object.keys(action.inputs)).toEqual(expect.arrayContaining(['working-directory', 'base-ref', 'fail-on', 'version', 'comment']));
-    expect(action.inputs['base-ref'].default).toBe('${{ github.event.pull_request.base.sha }}');
+    // Empty: the script works out the base. The one in the event is out of date once the base branch has moved.
+    expect(action.inputs['base-ref'].default).toBe('');
     expect(action.inputs['fail-on'].default).toBe('errors,stale,stateful-removal');
     expect(action.inputs['comment'].default).toBe('true');
     expect(action.inputs['version'].default).toMatch(/^\d+\.\d+\.\d+$/);
@@ -91,7 +92,8 @@ describe('action.yml and the example workflows', () => {
       fs.mkdirSync(path.join(dir, 'repo'));
       // Stand-ins that write down how they were called.
       for (const name of ['npx', 'npm']) fs.writeFileSync(path.join(dir, 'bin', name), `#!/bin/bash\necho "${name} $PWD $*" >> "${dir}/calls"\n`, { mode: 0o755 });
-      spawnSync('git', ['init', '-q'], { cwd: path.join(dir, 'repo') });
+      spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: path.join(dir, 'repo') });
+      spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'base'], { cwd: path.join(dir, 'repo') });
     });
     afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
@@ -101,7 +103,7 @@ describe('action.yml and the example workflows', () => {
       for (const f of files) fs.writeFileSync(path.join(repo, f), '{}');
       const r = spawnSync('bash', ['-c', script.run!], {
         encoding: 'utf-8',
-        env: { PATH: `${dir}/bin:${process.env.PATH}`, HOME: dir, GITHUB_WORKSPACE: repo, RUNNER_TEMP: dir, GITHUB_OUTPUT: `${dir}/out`, GITHUB_STEP_SUMMARY: `${dir}/summary`, AWS_VIZ_VERSION: '1.2.3', AWS_VIZ_WORKDIR: '.', AWS_VIZ_BASE: 'main', AWS_VIZ_FAIL_ON: '', AWS_VIZ_LABELS: '', AWS_VIZ_APPROVAL_LABEL: '', AWS_VIZ_PR_NUMBER: '1', AWS_VIZ_PLUGINS: 'auto', AWS_VIZ_OWN_CODE: 'false', ...env },
+        env: { PATH: `${dir}/bin:${process.env.PATH}`, HOME: dir, GITHUB_WORKSPACE: repo, RUNNER_TEMP: dir, GITHUB_OUTPUT: `${dir}/out`, GITHUB_STEP_SUMMARY: `${dir}/summary`, AWS_VIZ_VERSION: '1.2.3', AWS_VIZ_WORKDIR: '.', AWS_VIZ_BASE: 'main', AWS_VIZ_PR_BASE_REF: '', AWS_VIZ_PR_BASE_SHA: '', AWS_VIZ_PR_HEAD_SHA: '', AWS_VIZ_COMMENT_ID: '', AWS_VIZ_FAIL_ON: '', AWS_VIZ_LABELS: '', AWS_VIZ_APPROVAL_LABEL: '', AWS_VIZ_PR_NUMBER: '1', AWS_VIZ_PLUGINS: 'auto', AWS_VIZ_OWN_CODE: 'false', ...env },
       });
       const calls = fs.existsSync(`${dir}/calls`) ? fs.readFileSync(`${dir}/calls`, 'utf-8') : '';
       return { code: r.status, out: r.stdout + r.stderr, on: / --plugins\b/.test(calls), // The folder is matched by name: on Windows, bash prints the same path in another form (/c/... for C:\...).
@@ -188,7 +190,9 @@ describe('action.yml and the example workflows', () => {
       // The action it uses takes the pull request number from the artifact only, and says the report is unverified.
       const step = (postAction.runs.steps as Step[]).find((s) => s.run !== undefined)!;
       expect(step.env).toMatchObject({ PR_NUMBER: '', UNTRUSTED: '${{ inputs.untrusted }}', EXPECTED_HEAD_SHA: '${{ inputs.expected-head-sha }}' });
-      expect(postAction.inputs['untrusted'].default).toBe('true');
+      // 'auto' is unverified, unless GitHub's own event says the run was for this repository.
+      expect(postAction.inputs['untrusted'].default).toBe('auto');
+      expect(step.env).toMatchObject({ RUN_REPOSITORY: '${{ github.event.workflow_run.head_repository.full_name }}' });
       expect(postAction.inputs['expected-head-sha'].required).toBe(true);
       expect((postAction.runs.steps as Step[]).some((s) => /checkout|npx|npm /.test(`${s.uses ?? ''} ${s.run ?? ''}`))).toBe(false);
     });

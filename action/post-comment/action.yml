@@ -22,11 +22,18 @@ inputs:
       is only posted on a pull request whose head is this commit.
     required: true
   untrusted:
-    description: "'true' (the default) when the report may come from a fork: a line says so, and @names in it are made inert."
-    default: 'true'
+    description: >-
+      'true' for a report that may come from a fork: a line says so, and @names in it are made inert. 'auto', the
+      default, does that unless GitHub says that the run which made the report was for a branch of this repository.
+    default: auto
   github-token:
     description: 'Token with `pull-requests: write`.'
     default: ${{ github.token }}
+  comment-author:
+    description: >-
+      Login of the account that `github-token` belongs to, such as my-app[bot]. Only a comment by this account
+      is updated. Needed with a token of your own if aws-viz can't find out whose it is; a warning says so.
+    default: ''
   node-version:
     description: Version of Node.js to install.
     default: '26'
@@ -45,6 +52,9 @@ runs:
         ARTIFACT_DIR: ${{ inputs.artifact-dir }}
         EXPECTED_HEAD_SHA: ${{ inputs.expected-head-sha }}
         UNTRUSTED: ${{ inputs.untrusted }}
+        # From GitHub's own event, not from the artifact.
+        RUN_REPOSITORY: ${{ github.event.workflow_run.head_repository.full_name }}
+        BOT_LOGIN: ${{ inputs.comment-author }}
         # Never taken from the environment of the job: the number comes from the artifact and is checked.
         PR_NUMBER: ''
       run: node "$GITHUB_ACTION_PATH/../post-comment.js"

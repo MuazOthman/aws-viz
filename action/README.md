@@ -32,16 +32,18 @@ steps:
 | Input | Default | Meaning |
 |---|---|---|
 | `working-directory` | `.` | Folder of the aws-viz project in the repository. |
-| `base-ref` | base commit of the pull request | What the diagram is compared with. |
+| `base-ref` | what the pull request would be merged into | What the diagram is compared with: a commit, a branch such as `main`, or a tag. See [below](#what-it-is-compared-with). |
 | `fail-on` | `errors,stale,stateful-removal` | What fails the check. See below. |
 | `version` | the version released with the action | Version of the npm package `@muazothman/aws-viz` to run. |
 | `comment` | `true` | Write the comment. Only works for pull requests from the same repository; set `false` in the two-workflow design. |
 | `plugins` | `auto` | Load the plugins named in `aws-viz.config.json`. See [Plugins](#plugins). |
 | `labels` | labels of the pull request | JSON list of label names, used for the approval label. |
 | `approval-label` | `allow-remove` | Label that approves removing stateful resources. |
+| `comment-id` | the project's folder | Which report this is, if a pull request gets more than one. See [Several projects](#several-projects-in-one-repository). |
 | `artifact-name` | `aws-viz-report` | Name of the artifact with the report. |
 | `node-version` | `26` | Node.js to install. |
 | `github-token` | the workflow's token | Token used to write the comment. |
+| `comment-author` | found out from the token | Login of the account `github-token` belongs to, such as `my-app[bot]`. Only a comment by this account is updated. Set it if the log warns that a second comment would be added. |
 
 Outputs: `conclusion` (`success` or `failure`) and `report-dir`.
 
@@ -53,14 +55,32 @@ npx @muazothman/aws-viz ci report --base origin/main
 
 It writes `comment.md`, `report.html` and `result.json` into `.aws-viz-report` and changes nothing else.
 
+## What it is compared with
+
+`actions/checkout` checks out a merge commit that GitHub makes: the base branch with the pull request on top. The
+report compares it with the base branch in that commit, so changes other people have merged since the pull
+request was opened are not shown as part of it. If something else is checked out, such as the head of the
+pull request, the report compares it with the commit where that left the base branch.
+
+With `fetch-depth: 0` everything needed is there. Otherwise the action fetches it, which needs credentials in a
+private repository: `persist-credentials: false` then only works together with `fetch-depth: 0`.
+
+## Several projects in one repository
+
+Use the action once for each folder, with its own `working-directory` and its own `artifact-name`. Each project gets
+a comment of its own, with the folder in the heading. For two reports on one folder, set `comment-id` as well.
+In the two-workflow design, the second workflow then downloads and posts each artifact.
+
 ## What the comment contains
 
 1. One line that sums it up, for example
    `2 added, 1 changed, 1 removed · 3 permission changes · 2 new findings · generated files out of date`.
 2. The diagram, drawn by GitHub from Mermaid text, with added, changed and removed resources marked.
    Removed resources are still drawn, with dashed lines.
-3. The resource changes as a table, and the plan as text (folded).
-4. Permission changes: who may now do what to what, with a risk level.
+3. The resource changes as a table, and the plan as text (folded). Changed boxes, and changes of the template
+   that come from a box or the config (a NAT gateway, alarms, a value for one environment), are listed too.
+4. Permission changes: who may now do what to what, with a risk level. Access that was added to the template by
+   hand is included, and marked as such.
 5. The change in estimated monthly cost.
 6. New findings only: problems that are in the diagram now and were not there before the pull request.
    Findings that were already there are counted, not listed.
@@ -148,9 +168,11 @@ it as data:
   no control characters;
 - only the files `comment.md` and `pr-number.txt` are read, and only if they are plain files;
 - a line is added that says the report comes from a fork and is unchecked, and every `@name` in it is
-  made inert, so that it cannot notify anyone.
+  made inert, so that it cannot notify anyone. This is left out only if GitHub's own event says that the run
+  was for a branch of this repository; nothing in the artifact can switch it off.
 
-The existing comment is found by its marker **and** its author (the Actions bot), so nobody can make
+The existing comment is found by its marker **and** its author (the Actions bot, or the account of your own
+token), so nobody can make
 the action overwrite another comment by writing the marker in it.
 
 **Text from the diagram stays text.** Labels, names and messages are escaped before they go into the
