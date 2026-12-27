@@ -7,7 +7,7 @@
  *   --check  Change nothing; fail if the file is not what the catalog gives. For CI.
  *   --dist   Use the built package in dist/ (run `pnpm build` first) instead of the sources.
  *
- * Without --dist the sources are loaded through ts-node, without type checking, so no build is needed.
+ * Without --dist the sources are loaded through tsx, without type checking, so no build is needed.
  */
 const fs = require('fs');
 const path = require('path');
@@ -25,7 +25,7 @@ function load() {
     }
     return { library: require(path.join(built, 'library')), kinds: require(path.join(built, 'kinds')) };
   }
-  require('ts-node').register({ transpileOnly: true, project: path.join(root, 'tsconfig.json') });
+  require('tsx/cjs');
   return { library: require(path.join(root, 'src', 'core', 'library')), kinds: require(path.join(root, 'src', 'core', 'kinds')) };
 }
 

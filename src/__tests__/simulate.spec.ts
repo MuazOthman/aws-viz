@@ -1,4 +1,6 @@
-import * as ts from 'typescript';
+import type { Node, StringLiteral } from 'typescript/ast';
+import { isCallExpression, isIdentifier, isImportDeclaration, isNewExpression, isTaggedTemplateExpression } from 'typescript/ast/is';
+import { parse, transpile } from './typescript';
 import { defaultCatalog } from '../core/kinds';
 import {
   checkCapacity, explainArchitecture, formatCapacity, formatFailure, formatWalk, LIMITS, matchEventPattern, matchHttpRoute, matchS3Key, matchSnsFilter,
@@ -482,19 +484,19 @@ describe('checkCapacity', () => {
 describe('walkToTest', () => {
   /** Fails on any syntax error, then lists what the file calls and imports. */
   const inspect = (source: string) => {
-    const result = ts.transpileModule(source, { reportDiagnostics: true, compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } });
-    expect((result.diagnostics ?? []).map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n'))).toEqual([]);
-    const file = ts.createSourceFile('walk.test.ts', source, ts.ScriptTarget.ES2022, true);
+    const result = transpile(source, 'esnext');
+    expect(result.errors).toEqual([]);
+    const { file } = parse('walk.test.ts', source);
     const calls: string[] = [];
     const imports: string[] = [];
-    const visit = (node: ts.Node): void => {
-      if (ts.isCallExpression(node)) calls.push(node.expression.getText(file));
-      if (ts.isImportDeclaration(node)) imports.push((node.moduleSpecifier as ts.StringLiteral).text);
-      if (ts.isTaggedTemplateExpression(node) || ts.isNewExpression(node)) calls.push(`!${node.getText(file)}`);
-      ts.forEachChild(node, visit);
+    const visit = (node: Node): void => {
+      if (isCallExpression(node)) calls.push(node.expression.getText(file));
+      if (isImportDeclaration(node)) imports.push((node.moduleSpecifier as StringLiteral).text);
+      if (isTaggedTemplateExpression(node) || isNewExpression(node)) calls.push(`!${node.getText(file)}`);
+      node.forEachChild(visit);
     };
     visit(file);
-    return { calls, imports, output: result.outputText };
+    return { calls, imports, output: result.code };
   };
   const ALLOWED_CALL = /^(describe|test|test\.todo|expect|expect\(result\)\.toBeDefined|[A-Za-z_][A-Za-z0-9_]*Handler)$/;
 
@@ -568,11 +570,11 @@ describe('walkToTest', () => {
       expect(imports).toEqual(['vitest', '../src/handlers/Worker/Worker']);
       for (const c of calls) expect(c).toMatch(ALLOWED_CALL);
       // Nothing from the labels became a statement: no process, require or extra import outside strings and comments.
-      const file = ts.createSourceFile('x.ts', source, ts.ScriptTarget.ES2022, true);
+      const { file } = parse('x.ts', source);
       const identifiers = new Set<string>();
-      const visit = (n: ts.Node): void => {
-        if (ts.isIdentifier(n)) identifiers.add(n.text);
-        ts.forEachChild(n, visit);
+      const visit = (n: Node): void => {
+        if (isIdentifier(n)) identifiers.add(n.text);
+        n.forEachChild(visit);
       };
       visit(file);
       expect([...identifiers].sort()).toEqual(['Handler', 'WorkerHandler', 'describe', 'event', 'expect', 'result', 'test', 'todo'].filter((i) => identifiers.has(i)).sort());

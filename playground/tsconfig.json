@@ -1,8 +1,8 @@
 {
   "compilerOptions": {
-    "moduleResolution": "node",
-    "target": "ES2020",
-    "module": "ES2020",
+    "moduleResolution": "bundler",
+    "target": "ES2022",
+    "module": "esnext",
     "strict": true,
     "noImplicitReturns": true,
     "noFallthroughCasesInSwitch": true,
@@ -12,7 +12,6 @@
     "esModuleInterop": true,
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "types": [],
-    "baseUrl": ".",
     "paths": { "aws-viz-engine": ["../src/browser.ts"] }
   },
   "include": ["src"]

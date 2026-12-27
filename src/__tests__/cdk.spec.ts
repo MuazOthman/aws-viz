@@ -1,4 +1,6 @@
-import * as ts from 'typescript';
+import type { Node } from 'typescript/ast';
+import { isIdentifier } from 'typescript/ast/is';
+import { parse as parseTypeScript } from './typescript';
 import { normaliseConfig } from '../core/config';
 import { Diagnostics } from '../core/diagnostics';
 import { emitCdk, CDK_GENERATED_STACK, CdkOptions } from '../core/emit/cdk';
@@ -27,14 +29,13 @@ const actionsIn = (text: string) => [...text.matchAll(/'([a-z0-9-]+:[A-Za-z*]+)'
 
 /** Parses generated TypeScript and returns its syntax errors and every identifier in it. */
 function parse(code: string) {
-  const file = ts.createSourceFile('stack.ts', code, ts.ScriptTarget.ES2022, true);
+  const { file, errors } = parseTypeScript('stack.ts', code);
   const identifiers = new Set<string>();
-  const visit = (node: ts.Node) => {
-    if (ts.isIdentifier(node)) identifiers.add(node.text);
-    ts.forEachChild(node, visit);
+  const visit = (node: Node) => {
+    if (isIdentifier(node)) identifiers.add(node.text);
+    node.forEachChild(visit);
   };
   visit(file);
-  const errors = (file as unknown as { parseDiagnostics: ts.Diagnostic[] }).parseDiagnostics;
   return { errors, identifiers };
 }
 

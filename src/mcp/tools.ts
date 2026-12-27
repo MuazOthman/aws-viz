@@ -1,12 +1,14 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import type { Config } from '../core/config';
+import { estimateCost, formatCost } from '../core/cost';
 import { CODES, countBySeverity } from '../core/diagnostics';
 import { formatChangeSet } from '../core/format';
+import { importToDrawio } from '../core/import';
 import { Catalog, defaultCatalog } from '../core/kinds';
 import { Diagnostics } from '../core/diagnostics';
 import type { ChangeSet, Diagnostic, ResourceChange } from '../core/model';
 import type { Plan } from '../core/plan';
+import { formatReview, review } from '../core/review';
 import { checkCapacity, explainArchitecture, formatCapacity, formatFailure, formatWalk, LIMITS, SimulationError, walkEvent, walkFailure, WalkInput } from '../core/simulate';
 import { isPlainObject, sha256, stableStringify } from '../core/util';
 import { readYaml } from '../core/yaml/cfn';
@@ -143,37 +145,6 @@ function refusalForStateful(plan: Plan): string | undefined {
   );
 }
 
-/** Loads a part of aws-viz that may be missing from a build, with a clear error instead of a crash. */
-function optionalModule<T>(what: string, load: () => unknown, check: (m: Record<string, unknown>) => boolean): T {
-  let mod: unknown;
-  try {
-    mod = load();
-  } catch {
-    throw new ToolError(`${what} is not available in this build of aws-viz.`);
-  }
-  if (!isPlainObject(mod) && typeof mod !== 'object') throw new ToolError(`${what} is not available in this build of aws-viz.`);
-  if (!check(mod as Record<string, unknown>)) throw new ToolError(`${what} is not available in this build of aws-viz.`);
-  return mod as T;
-}
-
-interface ReviewModule {
-  review(input: { model: Plan['model']; config: Config; catalog: Catalog; template?: Record<string, unknown>; currentTemplate?: unknown }): Diagnostic[];
-  formatReview?(findings: Diagnostic[], catalog?: Catalog): string;
-}
-interface CostModule {
-  estimateCost(model: Plan['model'], options: { catalog: Catalog; region?: string }): unknown;
-  formatCost?(estimate: unknown): string;
-}
-interface ImportModule {
-  importToDrawio(templateText: string, options: { catalog: Catalog; file?: string }): unknown;
-}
-
-/* oxlint-disable typescript/no-require-imports */
-const loadReview = (): ReviewModule => optionalModule<ReviewModule>('The review', () => require('../core/review'), (m) => typeof m['review'] === 'function');
-const loadCost = (): CostModule => optionalModule<CostModule>('The cost estimate', () => require('../core/cost'), (m) => typeof m['estimateCost'] === 'function');
-const loadImport = (): ImportModule => optionalModule<ImportModule>('Importing a template', () => require('../core/import'), (m) => typeof m['importToDrawio'] === 'function');
-/* oxlint-enable typescript/no-require-imports */
-
 const SIMULATION_NOTE = "It models AWS's documented behaviour from the diagram; it does not run the user's code and reads nothing from their AWS account. Say so when you report the result.";
 
 function limitsSummary(): string {
@@ -261,7 +232,6 @@ export function createTools(catalog: Catalog = defaultCatalog()): Tool[] {
       description: 'Runs the aws-viz review rules (security, reliability, cost, clarity) over the project and returns the findings as text and as JSON diagnostics with codes, the shapes concerned and hints. Changes nothing.',
       inputSchema: schema({ path: DIAGRAM_PATH }),
       run(args, ctx) {
-        const mod = loadReview();
         const p = planOf(ctx, args);
         const config = loadConfig(ctx.cwd).config;
         const onDisk = readProjectFile(ctx.cwd, config.template);
@@ -271,8 +241,8 @@ export function createTools(catalog: Catalog = defaultCatalog()): Tool[] {
         } catch {
           currentTemplate = undefined;
         }
-        const findings = mod.review({ model: p.model, config, catalog: ctx.catalog, template: p.template, ...(currentTemplate !== undefined ? { currentTemplate } : {}) });
-        const text = typeof mod.formatReview === 'function' ? mod.formatReview(findings, ctx.catalog) : `${findings.length} finding${findings.length === 1 ? '' : 's'}.`;
+        const findings = review({ model: p.model, config, catalog: ctx.catalog, template: p.template, ...(currentTemplate !== undefined ? { currentTemplate } : {}) });
+        const text = formatReview(findings, ctx.catalog);
         return { text: [text, json({ counts: countBySeverity(findings), findings: findings.map(diagnosticJson) })] };
       },
     },
@@ -283,11 +253,10 @@ export function createTools(catalog: Catalog = defaultCatalog()): Tool[] {
       description: 'Estimates the monthly AWS cost of the architecture from the diagram and the expected usage written on its shapes (cost.* properties), using the price data that ships with aws-viz. Returns text and JSON. An estimate, not a quote: read its assumptions and exclusions to the user. Changes nothing.',
       inputSchema: schema({ path: DIAGRAM_PATH, region: { type: 'string', description: 'AWS region whose prices to use, for example "eu-west-1". Defaults to us-east-1.' } }),
       run(args, ctx) {
-        const mod = loadCost();
         const p = planOf(ctx, args);
         const region = optionalString(args, 'region');
-        const estimate = mod.estimateCost(p.model, { catalog: ctx.catalog, ...(region ? { region } : {}) });
-        return { text: [...(typeof mod.formatCost === 'function' ? [mod.formatCost(estimate)] : []), json(estimate)] };
+        const estimate = estimateCost(p.model, { catalog: ctx.catalog, ...(region ? { region } : {}) });
+        return { text: [formatCost(estimate), json(estimate)] };
       },
     },
     {
@@ -408,7 +377,6 @@ export function createTools(catalog: Catalog = defaultCatalog()): Tool[] {
         ['output'],
       ),
       run(args, ctx) {
-        const mod = loadImport();
         const config = loadConfig(ctx.cwd).config;
         const templatePath = inside(ctx, optionalString(args, 'template_path') ?? config.template);
         const output = inside(ctx, String(args['output']));
@@ -418,20 +386,16 @@ export function createTools(catalog: Catalog = defaultCatalog()): Tool[] {
         if (fs.existsSync(resolveInside(ctx.cwd, output))) throw new ToolError(`'${output}' already exists. import_template never overwrites; choose another name.`);
         const template = readProjectFile(ctx.cwd, templatePath);
         if (template === undefined) throw new ToolError(`The template '${templatePath}' does not exist in the project folder.`);
-        const imported = mod.importToDrawio(template, { catalog: ctx.catalog, file: templatePath });
-        const drawio = typeof imported === 'string' ? imported : isPlainObject(imported) && typeof imported['drawio'] === 'string' ? imported['drawio'] : undefined;
-        if (drawio === undefined) throw new ToolError('Importing a template is not available in this build of aws-viz.');
-        const result = isPlainObject(imported) && isPlainObject(imported['result']) ? imported['result'] : {};
-        const notes = (Array.isArray(result['notes']) ? result['notes'] : []) as Diagnostic[];
+        const { drawio, result } = importToDrawio(template, { catalog: ctx.catalog, file: templatePath });
         const summary = {
           template: templatePath,
           output,
           bytes: drawio.length,
-          resources: Array.isArray(result['resources']) ? result['resources'].length : undefined,
-          connections: Array.isArray(result['connections']) ? result['connections'].length : undefined,
-          notes: notes.filter((n) => isPlainObject(n) && Array.isArray(n.shapes)).map(diagnosticJson),
+          resources: result.resources.length,
+          connections: result.connections.length,
+          notes: result.notes.map(diagnosticJson),
         };
-        if (notes.some((n) => n?.severity === 'error')) return { text: [`Nothing was written: the template could not be imported.\n${json(summary)}`], isError: true };
+        if (result.notes.some((n) => n.severity === 'error')) return { text: [`Nothing was written: the template could not be imported.\n${json(summary)}`], isError: true };
         const confirmHash = sha256(stableStringify({ template: sha256(template), output, drawio: sha256(drawio) }));
         const confirm = optionalString(args, 'confirm_hash');
         if (confirm === undefined) {

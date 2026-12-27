@@ -1,5 +1,5 @@
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
-import pako from 'pako';
+import * as pako from 'pako';
 import { Diagnostics } from '../diagnostics';
 import { Rect } from '../model';
 import { extractInnerText } from './html';

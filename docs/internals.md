@@ -99,7 +99,7 @@ target in order to decide what to generate. If a new one needs something the int
 
 ## Tests
 
-`pnpm test` runs everything in `src/**/*.spec.ts` with jest (transpile only). `pnpm typecheck` checks
+`pnpm test` runs everything in `src/**/*.spec.ts` with Vitest (transpile only). `pnpm typecheck` checks
 types. `pnpm check:output` runs `cfn-lint`, the SAM transform and the generated-project checks over
 every sample. `pnpm check:cdk` and `pnpm check:terraform` run real `cdk synth` and `terraform validate`.
 `pnpm run docs` regenerates the reference pages and the config schema; `pnpm shape-library` the draw.io library. Prefer behaviour

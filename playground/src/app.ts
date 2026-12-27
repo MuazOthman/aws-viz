@@ -374,7 +374,7 @@ byId('zip-download').addEventListener('click', () => {
   if (!analysis) return;
   try {
     const zip = createZip(analysis.plan.writes, { deflateRaw: (data) => deflateRaw(data) });
-    download(`${stem(analysis.file)}-aws-viz.zip`, zip, 'application/zip');
+    download(`${stem(analysis.file)}-aws-viz.zip`, new Uint8Array(zip), 'application/zip');
   } catch (e) {
     showError(`The zip file could not be made: ${e instanceof Error ? e.message : String(e)}`);
   }

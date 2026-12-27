@@ -1,5 +1,5 @@
 /** Properties that must always hold (section 11.3 of the plan), checked with random diagrams. */
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { compressDrawio, drawio, memoryProject, TestEdge, TestPage, TestShape } from '../testing';
 import { parseDrawio } from '../core/parser/drawio';
 import { Diagnostics } from '../core/diagnostics';
@@ -97,7 +97,9 @@ describe('properties', () => {
   });
 
   test('logical IDs from any text are valid or empty', () => {
-    fc.assert(fc.property(fc.string({ unit: 'grapheme' }), (s) => expect(toLogicalId(s)).toMatch(/^([A-Za-z][A-Za-z0-9]*)?$/)));
+    fc.assert(fc.property(fc.string({ unit: 'grapheme' }), (s) => {
+      expect(toLogicalId(s)).toMatch(/^([A-Za-z][A-Za-z0-9]*)?$/);
+    }));
   });
 
   test('the parser returns diagnostics, and never crashes or hangs, on damaged files', () => {
@@ -180,9 +182,9 @@ Outputs:
   const parent = fc.constantFrom(['Resources', 'Worker', 'Properties'], ['Resources', 'Worker', 'Properties', 'Environment', 'Variables'], ['Resources', 'Added', 'Properties'], ['Globals', 'Function'], ['Outputs', 'X'], ['Parameters', 'Stage'], ['Resources', 'Worker', 'Metadata', 'Deep', 'Deeper']);
   const edit: fc.Arbitrary<Edit> = fc.oneof(
     fc.record({ op: fc.constant('set' as const), path: fc.tuple(parent, key).map(([p, k]) => [...p, k]), value }),
-    fc.record({ op: fc.constant('add' as const), path: fc.constantFrom(['Resources', 'Worker', 'Properties', 'Policies'], ['Resources', 'Worker', 'DependsOn'], ['Resources', 'Added', 'Properties', 'Policies']), value }),
+    fc.record({ op: fc.constant('add' as const), path: fc.constantFrom<string[]>(['Resources', 'Worker', 'Properties', 'Policies'], ['Resources', 'Worker', 'DependsOn'], ['Resources', 'Added', 'Properties', 'Policies']), value }),
     fc.record({ op: fc.constant('delete' as const), path: fc.tuple(parent, key).map(([p, k]) => [...p, k]) }),
-    fc.record({ op: fc.constant('remove' as const), path: fc.constant(['Resources', 'Worker', 'Properties', 'Policies']), value }),
+    fc.record({ op: fc.constant('remove' as const), path: fc.constant<string[]>(['Resources', 'Worker', 'Properties', 'Policies']), value }),
   );
   // Lines that no edit above is allowed to touch.
   const untouchable = ['# Header comment', "AWSTemplateFormatVersion: '2010-09-09'", '  # A hand-written role', '            Principal: { Service: lambda.amazonaws.com }', '      Description: >-', '        A folded', '        description', '      Handler: index.handler   # mine', '          B: !GetAtt MyRole.Arn', '    Value: !GetAtt MyRole.Arn'];

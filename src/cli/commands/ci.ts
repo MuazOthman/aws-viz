@@ -1,6 +1,7 @@
 import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
+import * as cost from '../../core/cost';
 import { diffModels, formatModelDiff } from '../../core/diff';
 import type { Catalog } from '../../core/kinds';
 import type { AppModel, Diagnostic } from '../../core/model';
@@ -37,11 +38,9 @@ function readLabels(value: string | boolean | string[] | undefined): string[] {
   });
 }
 
-/** The cost module is loaded when it is there; the report is complete without it. */
+/** The report is complete without a cost estimate, so a failure here is only a note. */
 function costFor(model: AppModel, before: AppModel, catalog: Catalog, env: NodeJS.ProcessEnv, wantedRegion: string | undefined): { markdown?: string; html?: HtmlReportInput['cost']; note?: string } {
   try {
-    // oxlint-disable-next-line typescript/no-require-imports
-    const cost = require('../../core/cost') as typeof import('../../core/cost');
     const prices = cost.loadPrices();
     const has = (r: string | undefined): r is string => r !== undefined && Object.prototype.hasOwnProperty.call(prices.regions, r);
     const fromEnv = env['AWS_REGION'] || env['AWS_DEFAULT_REGION'];
@@ -64,9 +63,8 @@ function costFor(model: AppModel, before: AppModel, catalog: Catalog, env: NodeJ
         priceDate: now.priceDate,
       },
     };
-  } catch (e) {
-    const missing = (e as { code?: string }).code === 'MODULE_NOT_FOUND';
-    return { note: missing ? 'Cost is not part of this version of aws-viz, so the report has no cost section.' : 'The cost could not be estimated, so the report has no cost section.' };
+  } catch {
+    return { note: 'The cost could not be estimated, so the report has no cost section.' };
   }
 }
 

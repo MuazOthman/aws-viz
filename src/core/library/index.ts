@@ -5,7 +5,7 @@
  * The file format is draw.io's custom library: `<mxlibrary>` around a JSON array, each entry holding the
  * XML of an `mxGraphModel`. draw.io accepts that XML as it is, or deflated and base64-encoded.
  */
-import pako from 'pako';
+import * as pako from 'pako';
 import type { Catalog, KindDefinition } from '../kinds/registry';
 import { COMMON_SETTINGS } from '../kinds/registry';
 import { EDGE_STYLE, styleForKind } from './styles';

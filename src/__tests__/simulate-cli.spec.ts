@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import * as ts from 'typescript';
+import { transpile } from './typescript';
 import type { CommandContext } from '../cli/command';
 import { commands } from '../cli/commands/simulate';
 import { drawio } from '../testing';
@@ -55,7 +55,7 @@ describe('aws-viz simulate', () => {
     expect(written.code).toBe(0);
     const file = fs.readFileSync(path.join(dir, 'tests/orders.test.ts'), 'utf-8');
     expect(file).toContain("from \"../src/handlers/PlaceOrder/PlaceOrder\"");
-    expect(ts.transpileModule(file, { reportDiagnostics: true }).diagnostics).toEqual([]);
+    expect(transpile(file).errors).toEqual([]);
     fs.writeFileSync(path.join(dir, 'tests/orders.test.ts'), 'mine');
     const again = await run(['event'], { start: 'POST /orders', 'write-test': 'tests/orders.test.ts' });
     expect(again.code).toBe(1);

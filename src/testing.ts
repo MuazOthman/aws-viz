@@ -2,6 +2,7 @@
  * Helpers for building small draw.io diagrams in tests and examples.
  * Not part of the public API.
  */
+import * as pako from 'pako';
 import { normaliseConfig, Config } from './core/config';
 import { defaultCatalog } from './core/kinds';
 import type { Catalog } from './core/kinds';
@@ -110,8 +111,6 @@ export function memoryProject(files: Record<string, string>, config: unknown = u
 
 /** Rewrites an uncompressed draw.io file the way draw.io stores compressed pages. */
 export function compressDrawio(text: string, markAttribute = true): string {
-  // oxlint-disable-next-line typescript/no-require-imports
-  const pako = require('pako') as typeof import('pako');
   const out = text.replace(/(<diagram\b[^>]*>)([\s\S]*?)(<\/diagram>)/g, (_m, open: string, body: string, close: string) => {
     const deflated = pako.deflateRaw(new TextEncoder().encode(encodeURIComponent(body)));
     let binary = '';

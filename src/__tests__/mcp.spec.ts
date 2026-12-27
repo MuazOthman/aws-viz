@@ -10,16 +10,6 @@ import { commands as mcpCommands } from '../cli/commands/mcp';
 import { commands as simulateCommands } from '../cli/commands/simulate';
 import { drawio, TestEdge, TestShape } from '../testing';
 
-const available = (name: string): boolean => {
-  try {
-    // oxlint-disable-next-line typescript/no-require-imports
-    require(`../core/${name}`);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
 const SHAPES: TestShape[] = [
   { id: 'api', type: 'endpoint', label: 'POST /orders' },
   { id: 'place', type: 'function', label: 'Place Order' },
@@ -254,17 +244,12 @@ describe('read-only tools', () => {
     expect(call(ctx, 'explain_architecture').texts[0]).toBe(first.texts[0]);
   });
 
-  test('review and estimate_cost answer, or say clearly that the build lacks them', () => {
+  test('review and estimate_cost answer', () => {
     const ctx = createServer({ cwd: project() });
-    for (const [tool, module] of [['review', 'review'], ['estimate_cost', 'cost']]) {
+    for (const tool of ['review', 'estimate_cost']) {
       const result = call(ctx, tool);
-      if (available(module)) {
-        expect(result.isError).toBe(false);
-        expect(() => lastJson(result)).not.toThrow();
-      } else {
-        expect(result.isError).toBe(true);
-        expect(result.texts[0]).toContain('not available in this build');
-      }
+      expect(result.isError).toBe(false);
+      expect(() => lastJson(result)).not.toThrow();
     }
     expect(fs.readdirSync(ctx.cwd)).toEqual(['app.drawio']);
   });
@@ -365,7 +350,7 @@ describe('write tools', () => {
       for (const bad of escapes) {
         const result = call(ctx, tool, { path: bad });
         expect(result.isError).toBe(true);
-        if (available(tool === 'estimate_cost' ? 'cost' : 'review') || !['review', 'estimate_cost'].includes(tool)) expect(result.texts[0]).toContain('AVZ409');
+        expect(result.texts[0]).toContain('AVZ409');
       }
     }
     expect(call(ctx, 'validate_diagram', { diagram: '<mxfile/>', path: '../x.drawio' }).texts[0]).toContain('AVZ409');
@@ -373,7 +358,7 @@ describe('write tools', () => {
     for (const args of [{ output: '../evil.drawio' }, { output: path.join(outside, 'evil.drawio') }, { output: 'link/evil.drawio' }, { output: 'new.drawio', template_path: `../${path.basename(outside)}/template.yaml` }]) {
       const result = call(ctx, 'import_template', args);
       expect(result.isError).toBe(true);
-      if (available('import')) expect(result.texts[0]).toContain('AVZ409');
+      expect(result.texts[0]).toContain('AVZ409');
     }
     expect(fs.readdirSync(outside).sort()).toEqual(['secret.drawio', 'template.yaml']);
     expect(fs.readdirSync(ctx.cwd).sort()).toEqual(['app.drawio', 'link']);
@@ -427,8 +412,7 @@ describe('write tools', () => {
     expect(call(ctx, 'generate', { confirm_hash: planned.inputHash }).isError).toBe(true);
   });
 
-  const importing = available('import') ? test : test.skip;
-  importing('import_template writes one new diagram, after the same two steps, and never overwrites', () => {
+  test('import_template writes one new diagram, after the same two steps, and never overwrites', () => {
     const template = ['AWSTemplateFormatVersion: "2010-09-09"', 'Transform: AWS::Serverless-2016-10-31', 'Resources:', '  Jobs:', '    Type: AWS::SQS::Queue', '  Worker:', '    Type: AWS::Serverless::Function', '    Properties:', '      Handler: index.handler', '      Runtime: nodejs22.x', '      CodeUri: ./', '      Events:', '        JobsQueue:', '          Type: SQS', '          Properties:', '            Queue: !GetAtt Jobs.Arn', ''].join('\n');
     const ctx = createServer({ cwd: project({ 'template.yaml': template, 'existing.drawio': 'mine' }) });
     expect(call(ctx, 'import_template', { output: 'existing.drawio' }).texts[0]).toContain('already exists');
@@ -457,13 +441,6 @@ describe('write tools', () => {
     expect(lastJson(call(ctx, 'validate_diagram', { path: 'imported.drawio' })).resources.map((r: any) => r.logicalId).sort()).toEqual(['Jobs', 'Worker']);
   });
 
-  test('without the importer, import_template says so', () => {
-    if (available('import')) return;
-    const ctx = createServer({ cwd: project({ 'template.yaml': 'Resources: {}\n' }) });
-    const result = call(ctx, 'import_template', { output: 'x.drawio' });
-    expect(result.isError).toBe(true);
-    expect(result.texts[0]).toContain('not available in this build');
-  });
 });
 
 describe('command line', () => {
@@ -479,14 +456,14 @@ describe('command line', () => {
 
   test('a plugin that prints does not break the protocol', () => {
     const root = path.join(__dirname, '..', '..');
-    const register = require.resolve('ts-node/register/transpile-only');
+    const register = require.resolve('tsx/cjs');
     const dir = project({
       'app.drawio': drawio({ shapes: SHAPES, edges: EDGES }),
       'aws-viz.config.json': JSON.stringify({ plugins: ['./loud.js'] }),
       'loud.js': "console.log('LOUD at load'); process.stdout.write('LOUD again\\n'); module.exports = { name: 'loud', reviewRules: [{ code: 'LOUD1', severity: 'info', area: 'clarity', title: 't', explain: 'e', check() { console.log('LOUD in a rule'); } }] };",
     });
     const input = [{ jsonrpc: '2.0', id: 1, method: 'ping' }, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'review', arguments: {} } }].map((l) => `${JSON.stringify(l)}\n`).join('');
-    const run = spawnSync(process.execPath, ['-r', register, path.join(root, 'src', 'mcp', 'main.ts'), '--cwd', dir, '--plugins'], { input, encoding: 'utf-8', cwd: root, timeout: 60000, env: { ...process.env, TS_NODE_PROJECT: path.join(root, 'tsconfig.json') } });
+    const run = spawnSync(process.execPath, ['-r', register, path.join(root, 'src', 'mcp', 'main.ts'), '--cwd', dir, '--plugins'], { input, encoding: 'utf-8', cwd: root, timeout: 60000 });
     expect(run.status).toBe(0);
     expect(run.stdout.trim().split('\n').map((l) => JSON.parse(l).id)).toEqual([1, 2]);
     for (const said of ['at load', 'again', 'in a rule']) expect(run.stderr).toContain(`LOUD ${said}`);
@@ -498,7 +475,7 @@ describe('command line', () => {
     const source = path.join(root, 'src', 'mcp', 'main.ts');
     let register: string | undefined;
     try {
-      register = require.resolve('ts-node/register/transpile-only');
+      register = require.resolve('tsx/cjs');
     } catch {
       register = undefined;
     }
@@ -513,10 +490,10 @@ describe('command line', () => {
     const input = lines.map((l) => JSON.stringify(l)).join('\n') + '\nnot json\n';
     const args = register ? ['-r', register, source, '--cwd', dir, '--read-only'] : fs.existsSync(compiled) ? [compiled, '--cwd', dir, '--read-only'] : undefined;
     if (!args) {
-      console.warn('Skipped: neither ts-node nor a compiled server is available to spawn.');
+      console.warn('Skipped: neither tsx nor a compiled server is available to spawn.');
       return;
     }
-    const run = spawnSync(process.execPath, args, { input, encoding: 'utf-8', cwd: root, timeout: 60000, env: { ...process.env, TS_NODE_PROJECT: path.join(root, 'tsconfig.json') } });
+    const run = spawnSync(process.execPath, args, { input, encoding: 'utf-8', cwd: root, timeout: 60000 });
     if (run.error || run.status === null) {
       console.warn(`Skipped: the server could not be spawned (${run.error?.message ?? 'no exit status'}).`);
       return;

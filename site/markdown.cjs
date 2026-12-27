@@ -9,7 +9,7 @@
  * empty named anchor, `<a id="name"></a>`, which the generated reference pages use as link targets. Link targets are limited to http, https, mailto
  * and relative addresses. Not a full CommonMark implementation.
  *
- * CommonJS, so that both site/build.mjs and the jest tests can load it.
+ * CommonJS, so that both site/build.mjs and the tests can load it.
  */
 'use strict';
 

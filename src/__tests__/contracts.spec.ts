@@ -1,6 +1,8 @@
 import { spawnSync } from 'child_process';
 import * as path from 'path';
-import * as ts from 'typescript';
+import { SyntaxKind, type Node } from 'typescript/ast';
+import { isIdentifier } from 'typescript/ast/is';
+import { parse, transpile, typecheck } from './typescript';
 import { parse as parseYaml } from 'yaml';
 import { normaliseConfig } from '../core/config';
 import { compileSchema, emitContracts, emitOpenApi, emitPython, emitTypes, mayWriteOpenApi, typeName, withContractSettings } from '../core/contracts';
@@ -30,24 +32,6 @@ const problems = (m: AppModel) => m.diagnostics.filter((d) => d.severity !== 'in
 // ---------------------------------------------------------------------------------------------
 // Compiling and running generated TypeScript
 
-/** Type-checks files held in memory with the strict settings of a generated project. Returns the errors. */
-function typecheck(files: Record<string, string>): string[] {
-  const options: ts.CompilerOptions = { strict: true, noEmit: true, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, moduleResolution: ts.ModuleResolutionKind.Node10, types: [], skipLibCheck: true };
-  const host = ts.createCompilerHost(options);
-  const original = { fileExists: host.fileExists.bind(host), readFile: host.readFile.bind(host), getSourceFile: host.getSourceFile.bind(host) };
-  const virtual = new Map(Object.entries(files).map(([name, text]) => [path.resolve('/virtual', name), text]));
-  host.fileExists = (f) => virtual.has(path.resolve(f)) || original.fileExists(f);
-  const directoryExists = host.directoryExists?.bind(host);
-  host.directoryExists = (d) => path.resolve(d) === path.resolve('/virtual') || (directoryExists ? directoryExists(d) : true);
-  host.readFile = (f) => virtual.get(path.resolve(f)) ?? original.readFile(f);
-  host.getSourceFile = (f, languageVersion, onError) => {
-    const text = virtual.get(path.resolve(f));
-    return text !== undefined ? ts.createSourceFile(f, text, languageVersion, true) : original.getSourceFile(f, languageVersion, onError);
-  };
-  const program = ts.createProgram([...virtual.keys()], options, host);
-  return ts.getPreEmitDiagnostics(program).map((d) => `${d.file ? path.basename(d.file.fileName) : ''}: ${ts.flattenDiagnosticMessageText(d.messageText, '\n')}`);
-}
-
 /** Transpiles the generated modules and loads one of them, resolving `./x` imports among them. */
 function load(files: Record<string, string>, entry: string): Record<string, any> {
   const cache = new Map<string, Record<string, any>>();
@@ -58,7 +42,7 @@ function load(files: Record<string, string>, entry: string): Record<string, any>
   };
   const run = (name: string): Record<string, any> => {
     if (cache.has(name)) return cache.get(name)!;
-    const js = ts.transpileModule(files[name], { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+    const js = transpile(files[name]).code;
     const module = { exports: {} as Record<string, any> };
     cache.set(name, module.exports);
     new Function('exports', 'require', 'module', js)(module.exports, requireFrom(name), module);
@@ -381,14 +365,14 @@ describe('contracts from hostile schemas', () => {
 
   it('keeps every piece of schema text inside a comment or a string', () => {
     const file = out.generated[`src/generated/contracts/${name}.ts`];
-    const source = ts.createSourceFile('x.ts', file, ts.ScriptTarget.ES2022, true);
+    const { file: source } = parse('x.ts', file);
     // The only statements are the import, the types, the contract and the two functions.
-    const kinds = source.statements.map((s) => ts.SyntaxKind[s.kind]);
+    const kinds = source.statements.map((s) => SyntaxKind[s.kind]);
     expect(kinds).toEqual(['ImportDeclaration', 'TypeAliasDeclaration', 'TypeAliasDeclaration', 'TypeAliasDeclaration', 'FirstStatement', 'FunctionDeclaration', 'FunctionDeclaration']);
     const identifiers = new Set<string>();
-    const walk = (node: ts.Node) => {
-      if (ts.isIdentifier(node)) identifiers.add(node.text);
-      ts.forEachChild(node, walk);
+    const walk = (node: Node) => {
+      if (isIdentifier(node)) identifiers.add(node.text);
+      node.forEachChild(walk);
     };
     walk(source);
     expect([...identifiers].filter((i) => /pwned|globalThis|process|polluted/.test(i))).toEqual([]);

@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
-import pako from 'pako';
+import * as pako from 'pako';
 import { buildModel } from '../core/build';
 import { normaliseConfig } from '../core/config';
 import { Diagnostics } from '../core/diagnostics';
@@ -98,7 +98,7 @@ describe('the draw.io shape library', () => {
     read.forEach((item, i) => {
       expect(item.xml.startsWith('<')).toBe(false);
       const bytes = Uint8Array.from(atob(item.xml), (c) => c.charCodeAt(0));
-      expect(decodeURIComponent(pako.inflateRaw(bytes, { to: 'string' }))).toBe(entryXml(entries[i]));
+      expect(decodeURIComponent(pako.inflateRaw(bytes, { toText: true }))).toBe(entryXml(entries[i]));
     });
   });
 
