@@ -173,7 +173,7 @@ const distribution = defineKind({
       }
       if (typeof s['domain'] === 'string' && typeof s['certificate'] === 'string') {
         config['Aliases'] = [s['domain']];
-        config['ViewerCertificate'] = { AcmCertificateArn: s['certificate'], SslSupportMethod: 'sni-only', MinimumProtocolVersion: 'TLSv1.2_2021' };
+        config['ViewerCertificate'] = { AcmCertificateArn: s['certificate'], SslSupportMethod: 'sni-only', MinimumProtocolVersion: 'TLSv1.2_2025' };
       }
       const props: Record<string, unknown> = { DistributionConfig: config };
       const tags = tagsOf(r);

@@ -16,7 +16,7 @@ npx @muazothman/aws-viz plan
 
 The first `plan` then lists what aws-viz would now correct. Typical entries:
 
-- The default runtime moves from `nodejs14.x`, which Lambda no longer accepts, to `nodejs24.x`.
+- The default runtime moves from `nodejs14.x`, which Lambda no longer accepts, to `nodejs26.x`.
 - Broad policies such as `DynamoDBCrudPolicy` are replaced by the exact actions each arrow needs.
 - Topic → Queue and Topic → Function arrows get the subscriptions that were missing.
 - An unlabelled Bucket → Function arrow gets `s3:ObjectCreated:*` instead of an empty event list.

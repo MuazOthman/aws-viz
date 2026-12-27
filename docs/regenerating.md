@@ -17,6 +17,14 @@ and will not touch.
 Handlers are split in two for this reason. Your file holds your code. The generated file holds the
 event types, SDK clients and environment names, so a new arrow updates them without touching your code.
 
+## Newer versions of aws-viz
+
+- The versions in your `package.json` are never changed. Newer defaults are used only for packages that are missing.
+- The runtime of functions is different: if nothing in your project sets one, functions move to the new
+  default the next time you generate. `plan` shows it first. To stay, set it in `aws-viz.config.json`:
+  `"defaults": { "aws.lambda.function": { "runtime": "nodejs24.x" } }`.
+- In a Terraform project, run `terraform plan` and read it before you apply files from a newer version.
+
 ## The lock file
 
 `aws-viz.lock.json` is committed next to the diagram. It records, for each shape, the resource it

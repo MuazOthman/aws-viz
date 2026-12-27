@@ -2,15 +2,34 @@ import { Connection, Resource } from '../../model.js';
 import { cleanString } from '../../names.js';
 import { parseHttpRoute } from '../../labels.js';
 import { clone, isPlainObject, shortHash } from '../../util.js';
+import { NODE_RUNTIME } from '../../emit/versions.js';
 import { busRuleId, s3DeliveryStatement } from './common.js';
-import { ConnectionRule, defineConnection, defineKind, EmitContext, KindDefinition, ModelContext, Plugin } from '../registry.js';
+import { Catalog, ConnectionRule, defineConnection, defineKind, EmitContext, KindDefinition, ModelContext, Plugin } from '../registry.js';
 import {
   BUCKET, BUS, CLIENT, ENDPOINT, FUNCTION, QUEUE, SCHEDULE, TABLE, TOPIC,
   eventKey, eventPattern, grant, languageOf, namedQueue, runtimeOf, setEnv, setEvent, tagsOf, timeoutOf, words,
 } from './helpers.js';
 
 /** The date runtime retirement is judged against. Fixed per release so the same input gives the same output. */
-export const RUNTIME_REFERENCE_DATE = '2026-12-24';
+export const RUNTIME_REFERENCE_DATE = '2026-12-27';
+
+/**
+ * What Lambda does with a runtime, as words that follow its name. Undefined when its support ends more
+ * than a year after `today`, or when its dates are not known.
+ */
+export function runtimeState(runtime: string, catalog: Catalog, today = RUNTIME_REFERENCE_DATE): { state: 'blocked' | 'unsupported' | 'soon'; text: string } | undefined {
+  const dates = catalog.runtimeDates(runtime);
+  if (dates === undefined) return undefined;
+  const { supportEnds, creationBlocked } = dates;
+  if (creationBlocked !== undefined && creationBlocked <= today) {
+    return { state: 'blocked', text: `which Lambda retired on ${supportEnds}. New functions can't be created on it` };
+  }
+  if (supportEnds <= today) {
+    return { state: 'unsupported', text: `which Lambda stopped supporting on ${supportEnds}.${creationBlocked === undefined ? ' It gets no more updates' : ` From ${creationBlocked}, new functions can't be created on it`}` };
+  }
+  const soon = new Date(new Date(today).getTime() + 365 * 86400000).toISOString().slice(0, 10);
+  return supportEnds <= soon ? { state: 'soon', text: `which Lambda retires on ${supportEnds}` } : undefined;
+}
 
 // ============================================================================================
 // Kinds
@@ -24,7 +43,7 @@ const lambdaFunction = defineKind({
   cfnTypes: ['AWS::Serverless::Function', 'AWS::Lambda::Function'],
   shapes: ['mxgraph.aws4.lambda_function', { resIcon: 'mxgraph.aws4.lambda' }],
   settings: {
-    runtime: { type: 'string', pattern: '^[a-z]+[a-z0-9.]*$', doc: 'Lambda runtime.', example: 'nodejs24.x' },
+    runtime: { type: 'string', pattern: '^[a-z]+[a-z0-9.]*$', doc: 'Lambda runtime.', example: NODE_RUNTIME },
     memory: { type: 'number', integer: true, min: 128, max: 10240, doc: 'Memory in MB.', example: '1024' },
     timeout: { type: 'duration', min: 1, max: 900, doc: 'Longest run time.', example: '60' },
     concurrency: { type: 'number', integer: true, min: 0, doc: 'Reserved concurrency.', example: '10' },
@@ -34,14 +53,9 @@ const lambdaFunction = defineKind({
   },
   validate(r, ctx) {
     const runtime = runtimeOf(r, ctx);
-    const end = ctx.catalog.runtimeEndOfLife(runtime);
-    if (end === undefined) return;
-    const soon = new Date(new Date(RUNTIME_REFERENCE_DATE).getTime() + 365 * 86400000).toISOString().slice(0, 10);
-    if (end <= RUNTIME_REFERENCE_DATE) {
-      ctx.diag('AVZ210', `'${r.label}' uses ${runtime}, which Lambda retired on ${end}. New functions can't be created on it.`, [r], "Set the property 'runtime' on the shape, or defaults in aws-viz.config.json, to a current runtime.");
-    } else if (end <= soon) {
-      ctx.diag('AVZ210', `'${r.label}' uses ${runtime}, which Lambda retires on ${end}.`, [r]);
-    }
+    const state = runtimeState(runtime, ctx.catalog);
+    if (!state) return;
+    ctx.diag('AVZ210', `'${r.label}' uses ${runtime}, ${state.text}.`, [r], state.state === 'soon' ? undefined : "Set the property 'runtime' on the shape, or defaults in aws-viz.config.json, to a current runtime.");
   },
   emit: {
     sam(r, ctx) {

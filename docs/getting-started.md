@@ -77,6 +77,10 @@ npm test
 sam validate --lint
 ```
 
+The project has no linter. If you want one, [Oxlint](https://oxc.rs) works with TypeScript 7, which new
+projects use. `npm install typescript-eslint` fails there, because it accepts only TypeScript versions below
+6.1. If you need ESLint, change `typescript` in `package.json` to `~6.0.0` first; aws-viz keeps your version.
+
 ## 4. Deploy it
 
 ```bash

@@ -25,6 +25,7 @@ working; see [docs/migration.md](docs/migration.md).
 - Hand edits and comments in `template.yaml` are kept.
 - `DependsOn` is kept, and points at the right resource, when a diagram has nested stacks.
 - Generated handlers compile, use AWS SDK v3 and run on a current runtime.
+- Permissions for Bedrock inference profiles of India (`in.`) name the profile and the model behind it.
 
 ### Added
 
@@ -57,7 +58,19 @@ working; see [docs/migration.md](docs/migration.md).
 
 - Node.js 22.13 or later is needed, and the package is made of ES modules. See
   [docs/migration.md](docs/migration.md).
-- The default runtime is `nodejs24.x`.
+- The default runtime is `nodejs26.x`, and `python3.15` for Python. A project that relies on the default
+  moves to it the next time it is generated. Set `runtime` in `defaults` to stay on another one.
+- New TypeScript projects use TypeScript 7, Vitest 5 and the types of Node.js 26. CDK apps run with `tsx`
+  instead of `ts-node`. Versions already in a `package.json`, and an existing `cdk.json`, are never changed.
+- `typescript-eslint` can't be installed beside TypeScript 7. Use Oxlint, or TypeScript 6 if you need ESLint.
+- Terraform: indexes of tables use `key_schema` blocks instead of the deprecated `hash_key` and `range_key`,
+  and the AWS provider must be 6.58 or later, the first version that accepts the new default runtimes. Run
+  `terraform init -upgrade`, then `terraform plan`, and read the plan before you apply it to an existing table.
+- The generated drift check and deployment pipeline use the same, current versions of the GitHub actions,
+  and Node.js 26.
+- A CloudFront distribution with your own domain uses the security policy `TLSv1.2_2025`.
+- AVZ210 and AVZ511 tell the end of support apart from the day new functions are blocked. The dates come from
+  the Lambda documentation, and Java, .NET, Ruby and OS-only runtimes are included.
 - New projects use SAM's esbuild support instead of webpack. Adopted projects keep webpack.
 
 ### Removed

@@ -1,18 +1,7 @@
 import { BUCKET, BUS, ENDPOINT, FUNCTION, QUEUE, TABLE, TOPIC, runtimeOf, timeoutOf } from '../../kinds/aws/helpers.js';
-import { RUNTIME_REFERENCE_DATE } from '../../kinds/aws/serverless.js';
-import type { Catalog } from '../../kinds/registry.js';
+import { runtimeState } from '../../kinds/aws/serverless.js';
 import type { Connection, Resource } from '../../model.js';
 import { accept, BuiltInRule, components, find, isExternal, quoteSome, ReviewContext, setPropertyFix, shortestCycle } from '../context.js';
-
-/** `retired` or `soon` (within a year of the reference date), as AVZ210 judges it. */
-export function runtimeState(runtime: string, catalog: Catalog): { state: 'retired' | 'soon'; end: string } | undefined {
-  const end = catalog.runtimeEndOfLife(runtime);
-  if (end === undefined) return undefined;
-  const soon = new Date(new Date(RUNTIME_REFERENCE_DATE).getTime() + 365 * 86400000).toISOString().slice(0, 10);
-  if (end <= RUNTIME_REFERENCE_DATE) return { state: 'retired', end };
-  if (end <= soon) return { state: 'soon', end };
-  return undefined;
-}
 
 /** Functions in a row before AVZ515 reports a chain. */
 export const CHAIN_LENGTH = 3;
@@ -77,7 +66,7 @@ export const reliabilityRules: BuiltInRule[] = [
     severity: 'warning',
     area: 'reliability',
     status: 'implemented',
-    title: 'Runtime in the template is retired or will be soon',
+    title: 'Runtime in the template is out of support, or will be soon',
     explain: "AVZ210 reports the runtime of each function shape, including the default from aws-viz.config.json. This rule covers what it cannot see: a runtime in the template's Globals (from legacy.globals or a hand edit) and a runtime edited by hand on one function.",
     check(ctx) {
       const functions = ctx.model.resources.filter((r) => r.kind === FUNCTION && !isExternal(r));
@@ -90,7 +79,7 @@ export const reliabilityRules: BuiltInRule[] = [
         if (state && affected.length > 0) {
           ctx.diag(
             'AVZ511',
-            `The template's Globals set the runtime ${global}, which Lambda ${state.state === 'retired' ? `retired on ${state.end}` : `retires on ${state.end}`}; ${quoteSome(affected.map((r) => r.label))} use it.`,
+            `The template's Globals set the runtime ${global}, ${state.text}. Functions that use it: ${quoteSome(affected.map((r) => r.label))}.`,
             affected,
             `Change Runtime under Globals in the template${ctx.config.legacy.globals ? ' (it comes from legacy.globals in aws-viz.config.json)' : ''} to a current runtime, or ${accept('AVZ511', 'the functions')}.`,
           );
@@ -103,7 +92,7 @@ export const reliabilityRules: BuiltInRule[] = [
         if (!state) continue;
         ctx.diag(
           'AVZ511',
-          `'${r.label}' has the runtime ${mine} in the template, which Lambda ${state.state === 'retired' ? `retired on ${state.end}` : `retires on ${state.end}`}; the diagram says ${runtimeOf(r, ctx)}.`,
+          `'${r.label}' has the runtime ${mine} in the template, ${state.text}. The diagram says ${runtimeOf(r, ctx)}.`,
           [r],
           `Remove Runtime from ${r.logicalId} in the template so the diagram decides, or ${accept('AVZ511')}.`,
         );

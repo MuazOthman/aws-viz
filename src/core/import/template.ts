@@ -98,6 +98,10 @@ function tableSettings(s: ImportState, r: RawResource): Record<string, string> {
     if (!isPlainObject(gsi) || typeof gsi['IndexName'] !== 'string') continue;
     const k = keysOf(gsi['KeySchema']);
     if (k.hash === undefined) continue;
+    if (asList(gsi['KeySchema']).length > 2) {
+      s.notImported(`The index '${gsi['IndexName']}' of '${r.id}' has keys made of several attributes, which aws-viz has no setting for.`);
+      continue;
+    }
     out.set(`index.${gsi['IndexName']}`, k.range !== undefined ? `${k.hash},${k.range}` : k.hash, `The index '${gsi['IndexName']}'`);
     const projection = isPlainObject(gsi['Projection']) ? gsi['Projection']['ProjectionType'] : undefined;
     if (projection !== undefined && projection !== 'ALL') s.notImported(`The index '${gsi['IndexName']}' of '${r.id}' projects ${String(projection)}; aws-viz writes indexes that project every attribute.`);

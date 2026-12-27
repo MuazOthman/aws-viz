@@ -6,6 +6,7 @@ import { driftCommands } from '../cli/commands/drift.js';
 import { applyDiagramEdits } from '../core/diagram-edit.js';
 import { DeployedState, detectDrift, DRIFT_ACCEPTED_FILE_NAME, DRIFT_WORKFLOW, DriftReport, formatDriftReport, mergeAccepted, parseAccepted, pruneAccepted, serialiseAccepted } from '../core/drift/index.js';
 import { defaultCatalog } from '../core/kinds/index.js';
+import { WORKFLOW_ACTIONS } from '../core/emit/versions.js';
 import { readYaml } from '../core/yaml/cfn.js';
 import { CommandRunner, compareTemplates, readDeployedState } from '../node/aws.js';
 import { drawio, memoryProject, MemoryProject, TestPage } from '../testing.js';
@@ -348,6 +349,9 @@ describe('the scheduled check', () => {
     expect(w.on.schedule[0].cron).toMatch(/^\d+ \d+ \* \* [\d-]+$/);
     expect(w.permissions).toEqual({ 'id-token': 'write', contents: 'read', issues: 'write' });
     const steps = w.jobs.drift.steps as Array<Record<string, any>>;
+    // The same versions as the deployment pipeline, so that one cannot fall behind the other.
+    expect(steps.flatMap((s) => (s.uses ? [s.uses] : []))).toEqual([WORKFLOW_ACTIONS.checkout, WORKFLOW_ACTIONS.setupNode, WORKFLOW_ACTIONS.awsCredentials]);
+    expect(steps[1].with).toEqual({ 'node-version': 26 });
     const signIn = steps.find((s) => String(s.uses).startsWith('aws-actions/configure-aws-credentials@'))!;
     expect(Object.keys(signIn.with)).toEqual(['role-to-assume', 'aws-region']);
     expect(signIn.with['role-to-assume']).toBe('${{ vars.AWS_VIZ_DRIFT_ROLE }}');

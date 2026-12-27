@@ -15,6 +15,7 @@ import type { Catalog, ModelContext, TerraformEmitContext } from '../../kinds/re
 import { AppModel } from '../../model.js';
 import { toSnakeCase } from '../../names.js';
 import { Blueprint, buildBlueprint, ENVIRONMENT_DEFAULT, parseSub, StatementSpec, Sub, SubRef, Unsupported, UNSUPPORTED_CODE } from '../cdk/blueprint.js';
+import { TERRAFORM_AWS_PROVIDER, TERRAFORM_VERSION } from '../versions.js';
 import { attr, Block, block, call, Expr, expr, HclValue, hclName, hclValue, Item, nested, template, writeFile } from './hcl.js';
 
 export type { Unsupported } from '../cdk/blueprint.js';
@@ -233,11 +234,12 @@ function build(bp: Blueprint, diagnostics: Diagnostics, ctx: ModelContext): { ma
         ...t.indexes.flatMap((i) =>
           nested('global_secondary_index', [
             ...attr('name', i.name),
-            ...attr('hash_key', i.hashKey.name),
-            ...attr('range_key', i.rangeKey?.name),
             ...attr('projection_type', 'ALL'),
             ...attr('read_capacity', t.provisioned?.read),
             ...attr('write_capacity', t.provisioned?.write),
+            // hash_key and range_key are deprecated here, though not on the table itself.
+            ...nested('key_schema', [...attr('attribute_name', i.hashKey.name), ...attr('key_type', 'HASH')]),
+            ...(i.rangeKey ? nested('key_schema', [...attr('attribute_name', i.rangeKey.name), ...attr('key_type', 'RANGE')]) : []),
           ]),
         ),
         ...nested('server_side_encryption', attr('enabled', true)),
@@ -655,8 +657,8 @@ function build(bp: Blueprint, diagnostics: Diagnostics, ctx: ModelContext): { ma
   const data = [...w.pseudo].sort().map((address) => block('data', address.split('.').slice(1), []));
   const versions = [
     block('terraform', [], [
-      ...attr('required_version', '>= 1.5'),
-      ...nested('required_providers', attr('aws', { source: 'hashicorp/aws', version: '>= 6.0' })),
+      ...attr('required_version', TERRAFORM_VERSION),
+      ...nested('required_providers', attr('aws', { source: 'hashicorp/aws', version: TERRAFORM_AWS_PROVIDER })),
     ]),
   ];
   return {
@@ -679,8 +681,8 @@ function providersScaffold(): string {
     ],
     [
       block('terraform', [], [
-        ...attr('required_version', '>= 1.5'),
-        ...nested('required_providers', attr('aws', { source: 'hashicorp/aws', version: '>= 6.0' })),
+        ...attr('required_version', TERRAFORM_VERSION),
+        ...nested('required_providers', attr('aws', { source: 'hashicorp/aws', version: TERRAFORM_AWS_PROVIDER })),
         { comment: 'Keep the state somewhere shared before more than one person deploys, for example:' },
         { comment: 'backend "s3" { bucket = "my-terraform-state", key = "app.tfstate", region = "eu-west-1" }' },
       ]),

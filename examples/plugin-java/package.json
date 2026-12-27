@@ -2,6 +2,7 @@
   "name": "aws-viz-plugin-java",
   "version": "1.0.0",
   "description": "A worked example of an aws-viz plugin: Java functions, built with Maven",
+  "type": "module",
   "main": "index.js",
   "license": "MIT",
   "keywords": ["aws-viz-plugin"],

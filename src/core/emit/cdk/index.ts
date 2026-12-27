@@ -15,6 +15,7 @@ import type { Catalog } from '../../kinds/registry.js';
 import { AppModel } from '../../model.js';
 import { toCamelCase } from '../../names.js';
 import { isPlainObject } from '../../util.js';
+import { CDK_DEPENDENCIES, CDK_DEV_DEPENDENCIES } from '../versions.js';
 import {
   Blueprint, buildBlueprint, cfnToSub, KeySpec, parseSub, RuleSpec, StatementSpec, Sub, SubRef, Unsupported, ENVIRONMENT_DEFAULT,
 } from './blueprint.js';
@@ -801,7 +802,7 @@ new AppStack(app, app.node.tryGetContext('stackName') ?? 'AppStack', {
 
 const CDK_JSON_SCAFFOLD = `${JSON.stringify(
   {
-    app: 'npx ts-node --project tsconfig.cdk.json --prefer-ts-exts bin/app.ts',
+    app: 'npx tsx --tsconfig tsconfig.cdk.json bin/app.ts',
     watch: { include: ['**'], exclude: ['README.md', 'cdk*.json', '**/*.d.ts', '**/*.js', 'tsconfig.json', 'package*.json', 'yarn.lock', 'node_modules', 'test'] },
   },
   null,
@@ -810,7 +811,7 @@ const CDK_JSON_SCAFFOLD = `${JSON.stringify(
 
 /**
  * The handlers' tsconfig.json is written for a bundler (ES modules, no output). The CDK app runs in
- * Node.js through ts-node, so it gets a configuration of its own.
+ * Node.js through tsx, so it gets a configuration of its own.
  */
 const TSCONFIG_SCAFFOLD = `${JSON.stringify(
   {
@@ -827,8 +828,8 @@ export function emitCdk(model: AppModel, config: Config, catalog: Catalog, diagn
   return {
     generated: { [CDK_GENERATED_STACK]: writeStack(bp, options) },
     scaffolds: { [CDK_STACK]: STACK_SCAFFOLD, [CDK_APP]: APP_SCAFFOLD, [CDK_JSON]: CDK_JSON_SCAFFOLD, [CDK_TSCONFIG]: TSCONFIG_SCAFFOLD },
-    dependencies: { 'aws-cdk-lib': '^2.200.0', constructs: '^10.4.0' },
-    devDependencies: { 'aws-cdk': '^2.1020.0', esbuild: '^0.25.0', 'ts-node': '^10.9.2', typescript: '^5.6.0', '@types/node': '^22.0.0' },
+    dependencies: { ...CDK_DEPENDENCIES },
+    devDependencies: { ...CDK_DEV_DEPENDENCIES },
     scripts: { synth: 'cdk synth', deploy: 'cdk deploy', 'typecheck:cdk': 'tsc -p tsconfig.cdk.json' },
     unsupported: bp.unsupported,
   };

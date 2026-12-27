@@ -19,7 +19,7 @@ published. Its new features (plan view, problems, preview, go to code, settings)
 themselves once it runs with a library that exports `ENGINE_API`.
 *Recommendation:* (a) merge the library pull request, (b) tag `v0.1.0-beta.1` and approve the staged
 package, (c) try it on a real project, (d) tag `v0.1.0`, (e) in the extension change the dependency
-to `0.1.0`, run `yarn install`, and tag a release. Until (e), extension users get the fixes
+to `0.1.0`, run `pnpm install`, and tag a release. Until (e), extension users get the fixes
 (D-32 to D-35) but not the new features.
 
 **3. An AWS account for release tests.** (plan F-28, and question 2 of the plan)
@@ -51,16 +51,15 @@ does not help, because `nodejs14.x` can no longer be deployed at all.
 
 **6. Facts that came from memory and need checking.**
 
-- The runtime retirement dates in `src/core/config.ts` (`RUNTIME_END_OF_LIFE`), and that
-  `nodejs24.x` and `python3.13` are the right defaults today. *Check against the Lambda runtimes page.*
 - The limits table in `src/core/simulate/limits.ts`. Every entry names the page to check; the SNS
   and EventBridge quotas are the least certain.
 - CloudFront managed policy IDs in `src/core/kinds/aws/cloudfront.ts`.
-- Action versions in the generated deployment pipeline (`PIPELINE_ACTIONS` in
-  `src/core/ops/pipelines.ts`): `aws-actions/configure-aws-credentials@v5`, `aws-actions/setup-sam@v2`.
 
-*Recommendation:* check the runtime table before the first release; the rest can be checked when the
-feature that uses them is announced.
+*Recommendation:* check each when the feature that uses it is announced.
+
+Checked on 27 December 2026: the runtime dates (`RUNTIME_END_OF_LIFE` in `src/core/config.ts`) against the
+Lambda documentation, and the versions in `src/core/emit/versions.ts`, including the inputs of
+`aws-actions/configure-aws-credentials@v6` and `aws-actions/setup-sam@v3`. Check both again for each release.
 
 **7. `npm stage publish --tag next`.**
 Beta tags (`vX.Y.Z-beta.N`) are meant to publish under the `next` dist-tag. Whether the staged

@@ -11,7 +11,7 @@ export { parseDrawio, extractDrawioFromPng, LIMITS } from './core/parser/drawio.
 export type { Cell, Page, ParsedDiagram } from './core/parser/drawio.js';
 export { Diagnostics, CODES, formatDiagnostics, formatDiagnostic, diagnosticsToJson, sortDiagnostics, describeShape, countBySeverity } from './core/diagnostics.js';
 export { normaliseConfig, upgradeConfig, defaultConfig, DEFAULT_RUNTIME } from './core/config.js';
-export type { Config } from './core/config.js';
+export type { Config, RuntimeDates } from './core/config.js';
 export { Catalog, defaultCatalog, defineKind, defineConnection, definePlugin, builtInPlugins } from './core/kinds/index.js';
 export type { KindDefinition, ConnectionRule, Plugin, ReviewRule, ModelContext, EmitContext } from './core/kinds/index.js';
 export { defineLanguage } from './core/languages/types.js';

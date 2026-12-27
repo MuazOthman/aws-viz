@@ -44,8 +44,8 @@ Smaller gaps inside tasks that are otherwise done:
 
 | Check | Result |
 |---|---|
-| Unit and behaviour tests (`pnpm test`) | 988 tests in 52 files pass, on Linux (Node 22, 24, 26), Windows and macOS in the pull request checks |
-| Lint and types (`pnpm lint`) | Clean. Strict TypeScript; the engine may not import Node.js APIs |
+| Unit and behaviour tests (`pnpm test`) | 1,124 tests in 58 files pass, on Linux (Node 22, 24, 26), Windows and macOS in the pull request checks |
+| Lint and types (`pnpm lint`) | Clean. Strict TypeScript 7 and Oxlint; the engine may not import Node.js APIs |
 | Generated-output checks (`pnpm check:output`) | All 26 sample diagrams pass all six checks: cfn-lint 1.64 with no errors; the SAM transform, then no circular dependency; every arrow changes the template; the generated project type-checks and bundles; its starter tests pass; a second run changes nothing |
 | Random tests | Planning after applying is empty; order and position of shapes never change the output; no input makes a path outside the project; damaged files never crash the parser; random YAML edits leave untouched lines byte for byte |
 | Python projects | One sample generated with Python handlers: compiles, starter tests pass, cfn-lint clean |
@@ -53,7 +53,8 @@ Smaller gaps inside tasks that are otherwise done:
 | Terraform (`pnpm check:terraform`) | `terraform validate` (1.17.3) and `tofu validate` (1.13.13) pass for every sample, with provider hashicorp/aws 6.75 |
 | Import round trip | Generate → import → rebuild gives the same model for every original sample; generating again writes nothing but the lock file |
 | Playground | In Chromium: no network request after loading, hostile labels are inert, the zip equals the plan |
-| Extension | 70 tests pass against aws-viz 0.0.19 (29 skipped: they need the new engine) and 69 against this library; a headless VS Code host run passed on Linux |
+| Extension | 41 tests pass against aws-viz 0.0.19 (29 skipped: they need the new engine) and 69 against this library. Runs in real VS Code 1.101 and 1.151 on Linux passed with both |
+| MCP server | The official clients connect with the 2026-07-28 protocol and with the older handshake |
 | Prices | Downloaded from AWS's public price list on this run; dated 2026-12-15; seven regions |
 
 ## Not verified by deploying

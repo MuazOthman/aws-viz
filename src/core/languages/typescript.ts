@@ -1,9 +1,9 @@
 import type { ModelContext } from '../kinds/registry.js';
+import { AWS_SDK_VERSION, NODE_RUNTIME, TYPESCRIPT_DEV_DEPENDENCIES } from '../emit/versions.js';
 import { uniq } from '../util.js';
 import { generatedDir, relativeImport } from './describe.js';
 import { defineLanguage, FunctionDescription, HandlerOutput } from './types.js';
 
-const SDK_VERSION = '^3.700.0';
 const HEADER = '// Rewritten by aws-viz on every run. Do not edit: your code belongs in the handler file.\n';
 
 const WEBSOCKET_HELPER = `${HEADER}import { ApiGatewayManagementApiClient, PostToConnectionCommand } from '@aws-sdk/client-apigatewaymanagementapi';
@@ -83,10 +83,10 @@ function emit({ fn, dir, triggers, targets, sockets, sampleEvent }: FunctionDesc
   for (const s of sockets) {
     g += `\n/** Sends a message to connections of '${s.r.label}', and reports the ones that have gone away. */\nexport const broadcastTo${s.r.logicalId} = createBroadcaster(() => env.${s.prop});\n`;
     out.generated[`${gen}/websocket.ts`] = WEBSOCKET_HELPER;
-    out.dependencies['@aws-sdk/client-apigatewaymanagementapi'] = SDK_VERSION;
+    out.dependencies['@aws-sdk/client-apigatewaymanagementapi'] = AWS_SDK_VERSION;
   }
   out.generated[`${gen}/${fn.logicalId}.ts`] = g;
-  for (const s of services) for (const p of s.packages) out.dependencies[p] = SDK_VERSION;
+  for (const s of services) for (const p of s.packages) out.dependencies[p] = AWS_SDK_VERSION;
 
   const importPath = relativeImport(dir, `${gen}/${fn.logicalId}`);
   const hints = [
@@ -119,7 +119,7 @@ export const typescript = defineLanguage({
   name: 'typescript',
   title: 'TypeScript',
   matches: (runtime) => runtime.startsWith('nodejs'),
-  defaultRuntime: 'nodejs24.x',
+  defaultRuntime: NODE_RUNTIME,
   cdkRuntimeFamily: 'NODEJS',
   npm: true,
   artifact(fn, config) {
@@ -141,7 +141,7 @@ export const typescript = defineLanguage({
   emit,
   finish(_functions, out, ctx) {
     out.generated[`${generatedDir(ctx.config)}/runtime.ts`] = RUNTIME;
-    Object.assign(out.devDependencies, { '@types/aws-lambda': '^8.10.150', '@types/node': '^22.0.0', esbuild: '^0.25.0', typescript: '^5.6.0', vitest: '^3.0.0' });
+    Object.assign(out.devDependencies, TYPESCRIPT_DEV_DEPENDENCIES);
     Object.assign(out.scripts, { typecheck: 'tsc --noEmit', test: 'vitest run' });
   },
 });

@@ -43,6 +43,19 @@ function arrow(from: [string, string, Record<string, string>?], to: [string, str
   });
 }
 
+test('the keys of an index are key_schema blocks; the table keeps hash_key and range_key', () => {
+  const { main, out } = terraform({ shapes: [{ id: 't', type: 'table', label: 'Items', props: { 'index.byEmail': 'email', 'index.byDay': 'day,at:N' } }], edges: [] });
+  const table = blockOf(main, 'aws_dynamodb_table.items');
+  expect(table.match(/hash_key/g)).toHaveLength(1);
+  expect(table.match(/range_key/g)).toHaveLength(1);
+  const [byDay, byEmail] = table.split('global_secondary_index {').slice(1).map((t) => [...t.split('server_side_encryption')[0].matchAll(/key_schema \{\s+attribute_name = "(\w+)"\s+key_type = "(\w+)"\s+\}/g)].map((m) => [m[1], m[2]]));
+  expect(byDay).toEqual([['day', 'HASH'], ['at', 'RANGE']]);
+  expect(byEmail).toEqual([['email', 'HASH']]);
+  // The first provider version that accepts the default runtimes; it also has the fixes for key_schema.
+  expect(out.generated['infra/generated/versions.tf']).toContain('">= 6.58"');
+  expect(Object.values(out.scaffolds).join('\n')).toContain('">= 6.58"');
+});
+
 test('a function that reads a table gets one policy with exactly the actions of the grant', () => {
   const { plan, iam, main } = arrow(['function', 'Get Items'], ['table', 'Items'], 'read');
   const grant = plan.model.connections[0].grants[0];
@@ -58,7 +71,7 @@ test('a function that reads a table gets one policy with exactly the actions of 
   expect(fn).toContain('EnvironmentName = var.environment_name');
   expect(fn).toContain('filename = "${local.package_dir}/GetItems.zip"');
   expect(fn).toContain('handler = "index.Handler"');
-  expect(fn).toContain('runtime = "nodejs24.x"');
+  expect(fn).toContain('runtime = "nodejs26.x"');
 });
 
 test('write access, and access to a prefix of a bucket with listing, are exactly the grants', () => {

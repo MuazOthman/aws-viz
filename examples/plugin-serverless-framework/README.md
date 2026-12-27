@@ -16,6 +16,10 @@ It is an example, not a complete target. It writes HTTP routes, queues, table st
 schedules, every permission, and any service that is plain CloudFormation. It reports (AVZ413) what it
 leaves out: WebSocket APIs, bucket and event bus triggers, schedules with a time zone, workflows and VPCs.
 
-Its output was checked with `serverless package` (version 3) and cfn-lint; it was not deployed. Version 3
-needs the `serverless-esbuild` plugin for TypeScript handlers; version 4 bundles them itself.
+`serverless.yml` asks for version 4 of the framework, which bundles TypeScript handlers itself. Version 4
+runs only after a sign-in (`serverless login`) or with a licence key, also in CI, and organisations with
+more than $2 million in annual revenue need a paid subscription.
+
+The output was checked with `serverless package` in version 3 and with cfn-lint. It was not run with
+version 4, which needs an account, and it was not deployed.
 See [Extending aws-viz](../../docs/extending.md) for how to add another framework.

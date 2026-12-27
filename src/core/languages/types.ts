@@ -2,7 +2,7 @@
  * What aws-viz needs to know about a programming language to write Lambda functions in it.
  * TypeScript and Python are defined this way too; a plugin adds others with `languages`.
  */
-import type { Config } from '../config.js';
+import type { Config, RuntimeDates } from '../config.js';
 import type { Compiled } from '../contracts/schema.js';
 import type { ModelContext, SdkSpec, TriggerSpec } from '../kinds/registry.js';
 import type { Connection, Resource } from '../model.js';
@@ -83,8 +83,11 @@ export interface LanguageDefinition {
   matches(runtime: string): boolean;
   /** Used when `handlers.language` is this language and nothing sets a runtime. */
   defaultRuntime: string;
-  /** Runtime → the date after which Lambda no longer creates functions on it (YYYY-MM-DD). */
-  endOfLife?: Record<string, string>;
+  /**
+   * Runtime → when it loses support and when new functions are blocked. A single date (YYYY-MM-DD) means
+   * that both happen on that day.
+   */
+  endOfLife?: Record<string, string | RuntimeDates>;
   /** `lambda.RuntimeFamily` in CDK. Default: OTHER. */
   cdkRuntimeFamily?: 'NODEJS' | 'JAVA' | 'PYTHON' | 'DOTNET_CORE' | 'GO' | 'RUBY' | 'OTHER';
   /** The project uses npm: package.json and tsconfig.json are written, with the dependencies in the output. */

@@ -28,6 +28,7 @@ in `src/cli`.
 | `src/core/build.ts` | `buildModel`: recognise shapes, match the lock file, name things, read settings and arrows |
 | `src/core/context.ts` | `createContext(model, config, catalog, diagnostics)`: lookups used by definitions, emitters and rules |
 | `src/core/emit` | `sam.ts` (template as data), `handlers.ts` (handler files, through the languages), `template.ts` (`TemplateBuilder`) |
+| `src/core/emit/versions.ts` | Every version written into generated files: runtimes, packages, the Terraform provider, GitHub actions |
 | `src/core/yaml` | `cfn.ts` reads and writes YAML with CloudFormation tags. `edit.ts` edits text by position |
 | `src/core/merge.ts` | The three-way comparison between the lock file, the template on disk and the wanted template |
 | `src/core/plan.ts` | `plan(input)`: everything above, returning a `Plan` |

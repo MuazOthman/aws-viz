@@ -11,7 +11,7 @@ import { drawio, memoryProject } from '../testing.js';
 const catalog = defaultCatalog();
 
 describe('pipelineTemplate', () => {
-  const files = pipelineTemplate('github', { environments: ['dev', 'prod'], region: 'eu-west-1', stackName: 'orders', nodeVersion: 22, awsVizVersion: '1.2.3' });
+  const files = pipelineTemplate('github', { environments: ['dev', 'prod'], region: 'eu-west-1', stackName: 'orders', nodeVersion: 24, awsVizVersion: '1.2.3' });
   const text = files[PIPELINE_PATH];
   const workflow = parse(text);
   type Step = { uses?: string; run?: string; with?: Record<string, unknown>; env?: Record<string, string> };
@@ -23,7 +23,7 @@ describe('pipelineTemplate', () => {
     expect(workflow.on).toEqual({ push: { branches: ['main'] } });
     expect(Object.keys(workflow.jobs)).toEqual(['build', 'deploy-dev', 'deploy-prod']);
     expect(text.endsWith('\n')).toBe(true);
-    expect(pipelineTemplate('github', { environments: ['dev', 'prod'], region: 'eu-west-1', stackName: 'orders', nodeVersion: 22, awsVizVersion: '1.2.3' })).toEqual(files);
+    expect(pipelineTemplate('github', { environments: ['dev', 'prod'], region: 'eu-west-1', stackName: 'orders', nodeVersion: 24, awsVizVersion: '1.2.3' })).toEqual(files);
   });
 
   it('checks the generated files, tests, builds once and deploys to each environment in order', () => {
@@ -71,7 +71,7 @@ describe('pipelineTemplate', () => {
     const d = parse(pipelineTemplate('github', { environments: ['prod'] })[PIPELINE_PATH]);
     expect(d.env).toEqual({ AWS_REGION: 'us-east-1', STACK_NAME: 'my-app' });
     expect(Object.keys(d.jobs)).toEqual(['build', 'deploy-prod']);
-    expect(d.jobs.build.steps[1].with).toEqual({ 'node-version': 22 });
+    expect(d.jobs.build.steps[1].with).toEqual({ 'node-version': 26 });
     expect(d.jobs.build.steps[3].run).toBe('npx --yes @muazothman/aws-viz generate --check');
     expect(() => pipelineTemplate('github', { environments: [] })).toThrow(/at least one/);
     expect(() => pipelineTemplate('github', { environments: ['dev', 'Dev'] })).toThrow(/own name/);

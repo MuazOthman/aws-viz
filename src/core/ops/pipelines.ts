@@ -1,4 +1,5 @@
 /** A deployment workflow for the project aws-viz generates (GitHub Actions, credentials through OIDC). */
+import { NODE_MAJOR, WORKFLOW_ACTIONS } from '../emit/versions.js';
 
 export interface PipelineOptions {
   /** Environments in the order they are deployed, for example ['dev', 'prod']. Each is a GitHub environment. */
@@ -7,21 +8,13 @@ export interface PipelineOptions {
   region?: string;
   /** Start of the stack name; the environment is added: `my-app-dev`. Default 'my-app'. */
   stackName?: string;
-  /** Major version of Node.js. Default 22. */
+  /** Major version of Node.js. Default 26. */
   nodeVersion?: number;
   /** Version of @muazothman/aws-viz that checks the generated files. Default: the newest. */
   awsVizVersion?: string;
 }
 
-/** The actions the workflow uses. Pinned by major version, as the workflows of aws-viz itself are. */
-export const PIPELINE_ACTIONS = {
-  checkout: 'actions/checkout@v7',
-  setupNode: 'actions/setup-node@v7',
-  uploadArtifact: 'actions/upload-artifact@v7',
-  downloadArtifact: 'actions/download-artifact@v8',
-  setupSam: 'aws-actions/setup-sam@v2',
-  awsCredentials: 'aws-actions/configure-aws-credentials@v5',
-} as const;
+export { WORKFLOW_ACTIONS as PIPELINE_ACTIONS };
 
 /** Name of the variable (of the repository, or of each GitHub environment) that holds the ARN of the role to assume. */
 export const DEPLOY_ROLE_VARIABLE = 'AWS_DEPLOY_ROLE_ARN';
@@ -99,10 +92,10 @@ export function pipelineTemplate(kind: 'github', options: PipelineOptions): Reco
   if (new Set(environments.map((e) => e.toLowerCase())).size !== environments.length) throw new Error('Every environment of a pipeline needs its own name.');
   const region = checked('The region', options.region ?? 'us-east-1', /^[a-z]{2}(-[a-z]+)+-\d{1,2}$/);
   const stackName = checked('The stack name', options.stackName ?? 'my-app', /^[A-Za-z][A-Za-z0-9-]{0,99}$/);
-  const node = options.nodeVersion ?? 22;
-  if (!Number.isInteger(node) || node < 18 || node > 99) throw new Error('The Node.js version must be a major version, such as 22.');
+  const node = options.nodeVersion ?? NODE_MAJOR;
+  if (!Number.isInteger(node) || node < 18 || node > 99) throw new Error('The Node.js version must be a major version, such as 26.');
   const version = options.awsVizVersion === undefined ? '' : `@${checked('The aws-viz version', options.awsVizVersion, /^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/)}`;
-  const A = PIPELINE_ACTIONS;
+  const A = WORKFLOW_ACTIONS;
 
   const lines: string[] = [
     '# Deploys the application on every push to main. Made by aws-viz; yours to change.',

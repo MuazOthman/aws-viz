@@ -167,10 +167,15 @@ A **language** has:
 | `finish(functions, out, ctx)` | Files shared by all functions, such as a solution file |
 | `contracts(...)` | Types for the event schemas a function uses |
 | `package` | How the Terraform build script packages it |
-| `endOfLife`, `gitignore`, `cdkRuntimeFamily`, `npm` | Smaller facts |
+| `endOfLife` | Dates of runtimes, for the warnings AVZ210 and AVZ511. They win over the built-in ones |
+| `gitignore`, `cdkRuntimeFamily`, `npm` | Smaller facts |
 
 `description` lists the function's `triggers` (what invokes it), `targets` (what it uses, with the name of
 the environment variable) and a sample event. It is the same for every language.
+
+`endOfLife` maps a runtime to `{ supportEnds, creationBlocked }`: the day its support ends, and the day from
+which no new functions can be created on it. A plain date, such as `'2029-06-30'`, means that both happen on
+that day. The dates of AWS's own runtimes are built in, so most languages can leave this out.
 
 Follow the split the built-in languages use: a generated file with clients and names, which is rewritten,
 and a handler that is written once. List files a person may delete in `out.optional`.
