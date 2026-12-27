@@ -215,6 +215,12 @@ this its policy allows scripts with a `blob:` address, which only script that al
 `connect-src 'none'` stays and also holds for plugins. A plugin could still send the browser to another
 address, so the page says to choose only files you trust. The public playground has no plugins built in.
 
+**D49. A comparison with a commit uses the diagrams the project had then,** from the config or folder at that
+commit, so a deleted diagram shows as removed. If you name diagrams, only those are compared.
+
+**D50. `watch --write` stops if a removal can't be avoided.** With SAM, what is no longer drawn stays in the
+templates, nested ones too. CDK and Terraform files are written anew, so there the run is refused (AVZ403).
+
 ## Releases and CI
 
 **D36. Beta tags.** `vX.Y.Z-beta.N` publishes to npm under the `next` dist-tag. The workflow file

@@ -117,3 +117,69 @@ describe('nested stacks (E-09)', () => {
     }
   });
 });
+
+describe('dependencies between resources, with nested stacks', () => {
+  /** A bucket that notifies a queue: S3 needs the queue's policy to exist first. */
+  const dependencies = (bucketIn?: string, queueIn?: string) => {
+    const project = memoryProject({
+      'app.drawio': drawio({
+        shapes: [stack('s1', 'Orders', 0), { id: 'z', type: 'table', label: 'Keep', parent: 's1' }, { id: 'b', type: 'bucket', label: 'Files', x: 900, y: 0, parent: bucketIn }, { id: 'q', type: 'queue', label: 'Jobs', x: 900, y: 200, parent: queueIn }],
+        edges: [{ id: 'e', from: 'b', to: 'q' }],
+      }),
+    });
+    expect(project.generate().blocked).toBe(false);
+    const all = { ...yaml(project.files['template.yaml']).Resources, ...yaml(project.files['template.Orders.yaml']).Resources };
+    return Object.fromEntries(Object.entries(all).flatMap(([name, r]: any) => (r.DependsOn ? [[name, r.DependsOn]] : [])));
+  };
+
+  test('are kept inside one template', () => {
+    expect(dependencies()).toEqual({ Files: ['JobsPolicy'] });
+    expect(dependencies('s1', 's1')).toEqual({ Files: ['JobsPolicy'] });
+  });
+
+  test('become dependencies on or of the stack across templates', () => {
+    expect(dependencies(undefined, 's1')).toEqual({ Files: ['OrdersStack'] });
+    expect(dependencies('s1', undefined)).toEqual({ OrdersStack: ['JobsPolicy'] });
+  });
+});
+
+describe('a run that never removes (watch --write)', () => {
+  const full: TestPage = {
+    shapes: [stack('s1', 'Orders', 0), { id: 't', type: 'table', label: 'Orders Table', parent: 's1' }, { id: 'f', type: 'function', label: 'Place', parent: 's1' }, { id: 'g', type: 'function', label: 'Old', parent: 's1' }, { id: 'top', type: 'topic', label: 'Alerts', x: 900, y: 0 }],
+    edges: [{ id: 'a', from: 'g', to: 'top' }],
+  };
+  const without = (...ids: string[]) => drawio({ shapes: full.shapes.filter((s) => !ids.includes(s.id)), edges: [] });
+  const code = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).filter(([f]) => f.startsWith('template') || f.startsWith('src/')));
+
+  test.each([
+    ['some resources of a stack', ['t', 'g']],
+    ['a whole stack', ['s1', 't', 'f', 'g']],
+  ])('keeps %s, and a later run still asks before removing them', (_name, ids) => {
+    const project = memoryProject({ 'app.drawio': drawio(full) });
+    project.generate();
+    const before = code(project.files);
+    project.files['app.drawio'] = without(...ids);
+    const p = project.generate({ noRemove: true });
+    expect(p.blocked).toBe(false);
+    // Nothing that the kept resources need has gone: parameters, what the parent passes, generated code.
+    expect(code(project.files)).toEqual(before);
+    expect(p.changeSet.permissions.removed).toEqual([]);
+    expect(project.generate({ noRemove: true }).changeSet.files).toEqual([]);
+
+    const later = project.plan();
+    expect(later.changeSet.diagnostics.find((d) => d.code === 'AVZ403')?.message).toContain("'Orders Table'");
+    expect(project.generate({ allowRemove: ['OrdersTable'] }).blocked).toBe(false);
+    const left = Object.keys(project.files).filter((f) => f.startsWith('template')).flatMap((f) => Object.keys(yaml(project.files[f]).Resources));
+    expect(left).not.toContain('OrdersTable');
+    expect(left).not.toContain('Old');
+  });
+
+  test.each(['cdk', 'terraform'])('is refused for %s, whose files are written anew', (target) => {
+    const project = memoryProject({ 'app.drawio': drawio(full) }, { version: 1, target });
+    project.generate();
+    project.files['app.drawio'] = without('t', 'g');
+    const p = project.plan({ noRemove: true });
+    expect(p.blocked).toBe(true);
+    expect(p.changeSet.diagnostics.filter((d) => d.code === 'AVZ403').map((d) => d.message)).toEqual([expect.stringContaining("'Old'"), expect.stringContaining("'Orders Table'")]);
+  });
+});

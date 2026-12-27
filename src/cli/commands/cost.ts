@@ -1,9 +1,9 @@
 import { spawnSync } from 'child_process';
 import { costMarkdown, CostEstimate, DEFAULT_COST_REGION, estimateCost, formatCost, formatMoney, loadPrices } from '../../core/cost';
+import { diagramsAtCommit } from '../../node/base';
 import { planProject } from '../../node/project';
 import { Command, EXIT } from '../command';
 
-const EMPTY_DIAGRAM = '<mxfile><diagram id="empty" name="Page-1"><mxGraphModel><root/></mxGraphModel></diagram></mxfile>';
 
 function git(cwd: string, args: string[]): { ok: boolean; out: string } {
   const r = spawnSync('git', args, { cwd, encoding: 'utf-8', maxBuffer: 64 * 1024 * 1024 });
@@ -56,13 +56,7 @@ const cost: Command = {
         ctx.err(`'${ref}' is not a commit, branch or tag in this repository.\n`);
         return EXIT.problems;
       }
-      const diagramText: Record<string, string> = {};
-      for (const file of after.changeSet.summary.diagrams) {
-        const shown = git(ctx.cwd, ['show', `${ref}:${prefix.out.trim()}${file}`]);
-        // A diagram that did not exist at that commit is compared with an empty one.
-        diagramText[file] = shown.ok ? shown.out : EMPTY_DIAGRAM;
-      }
-      const earlier = planProject({ root: ctx.cwd, diagrams: after.changeSet.summary.diagrams, diagramText, ...pluginOption });
+      const earlier = planProject({ root: ctx.cwd, ...diagramsAtCommit(ctx.cwd, ref, after.changeSet.summary.diagrams, ctx.args.length > 0), ...pluginOption });
       before = estimateCost(earlier.model, { region, catalog, prices });
     }
 

@@ -72,7 +72,8 @@ function rewrite(node: unknown, names: Set<string>, visit: (ref: Reference) => s
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(node)) {
     if (k === 'DependsOn' && !insideSub) {
-      const list = ([] as unknown[]).concat(v).filter((x) => typeof x !== 'string' || !names.has(x) || visit({ name: x, attribute: '#depends' }) !== undefined);
+      // For a dependency, `visit` returns undefined when it can't be written in this template.
+      const list = [...new Set(([] as unknown[]).concat(v).map((x) => (typeof x === 'string' && names.has(x) ? visit({ name: x, attribute: '#depends' }) : x)))].filter((x) => x !== undefined);
       if (list.length > 0) out[k] = Array.isArray(v) ? list : list[0];
       continue;
     }
@@ -148,12 +149,19 @@ export function splitStacks(template: Template, owners: Record<string, string>, 
 
   const newResources: Record<string, Record<string, unknown>> = {};
   const childResources = new Map<string, Record<string, unknown>>();
+  /** Dependencies that cross a boundary, as pairs of names in the parent template. */
+  const crossing: Array<[string, string]> = [];
   for (const [name, body] of Object.entries(resources)) {
     const here = home.get(name);
     const rewritten = rewrite(body, all, (ref) => {
       const there = home.get(ref.name);
+      if (ref.attribute === '#depends') {
+        if (there === here) return ref.name;
+        // Between templates, only the parent can put one before the other: a stack as a whole waits, or is waited for.
+        crossing.push([here === undefined ? name : stackIds.get(here)!, there === undefined ? ref.name : stackIds.get(there)!]);
+        return undefined;
+      }
       if (there === here) return undefined;
-      if (ref.attribute === '#depends') return here === undefined ? stackIds.get(there!) : undefined;
       if (here === undefined) return undefined; // Parent references are rewritten below, as values rather than names.
       const param = parameterName(ref);
       ensure(childParams, here, (): Record<string, unknown> => ({}))[param] = { Type: 'String' };
@@ -228,6 +236,19 @@ export function splitStacks(template: Template, owners: Record<string, string>, 
     const application: Record<string, unknown> = { Type: 'AWS::Serverless::Application', Properties: { Location: `./${file.split('/').pop()}`, ...(Object.keys(inputs).length > 0 ? { Parameters: inputs } : {}) } };
     newResources[id] = application;
     result.location[id] = config.template;
+  }
+  // Added last, when every reference is known: an order that would be circular can't be asked for.
+  const uses = (from: string, to: string, seen = new Set<string>()): boolean => {
+    if (from === to) return true;
+    if (seen.has(from) || !newResources[from]) return false;
+    seen.add(from);
+    const text = JSON.stringify(newResources[from]);
+    return Object.keys(newResources).some((n) => n !== from && new RegExp(`["{]${n}["}.]`).test(text) && uses(n, to, seen));
+  };
+  for (const [from, to] of crossing) {
+    if (!newResources[from] || !newResources[to] || uses(to, from)) continue;
+    const list = ([] as unknown[]).concat(newResources[from]['DependsOn'] ?? []);
+    if (!list.includes(to)) newResources[from]['DependsOn'] = [...list, to];
   }
   template['Resources'] = newResources;
   return result;

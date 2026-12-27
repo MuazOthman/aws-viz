@@ -23,6 +23,7 @@ working; see [docs/migration.md](docs/migration.md).
 - WebSocket APIs are recognised without a colour mapping, and new routes are deployed.
 - Renamed, disconnected and deleted shapes no longer leave functions, permissions and routes behind.
 - Hand edits and comments in `template.yaml` are kept.
+- `DependsOn` is kept, and points at the right resource, when a diagram has nested stacks.
 - Generated handlers compile, use AWS SDK v3 and run on a current runtime.
 
 ### Added

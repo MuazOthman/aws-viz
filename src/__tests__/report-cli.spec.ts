@@ -4,7 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import type { CommandContext } from '../cli/command';
 import { commands, REPORT_FILES } from '../cli/commands/ci';
-import { COMMENT_MARKER } from '../core/report';
+import { COMMENT_MARKER, DEFAULT_APPROVAL_LABEL } from '../core/report';
 import { applyPlan } from '../node/apply';
 import { planProject } from '../node/project';
 import { drawio } from '../testing';
@@ -124,6 +124,50 @@ describe('aws-viz ci report', () => {
     expect(lines.some((l) => l.startsWith('::error file=app.drawio,line=1,title=aws-viz AVZ') || l.startsWith('::warning file=app.drawio,line=1,title=aws-viz AVZ'))).toBe(true);
     for (const line of lines) expect(line).toMatch(/^(::(error|warning|notice) (file=app\.drawio,line=1,)?title=aws-viz[^:,]*::|aws-viz: )/);
     expect(r.out).not.toMatch(/^::(error|warning)::/m);
+  });
+
+  describe('when a diagram leaves the project', () => {
+    const TABLE = drawio({ id: 'data', name: 'Data', shapes: [{ id: 'd', type: 'table', label: 'Ledger' }] });
+    beforeEach(() => {
+      fs.writeFileSync(path.join(dir, 'data.drawio'), TABLE);
+      generate();
+      git('add', '-A');
+      git('commit', '-q', '-m', 'two diagrams');
+    });
+    const refused = async () => {
+      const r = await run({ base: 'HEAD' });
+      expect(r.err).toBe('');
+      expect(r.code).toBe(1);
+      expect(read('comment.md')).toContain('Ledger');
+      expect(read('result.json')).toContain('Ledger');
+      expect((await run({ base: 'HEAD', labels: DEFAULT_APPROVAL_LABEL })).code).toBe(0);
+    };
+
+    it('asks for approval if the file was deleted', async () => {
+      fs.rmSync(path.join(dir, 'data.drawio'));
+      generate(['*']);
+      await refused();
+    });
+
+    it('asks for approval if the config no longer lists it', async () => {
+      fs.writeFileSync(path.join(dir, 'aws-viz.config.json'), JSON.stringify({ version: 1, diagrams: ['app.drawio'] }));
+      generate(['*']);
+      await refused();
+    });
+
+    it('sees no removal if the file was only renamed', async () => {
+      fs.renameSync(path.join(dir, 'data.drawio'), path.join(dir, 'ledger.drawio'));
+      generate();
+      const r = await run({ base: 'HEAD' });
+      expect(r.out).toContain('no resource changes');
+      expect(r.code).toBe(0);
+    });
+
+    it('compares only the diagrams it was given', async () => {
+      const r = await run({ base: 'HEAD' }, ['report', 'app.drawio']);
+      expect(read('comment.md')).not.toContain('Ledger');
+      expect(r.err).toBe('');
+    });
   });
 
   it('loads no plugin without --plugins', async () => {

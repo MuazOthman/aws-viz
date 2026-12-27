@@ -4,15 +4,14 @@ import * as path from 'path';
 import { diffModels, formatModelDiff } from '../../core/diff';
 import type { Catalog } from '../../core/kinds';
 import type { AppModel, Diagnostic } from '../../core/model';
-import { extractDrawioFromPng } from '../../core/parser/drawio';
 import { changeSetFromModels, pageOrder, renderHtmlReport } from '../../core/render';
 import type { HtmlReportInput } from '../../core/render';
 import { annotations, buildPrComment, decideCheck, DEFAULT_APPROVAL_LABEL, DEFAULT_FAIL_ON, FAIL_ON, formatAnnotations, logLine, parseFailOn, safeUrl, splitFindings, summarise } from '../../core/report';
 import { review } from '../../core/review';
+import { diagramsAtCommit } from '../../node/base';
 import { loadCatalog, loadConfig, planProject, ProjectError, readDiagram, resolveInside } from '../../node/project';
 import { Command, EXIT, list } from '../command';
 
-const EMPTY_DIAGRAM = '<mxfile><diagram id="empty" name="Page-1"><mxGraphModel><root/></mxGraphModel></diagram></mxfile>';
 const DEFAULT_OUT = '.aws-viz-report';
 /** The files this command writes, and the only ones. */
 export const REPORT_FILES = { comment: 'comment.md', html: 'report.html', result: 'result.json' } as const;
@@ -140,15 +139,8 @@ const report: Command = {
     const diagramArgs = ctx.args.slice(1);
     const after = planProject({ root: ctx.cwd, ...(diagramArgs.length > 0 ? { diagrams: diagramArgs } : {}), catalog, pluginDiagnostics });
     const diagrams = after.changeSet.summary.diagrams;
-    const diagramText: Record<string, string> = {};
-    for (const file of diagrams) {
-      const shown = git(ctx.cwd, ['show', `${ref}:${pathPrefix}${file}`]);
-      // A diagram that did not exist at the base is compared with an empty one.
-      let text = EMPTY_DIAGRAM;
-      if (shown.ok) text = file.toLowerCase().endsWith('.png') ? extractDrawioFromPng(new Uint8Array(shown.out)) ?? EMPTY_DIAGRAM : shown.out.toString('utf-8');
-      diagramText[file] = text;
-    }
-    const before = planProject({ root: ctx.cwd, diagrams, diagramText, catalog, pluginDiagnostics: pluginDiagnostics.filter((d) => d.severity !== 'error') });
+    const earlier = diagramsAtCommit(ctx.cwd, ref, diagrams, diagramArgs.length > 0);
+    const before = planProject({ root: ctx.cwd, ...earlier, catalog, pluginDiagnostics: pluginDiagnostics.filter((d) => d.severity !== 'error') });
     const config = loadConfig(ctx.cwd).config;
     const changeSet = changeSetFromModels(before.model, after.model, catalog);
 

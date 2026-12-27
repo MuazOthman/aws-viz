@@ -11,6 +11,7 @@ import { LOCK_FILE_NAME } from '../../core/lock';
 import { toLogicalId } from '../../core/names';
 import type { Plan } from '../../core/plan';
 import { applyPlan } from '../../node/apply';
+import { diagramsAtCommit } from '../../node/base';
 import { CONFIG_FILE_NAME, findDiagrams, loadConfig, planProject, ProjectOptions, readProjectFile } from '../../node/project';
 import { Command, CommandContext, EXIT, FlagSpec, list } from '../command';
 import { getPattern, listPatterns } from '../../core/patterns';
@@ -372,13 +373,7 @@ const diff: Command = {
       ctx.err('This folder is not in a Git repository.\n');
       return EXIT.problems;
     }
-    const diagramText: Record<string, string> = {};
-    for (const file of after.changeSet.summary.diagrams) {
-      const shown = git(ctx.cwd, ['show', `${ref}:${prefix.out.trim()}${file}`]);
-      // A diagram that did not exist at that commit is compared with an empty one.
-      diagramText[file] = shown.ok ? shown.out : '<mxfile><diagram id="empty" name="Page-1"><mxGraphModel><root/></mxGraphModel></diagram></mxfile>';
-    }
-    const before = planProject({ root: ctx.cwd, diagrams: after.changeSet.summary.diagrams, diagramText });
+    const before = planProject({ root: ctx.cwd, ...diagramsAtCommit(ctx.cwd, ref, after.changeSet.summary.diagrams, ctx.args.length > 1) });
     const d = diffModels(before.model, after.model);
     if (ctx.flags['json']) ctx.out(JSON.stringify(d, null, 2) + '\n');
     else ctx.out(`${after.changeSet.summary.diagrams.join(', ')} compared with ${ref}\n\n` + formatModelDiff(d, before.model, after.model, after.catalog));

@@ -14,7 +14,7 @@ import { allGenerated, emptyLock, LOCK_FILE_NAME, LockFile, parseLock, serialise
 import { flattenTemplate, isSetList, mergeTemplate } from './merge';
 import { AppModel, ChangeSet, FileChange, Grant, ResourceChange, ValueChange } from './model';
 import { parseDrawio, ParsedDiagram } from './parser/drawio';
-import { deepEqual, getAt, isPlainObject, pathOf, sha256, stableStringify, uniq } from './util';
+import { deepEqual, getAt, isPlainObject, pathOf, pointerOf, sha256, stableStringify, uniq } from './util';
 import { emitYaml, readYaml } from './yaml/cfn';
 import { applyEdits, EditError } from './yaml/edit';
 
@@ -261,6 +261,10 @@ export function plan(input: PlanInput): Plan {
   const modelIds = new Set(model.resources.map((r) => r.id));
   const removedLock = Object.entries(lockResources).filter(([id]) => !modelIds.has(id));
   const keepResources = new Set<string>();
+  /** Templates of nested stacks that hold a resource kept by `noRemove`. */
+  const keepStacks = new Set<string>();
+  // Only a template that is merged can keep a resource that is no longer drawn. Other targets write their files anew.
+  const canKeep = input.noRemove === true && target.mergesTemplate === true;
   const ownedBy = (id: string, generated: Record<string, unknown>) => [...new Set(Object.keys(generated).map((p) => pathOf(p)).filter((p) => p[0] === 'Resources').map((p) => p[1]))].filter((n) => n !== undefined && id !== '');
   const currentResource = (logicalId: string) => getAt(currentValue, ['Resources', logicalId]);
 
@@ -289,20 +293,26 @@ export function plan(input: PlanInput): Plan {
       details: [],
     };
     if (replacement) change.note = `was a ${kind?.title ?? old.kind}, is now a ${catalog.kind(replacement.kind)?.title ?? replacement.kind}; CloudFormation will delete the old resource and create a new one`;
-    if (input.noRemove && !replacement) {
+    if (canKeep && !replacement) {
       for (const name of ownedBy(id, old.generated)) keepResources.add(name);
+      for (const [file, values] of Object.entries(lock?.stacks ?? {})) {
+        if (!(typePointer in values)) continue;
+        // The lock file doesn't say which resource of a nested stack belongs to which shape, so all that are no longer wanted stay.
+        keepStacks.add(file);
+        for (const name of ownedBy(id, values)) if (!(name in split.location)) keepResources.add(name);
+      }
       change.note = 'no longer in the diagram; kept for now, because this run never removes resources';
       change.dataLoss = 'none';
       resources.push(change);
       continue;
     }
-    if (stateful && exists && !allowed(old.label, old.logicalId)) {
+    if ((stateful || (input.noRemove && !replacement)) && exists && !allowed(old.label, old.logicalId)) {
       diagnostics.add({
         code: replacement ? 'AVZ404' : 'AVZ403',
         message: replacement
           ? `'${old.label}' would be replaced: ${change.note}.`
           : `'${old.label}' (${kind?.title ?? old.kind}) is no longer in the diagram and would be removed from the template. ${
-              dataLoss === 'orphaned' ? 'The deployed resource and its data are kept, but nothing manages it any more.' : 'Its data would be deleted on the next deployment.'
+              !stateful ? 'This run never removes resources.' : dataLoss === 'orphaned' ? 'The deployed resource and its data are kept, but nothing manages it any more.' : 'Its data would be deleted on the next deployment.'
             }`,
         hint: `If that is what you want, confirm with --allow-remove ${old.logicalId}.`,
       });
@@ -315,10 +325,30 @@ export function plan(input: PlanInput): Plan {
     }
   }
 
+  /**
+   * With a resource kept in a nested stack, the values that connect the stacks stay too: the kept resource may use
+   * a parameter of its template, which the parent passes and another stack's output provides.
+   */
+  const withKept = (recorded: Record<string, unknown>, wanted: Record<string, unknown>): Record<string, unknown> => {
+    if (keepStacks.size === 0) return wanted;
+    const entries = new Set(Object.keys(wanted).map((p) => pointerOf(pathOf(p).slice(0, 2))));
+    const out = { ...wanted };
+    for (const [pointer, value] of Object.entries(recorded)) {
+      if (pointer in out) continue;
+      const path = pathOf(pointer);
+      const drawn = entries.has(pointerOf(path.slice(0, 2)));
+      const nestedStack = path[0] === 'Resources' && recorded[pointerOf(['Resources', path[1], 'Type'])] === 'AWS::Serverless::Application';
+      if (nestedStack) {
+        const location = String(recorded[pointerOf(['Resources', path[1], 'Properties', 'Location'])]).split('/').pop();
+        if (drawn ? path[3] === 'Parameters' : [...keepStacks].some((f) => f.split('/').pop() === location)) out[pointer] = value;
+      } else if (path[0] !== 'Resources' && !drawn) out[pointer] = value;
+    }
+    return out;
+  };
   const merge = mergeTemplate({
     base,
     current: currentValue,
-    desired,
+    desired: withKept(base, desired),
     file: config.template,
     keepResources,
     ...(input.acceptDiagram ? { acceptDiagram: input.acceptDiagram } : {}),
@@ -354,7 +384,7 @@ export function plan(input: PlanInput): Plan {
     const childMerge = mergeTemplate({
       base: lock?.stacks?.[file] ?? {},
       current: parsedChild?.value,
-      desired: flattenTemplate(split.children[file]),
+      desired: withKept(lock?.stacks?.[file] ?? {}, flattenTemplate(split.children[file])),
       file,
       keepResources,
       ...(input.acceptDiagram ? { acceptDiagram: input.acceptDiagram } : {}),
@@ -427,8 +457,10 @@ export function plan(input: PlanInput): Plan {
   // ---- permissions --------------------------------------------------------------------------
   const ownerOf = (logicalId: string) => sam.owners[logicalId] ?? Object.entries(lockResources).find(([, v]) => v.logicalId === logicalId)?.[0];
   const stackGrants = (stacks: Record<string, Record<string, unknown>> | undefined) => Object.values(stacks ?? {}).flatMap((values) => grantsFromBase(values, ownerOf));
+  // A stack that is no longer drawn stays as it was when this run removes nothing.
+  const stacks = { ...(input.noRemove ? lock?.stacks : {}), ...stackBases };
   const before = [...grantsFromBase(base, ownerOf), ...stackGrants(lock?.stacks)];
-  const after = [...grantsFromBase(merge.newBase, ownerOf), ...stackGrants(stackBases)].filter((g) => !keepResources.has(lockResources[g.principal]?.logicalId ?? ''));
+  const after = [...grantsFromBase(merge.newBase, ownerOf), ...stackGrants(stacks)];
   const beforeKeys = new Set(before.map(grantKey));
   const afterKeys = new Set(after.map(grantKey));
   const targetOf = new Map<string, Grant>();
@@ -469,8 +501,7 @@ export function plan(input: PlanInput): Plan {
     deletes.push(file);
     files.push({ path: file, op: 'delete', before: existing, owner: 'shared' });
   }
-  if (Object.keys(stackBases).length > 0) newLock.stacks = stackBases;
-  else if (input.noRemove && lock?.stacks) newLock.stacks = lock.stacks;
+  if (Object.keys(stacks).length > 0) newLock.stacks = stacks;
 
   const handlers = emitHandlers(model, config, catalog);
   // Other targets replace the SAM template with their own files. The template is still built above,
@@ -495,6 +526,11 @@ export function plan(input: PlanInput): Plan {
   }
   for (const [path, entry] of Object.entries(lock?.files ?? {})) {
     if (entry.owner !== 'aws-viz' || path in handlers.generated) continue;
+    if (canKeep && resources.some((r) => r.op === 'remove')) {
+      // A function that is kept still needs its generated code.
+      newLock.files[path] = entry;
+      continue;
+    }
     const existing = read(path);
     if (existing === undefined) continue;
     if (`sha256-${sha256(existing)}` === entry.hash) {

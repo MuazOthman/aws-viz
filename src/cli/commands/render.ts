@@ -5,13 +5,13 @@ import { diffModels, formatModelDiff } from '../../core/diff';
 import { formatChangeSet } from '../../core/format';
 import type { AppModel, ChangeSet } from '../../core/model';
 import { changeSetFromModels, listPages, pageOrder, renderHtmlReport, renderMermaid, renderSvg } from '../../core/render';
+import { diagramsAtCommit } from '../../node/base';
 import { planProject, readDiagram, resolveInside } from '../../node/project';
 import { Command, EXIT } from '../command';
 
 const FORMATS = ['svg', 'mermaid', 'html'] as const;
 type Format = (typeof FORMATS)[number];
 
-const EMPTY_DIAGRAM = '<mxfile><diagram id="empty" name="Page-1"><mxGraphModel><root/></mxGraphModel></diagram></mxfile>';
 
 function git(cwd: string, args: string[]): { ok: boolean; out: string } {
   const r = spawnSync('git', args, { cwd, encoding: 'utf-8', maxBuffer: 64 * 1024 * 1024 });
@@ -64,13 +64,7 @@ const render: Command = {
         return EXIT.problems;
       }
       const diagrams = after.changeSet.summary.diagrams;
-      const diagramText: Record<string, string> = {};
-      for (const file of diagrams) {
-        const shown = git(ctx.cwd, ['show', `${ref}:${prefix.out.trim()}${file}`]);
-        // A diagram that did not exist at that commit is compared with an empty one.
-        diagramText[file] = shown.ok ? shown.out : EMPTY_DIAGRAM;
-      }
-      before = planProject({ root: ctx.cwd, diagrams, diagramText, ...(trusted ? { plugins: true } : {}) }).model;
+      before = planProject({ root: ctx.cwd, ...diagramsAtCommit(ctx.cwd, ref, diagrams, ctx.args.length > 0), ...(trusted ? { plugins: true } : {}) }).model;
       changeSet = changeSetFromModels(before, model, catalog);
       planText = `${diagrams.join(', ')} compared with ${ref}\n\n${formatModelDiff(diffModels(before, model), before, model, catalog)}`;
     }

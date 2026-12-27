@@ -62,10 +62,15 @@ export function readDiagram(full: string): string {
   return fs.readFileSync(full, 'utf-8');
 }
 
+/** True for a file name draw.io diagrams have. */
+export function isDiagram(name: string): boolean {
+  return DIAGRAM_EXTENSIONS.some((e) => name.toLowerCase().endsWith(e));
+}
+
 export function findDiagrams(root: string): string[] {
   return fs
     .readdirSync(root)
-    .filter((f) => DIAGRAM_EXTENSIONS.some((e) => f.toLowerCase().endsWith(e)))
+    .filter(isDiagram)
     .sort();
 }
 
