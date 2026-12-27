@@ -1,8 +1,8 @@
 import type { Config } from '../config.js';
 import { Diagnostics } from '../diagnostics.js';
 import { AppModel, Container, Resource } from '../model.js';
-import { clone, isPlainObject } from '../util.js';
-import { dependencyGraph, findCycles } from './graph.js';
+import { clone, getAt, isPlainObject } from '../util.js';
+import { readYaml } from '../yaml/cfn.js';
 import { Template } from './template.js';
 
 /**
@@ -23,6 +23,21 @@ export interface SplitResult {
 export function stackFileName(rootFile: string, stackId: string): string {
   const dot = rootFile.lastIndexOf('.');
   return dot > 0 ? `${rootFile.slice(0, dot)}.${stackId}${rootFile.slice(dot)}` : `${rootFile}.${stackId}`;
+}
+
+/** File → content of the nested templates beside a template on disk that it uses. */
+export function nestedOnDisk(template: unknown, file: string, read: (path: string) => string | undefined): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  const resources = getAt(template, ['Resources']);
+  for (const body of isPlainObject(resources) ? Object.values(resources) : []) {
+    const location = getAt(body, ['Properties', 'Location']);
+    if (getAt(body, ['Type']) !== 'AWS::Serverless::Application' || typeof location !== 'string' || !/^\.\/[^/\\]+$/.test(location)) continue;
+    const path = `${file.slice(0, file.lastIndexOf('/') + 1)}${location.slice(2)}`;
+    const text = read(path);
+    const child = text === undefined ? undefined : readYaml(text);
+    if (child && child.errors.length === 0) out[path] = child.value;
+  }
+  return out;
 }
 
 /** The stack box a resource is drawn in. Undefined: it belongs to the parent. */
@@ -258,24 +273,6 @@ export function splitStacks(template: Template, owners: Record<string, string>, 
     if (!newResources[from] || !newResources[to] || uses(to, from)) continue;
     const list = ([] as unknown[]).concat(newResources[from]['DependsOn'] ?? []);
     if (!list.includes(to)) newResources[from]['DependsOn'] = [...list, to];
-  }
-  // Stacks that need each other can't be deployed, whether directly or through other stacks and what is outside any.
-  // A loop that is there without the boxes too is reported as AVZ351.
-  const unsplit = findCycles(dependencyGraph(resources)).map((loop) => new Set(loop.map((name) => (home.get(name) === undefined ? name : stackIds.get(home.get(name)!)!))));
-  const boxes = new Map(stacks.map((s) => [stackIds.get(s.id)!, s]));
-  for (const loop of findCycles(dependencyGraph(newResources))) {
-    if (unsplit.some((names) => loop.every((name) => names.has(name)))) continue;
-    const inLoop = loop.slice(1);
-    const named = (name: string) => `'${boxes.get(name)?.label || (owners[name] && byId.get(owners[name])?.label) || name}'`;
-    diagnostics.add({
-      code: 'AVZ213',
-      message:
-        inLoop.length === 2 && inLoop.every((name) => boxes.has(name))
-          ? `The stacks ${[...inLoop].sort().map(named).join(' and ')} each use something from the other, so neither can be deployed first.`
-          : `${loop.map((name) => (boxes.has(name) ? `the stack ${named(name)}` : named(name))).join(' → ').replace(/^t/, 'T')} need each other, so none of them can be deployed first.`,
-      hint: 'Move the resources that depend on each other into the same stack box.',
-      shapes: inLoop.flatMap((name) => boxes.get(name)?.shapes ?? byId.get(owners[name])?.shapes ?? []),
-    });
   }
   template['Resources'] = newResources;
   return result;

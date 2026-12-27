@@ -8,12 +8,14 @@ import { Diagnostics, warningsAsErrors } from './diagnostics.js';
 import { emitHandlers, projectFiles } from './emit/handlers.js';
 import { emitSam } from './emit/sam.js';
 import { createTargetContext } from './targets/context.js';
-import { splitStacks } from './emit/stacks.js';
+import { reportLoops, TemplateSet } from './emit/loops.js';
+import { nestedOnDisk, splitStacks } from './emit/stacks.js';
 import { applyEnvironments, configFor } from './environments.js';
 import { findHandEdits, HandEdit, readOldTemplate, touchesAccess } from './hand-edits.js';
 import { withBuiltInOutputs } from './kinds/index.js';
 import type { Catalog } from './kinds/registry.js';
-import { FUNCTION, languageOf } from './kinds/aws/helpers.js';
+import { FUNCTION, fromTemplate, languageOf } from './kinds/aws/helpers.js';
+import { reportLiteralPrefixes } from './literal-prefix.js';
 import { allGenerated, emptyLock, identities, LOCK_FILE_NAME, LockContainer, LockFile, parseLock, salvageLock, serialiseLock } from './lock.js';
 import { flattenTemplate, isSetList, keyedBy, mergeTemplate, policiesIn } from './merge.js';
 import { AppModel, ChangeSet, Container, FileChange, Grant, ResourceChange, SharedChange, ValueChange } from './model.js';
@@ -90,7 +92,7 @@ function keepOldCode(model: AppModel, config: Config, catalog: Catalog, current:
     if (!language || language.npm || !isPlainObject(now) || getAt(template, ['Resources', r.logicalId]) === undefined) continue;
     const { CodeUri: codeUri, Handler: handler, Runtime: runtime } = now;
     // A function that only now changes to this language does need the new place.
-    if (typeof codeUri !== 'string' || normalisePath(codeUri) !== `build/${r.logicalId}` || typeof runtime !== 'string' || !language.matches(runtime)) continue;
+    if (typeof codeUri !== 'string' || normalisePath(codeUri) !== normalisePath(fromTemplate(config.template, `build/${r.logicalId}`)) || typeof runtime !== 'string' || !language.matches(runtime)) continue;
     setAt(template, ['Resources', r.logicalId, 'Properties', 'CodeUri'], codeUri);
     if (handler !== undefined) setAt(template, ['Resources', r.logicalId, 'Properties', 'Handler'], handler);
     kept.push(r.logicalId);
@@ -405,7 +407,7 @@ export function plan(input: PlanInput): Plan {
       {
         code: 'AVZ232',
         message: `'${r.label}' doesn't run on Node.js, but its code is in build/${id}, where the webpack build of this project puts TypeScript. CodeUri and Handler are left as they are, and no handler is created.`,
-        hint: `Check that build/${id} holds code for its runtime. To let aws-viz create a handler instead, set CodeUri to ${own.codeUri} and Handler to ${own.handler} on '${id}' in ${config.template}.`,
+        hint: `Check that build/${id} holds code for its runtime. To let aws-viz create a handler instead, set CodeUri to ${fromTemplate(config.template, own.codeUri)} and Handler to ${own.handler} on '${id}' in ${config.template}.`,
         shapes: r.shapes,
       },
       r.ignored,
@@ -420,6 +422,13 @@ export function plan(input: PlanInput): Plan {
   // ---- template.yaml ------------------------------------------------------------------------
   const adopted = lock === undefined && isPlainObject(currentValue) && Object.keys(currentValue).length > 0;
   let base = allGenerated(lock);
+  /** Without a lock file, a target with one stack: the nested stacks that SAM deployed, as they are on disk. */
+  const leftover = adopted && !merges && !input.adoptOnly ? nestedOnDisk(currentValue, config.template, read) : {};
+  const nestedResources = Object.assign({}, ...Object.values(leftover).map((t) => getAt(t, ['Resources']) ?? {})) as Record<string, unknown>;
+  /** What is deployed now, in one template. */
+  const currentWhole = Object.keys(nestedResources).length === 0 ? currentValue : { ...(currentValue as Record<string, unknown>), Resources: { ...nestedResources, ...(getAt(currentValue, ['Resources']) as Record<string, unknown>) } };
+  /** What aws-viz would write for SAM: only what differs from that was edited by hand. */
+  const asSam = adopted && !merges && !input.adoptOnly ? plan({ diagrams: input.diagrams, config: { ...input.config, target: 'sam' }, catalog: input.catalog, read: input.read }) : undefined;
   /** For a target with one stack: nested stacks the lock file still has, whose resources move into it. */
   const dissolved = target.stacks ? [] : Object.entries(lock?.stacks ?? {});
   for (const [, values] of dissolved) {
@@ -503,7 +512,7 @@ export function plan(input: PlanInput): Plan {
     return isPlainObject(existing) ? Object.keys(existing).filter((n) => getAt(wanted, ['Resources', n]) === undefined).sort() : [];
   };
   // Targets without a template on disk have only the old lock file to start from.
-  if (adopted || (input.adoptOnly && !merges && salvaged.length > 0)) base = startFrom(!merges && salvaged.length > 0 ? unflatten(allGenerated(salvaged[0])) : currentValue, desired, salvaged.map(allGenerated));
+  if (adopted || (input.adoptOnly && !merges && salvaged.length > 0)) base = startFrom(!merges && salvaged.length > 0 ? unflatten(allGenerated(salvaged[0])) : currentWhole, desired, salvaged.map(allGenerated));
   if (lockBroken) {
     diagnostics.add({ code: 'AVZ405', severity: 'error', file: LOCK_FILE_NAME, message: `${LOCK_FILE_NAME} can't be used, so nothing can be planned safely.` });
   }
@@ -524,7 +533,7 @@ export function plan(input: PlanInput): Plan {
   // Only a template that is merged can keep a resource that is no longer drawn. Other targets write their files anew.
   const canKeep = input.noRemove === true && merges;
   const ownedBy = (id: string, generated: Record<string, unknown>) => [...new Set(Object.keys(generated).map((p) => pathOf(p)).filter((p) => p[0] === 'Resources').map((p) => p[1]))].filter((n) => n !== undefined && id !== '');
-  const currentResource = (logicalId: string) => getAt(currentValue, ['Resources', logicalId]);
+  const currentResource = (logicalId: string) => getAt(currentWhole, ['Resources', logicalId]);
 
   for (const [id, old] of removedLock.sort(([a], [b]) => (a < b ? -1 : 1))) {
     const kind = catalog.kind(old.kind);
@@ -579,7 +588,17 @@ export function plan(input: PlanInput): Plan {
     resources.push(change);
   }
   const drawnBoxes = model.containers.filter((c) => boxId(c) !== undefined && boxId(c)! in split.location);
-  if (lock) resources.push(...boxChanges(recordedBoxes(lock, catalog), drawnBoxes, catalog, diagnostics, allowed));
+  // Where a target with one stack wrote the lock file, a nested stack was only ever drawn, and there is no template of it.
+  const wasDeployed = (c: LockContainer) => {
+    const location = c.kind !== 'stack' || target.stacks ? undefined : base[pointerOf(['Resources', boxId(c) ?? '', 'Properties', 'Location'])];
+    return c.kind !== 'stack' || target.stacks === true || (typeof location === 'string' && stackTemplate(`${config.template.slice(0, config.template.lastIndexOf('/') + 1)}${location.replace(/^\.\//, '')}`).text !== undefined);
+  };
+  if (lock) {
+    const recorded = recordedBoxes(lock, catalog);
+    const onlyDrawn = recorded.filter((c) => !wasDeployed(c)).map((c) => pointerOf(['Resources', boxId(c) ?? '']));
+    resources.push(...boxChanges(recorded.filter(wasDeployed), drawnBoxes, catalog, diagnostics, allowed));
+    base = Object.fromEntries(Object.entries(base).filter(([p]) => !onlyDrawn.some((at) => p.startsWith(`${at}/`))));
+  }
   const pruned: string[] = [];
   for (const name of merges ? uniq(input.prune ?? []) : []) {
     const node = currentResource(name);
@@ -666,6 +685,7 @@ export function plan(input: PlanInput): Plan {
   };
   const previousLocation: Record<string, string> = {};
   for (const pointer of Object.keys(base)) if (pathOf(pointer)[0] === 'Resources') previousLocation[pathOf(pointer)[1]] = config.template;
+  for (const [file, value] of Object.entries(leftover)) for (const name of Object.keys((getAt(value, ['Resources']) ?? {}) as Record<string, unknown>)) if (getAt(currentValue, ['Resources', name]) === undefined) previousLocation[name] = file;
   for (const [file, values] of Object.entries(lock?.stacks ?? {})) {
     // Without its template on disk, the stack was only ever drawn: a target without nested stacks wrote the lock file.
     if (!target.stacks && stackTemplate(file).text === undefined) continue;
@@ -738,8 +758,8 @@ export function plan(input: PlanInput): Plan {
   }
 
   const merge = mergeTemplate({
-    base: withMine(base, currentOf(currentValue, base), desired),
-    current: currentOf(currentValue, base),
+    base: withMine(base, currentOf(currentWhole, base), desired),
+    current: currentOf(currentWhole, base),
     desired: withKept(base, desired),
     file: config.template,
     keepResources,
@@ -769,7 +789,7 @@ export function plan(input: PlanInput): Plan {
   const newTemplates = new Set<string>((merges ? templateText === undefined || templateText.trim() === '' : !lock) ? [config.template] : []);
   /** The policies of each template now and after this run, from what is really in the files. */
   const policiesAfter = (next: string | undefined, merged: unknown) => policiesIn(merges && !templateBroken && next !== undefined ? readYaml(next).value : merged);
-  const policies = { before: [policiesIn(currentOf(currentValue, base))], after: [policiesAfter(newTemplate, merge.merged)] };
+  const policies = { before: [policiesIn(currentOf(currentWhole, base))], after: [policiesAfter(newTemplate, merge.merged)] };
   for (const file of Object.keys(split.children).sort()) {
     const { text, yaml: parsedChild } = stackTemplate(renamedStacks[file] ?? file);
     const wanted = flattenTemplate(split.children[file]);
@@ -818,13 +838,19 @@ export function plan(input: PlanInput): Plan {
 
   // ---- resources in the template that no shape creates ----------------------------------------
   const written = newTemplate !== undefined && !templateBroken ? readYaml(newTemplate).value : undefined;
+  const drawn: TemplateSet = { root: sam.template, children: split.children };
+  reportLiteralPrefixes(model, [whole, currentWhole, ...Object.values(stackFiles).map((f) => (f.text === undefined ? undefined : readYaml(f.text).value))], diagnostics);
+  if (merges) {
+    const nested = Object.keys(split.children).map((f): [string, unknown] => [f, templateBroken || stackFiles[f]?.next === undefined ? split.children[f] : readYaml(stackFiles[f].next).value]);
+    reportLoops({ root: written ?? sam.template, children: Object.fromEntries(nested) }, drawn, sam, model, config.template, diagnostics);
+  }
   /** What still refers to a resource in the main template once this plan is written. */
   const usersOf = (name: string): string[] => {
     const entries = ['Resources', 'Outputs', 'Conditions'].flatMap((section) => Object.entries((getAt(written, [section]) ?? {}) as Record<string, unknown>));
     return uniq(entries.filter(([user, body]) => user !== name && referencesOf(body).has(name)).map(([user]) => user)).sort();
   };
   if (adopted) {
-    for (const name of notDrawn(currentValue, sam.template).filter((n) => !pruned.includes(n) && !shownOnly.some((e) => e.pointer === pointerOf(['Resources', n])))) {
+    for (const name of notDrawn(currentValue, asSam?.template ?? sam.template).filter((n) => !pruned.includes(n) && !shownOnly.some((e) => e.pointer === pointerOf(['Resources', n])))) {
       const users = usersOf(name);
       diagnostics.add({
         code: 'AVZ406',
@@ -1096,6 +1122,16 @@ export function plan(input: PlanInput): Plan {
   // Other targets replace the SAM template with their own files. The template is still built above,
   // because the plan (resources, permissions, conflicts) is worked out from it.
   const output = target.emit(createTargetContext(target, model, config, catalog, diagnostics, sam, read, (lock ?? salvaged[0])?.project.httpApi));
+  // Terraform creates policies, notifications and names on their own, so loops do not exist there.
+  if (!merges && target.name !== 'terraform') {
+    const [shapes, arrows] = [new Set<string>(), new Set<string>()];
+    for (const x of output.unsupported ?? []) (x.connectionId === undefined ? shapes : arrows).add(x.connectionId ?? x.resourceId);
+    const isIn = (c: { id: string; from: string; to: string }) => !arrows.has(c.id) && !shapes.has(c.from) && !shapes.has(c.to);
+    const left: AppModel = { ...model, resources: model.resources.filter((r) => !shapes.has(r.id)), connections: model.connections.filter(isIn) };
+    const inOutput = shapes.size + arrows.size === 0 ? { ...sam, template: whole } : emitSam(left, config, catalog, new Diagnostics());
+    const templates = { root: inOutput.template, children: {} };
+    reportLoops(templates, templates, inOutput, left, config.template, diagnostics);
+  }
   // A SAM template describes its API as a document itself, so with SAM there is nothing to remember.
   const httpApi = output.httpApi ?? (merges ? undefined : (lock ?? salvaged[0])?.project.httpApi);
   if (httpApi) newLock.project.httpApi = httpApi;
@@ -1104,10 +1140,11 @@ export function plan(input: PlanInput): Plan {
   const lastTarget = lock?.project.target ?? (Object.keys(output.generated ?? {}).some((f) => lock?.files[f]?.owner === 'aws-viz') ? target.name : 'sam');
   const leftBehind: HandEdit[] = [];
   if (!merges && !input.adoptOnly && !lockBroken && !templateBroken && catalog.target(lastTarget)?.mergesTemplate === true) {
-    if (currentValue !== undefined) leftBehind.push(...findHandEdits(config.template, lock ? allGenerated(lock) : undefined, currentValue, desired));
-    for (const file of Object.keys(lock ? (lock.stacks ?? {}) : split.children).sort()) {
+    if (currentValue !== undefined) leftBehind.push(...findHandEdits(config.template, lock ? allGenerated(lock) : undefined, currentValue, asSam ? flattenTemplate(asSam.template) : desired));
+    const nested = asSam?.stackTemplates ?? split.children;
+    for (const file of Object.keys(lock ? (lock.stacks ?? {}) : nested).sort()) {
       const { value } = stackTemplate(file);
-      if (value !== undefined) leftBehind.push(...findHandEdits(file, lock?.stacks?.[file], value, file in split.children ? flattenTemplate(split.children[file]) : desired));
+      if (value !== undefined) leftBehind.push(...findHandEdits(file, lock?.stacks?.[file], value, file in nested ? flattenTemplate(nested[file]) : desired));
     }
     const open = leftBehind.filter((e) => !covers(input.acceptDiagram, e.path));
     for (const file of uniq(open.map((e) => e.file))) {

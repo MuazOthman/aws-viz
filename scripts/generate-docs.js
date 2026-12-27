@@ -137,6 +137,7 @@ const COMMON = ['logicalId', 'description', 'external', 'tags', 'cost'];
     AVZ310: 'Add a queue with that name to the diagram, or correct the name.',
     AVZ312: 'Set `dlq=true` on the queue.',
     AVZ313: 'Raise `visibility` on the queue to at least the function timeout; six times is recommended.',
+    AVZ365: 'Keys of a bucket are compared with the prefix as it is written, so `${EnvironmentName}/` is not `dev/`. Write the text the keys start with, or leave the prefix out. Earlier versions put the value of the parameter into permissions, though not into notifications.',
     AVZ401: 'Run the command again, so the plan is made from the files as they are now.',
     AVZ402: 'Decide which value you want: `--keep-mine <path>` records yours, `--accept-diagram <path>` takes the diagram\'s.',
     AVZ403: 'If the removal is intended, confirm it with `--allow-remove <name>`. Otherwise undo the change: put the shape back, or the setting that created the resource (such as `dlq=true`).',

@@ -7,13 +7,14 @@ import { AppModel } from '../model.js';
 import { configuredAlarms } from '../ops/alarms.js';
 import { flattenSettings, validateSettings } from '../settings.js';
 import { clone, isPlainObject } from '../util.js';
-import { dependencyGraph, findCycles } from './graph.js';
 import { Template, TemplateBuilder } from './template.js';
 
 export interface SamOutput {
   template: Template;
   /** Logical ID → Resource.id, for values that belong to one resource. */
   owners: Record<string, string>;
+  /** Logical IDs that more than one resource was written under. Reported as AVZ211. */
+  clashes: string[];
 }
 
 /** Builds the SAM template aws-viz wants for a model. Pure: returns data, writes nothing. */
@@ -85,31 +86,5 @@ export function emitSam(model: AppModel, config: Config, catalog: Catalog, diagn
     });
   }
   if (!isPlainObject(t.template['Resources'])) t.merge(['Resources'], {});
-  // Terraform creates policies, notifications and names on their own, so these loops do not exist there.
-  if (config.target !== 'terraform') reportCycles(t, model, diagnostics);
-  return { template: t.template, owners: t.owners };
-}
-
-/** Resources that need each other can't be created. Only the finished template shows a loop that goes through several arrows. */
-function reportCycles(t: TemplateBuilder, model: AppModel, diagnostics: Diagnostics): void {
-  const byId = new Map(model.resources.map((r) => [r.id, r]));
-  for (const loop of findCycles(dependencyGraph(t.template['Resources'] as Record<string, Record<string, unknown>>))) {
-    const owners = loop.map((name) => byId.get(t.owners[name]));
-    const steps = loop.map((name, i) => (owners[i] ? `'${owners[i].label}'` : name)).filter((x, i, all) => x !== all[i - 1]);
-    const inside = new Set(owners.map((r) => r?.id));
-    const arrows = model.connections.filter((c) => inside.has(c.from) && inside.has(c.to));
-    const ignored = Object.assign({}, ...owners.map((r) => r?.ignored ?? {})) as Record<string, string>;
-    diagnostics.add(
-      {
-        code: 'AVZ351',
-        message:
-          steps.length === 1
-            ? `${steps[0]} uses itself. Its name would have to be known before it exists, so CloudFormation can't create it.`
-            : `${steps.join(' → ')} need each other. Each would have to exist before the other, so CloudFormation can't create them.`,
-        hint: 'Break the loop with something that stands on its own: send to a queue, topic or event bus, and let that start the next function.',
-        shapes: [...arrows.flatMap((c) => c.shapes), ...owners.slice(1).flatMap((r) => r?.shapes.slice(0, 1) ?? [])],
-      },
-      ignored,
-    );
-  }
+  return { template: t.template, owners: t.owners, clashes: t.clashes.map(([logicalId]) => logicalId) };
 }
