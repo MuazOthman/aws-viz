@@ -21,7 +21,7 @@ const ENGINE_BUDGET_BYTES = 800 * 1024;
 const NODE_BUILTINS = ['fs', 'path', 'child_process', 'os', 'crypto', 'http', 'https', 'net', 'url', 'util', 'stream', 'zlib', 'buffer', 'events', 'module', 'process'];
 
 // A computed path: playground/ is outside the TypeScript project of src/.
-const zip = (await import(path.join(ROOT, 'playground', 'src', 'zip.ts'))) as {
+const zip = (await import(new URL('../../playground/src/zip.ts', import.meta.url).href)) as {
   createZip(files: Record<string, string | Uint8Array>, options?: { deflateRaw?: (d: Uint8Array) => Uint8Array }): Uint8Array;
   crc32(data: Uint8Array): number;
   safeZipName(name: string): string | undefined;

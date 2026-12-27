@@ -12,7 +12,7 @@ interface Rendered {
   headings: Array<{ level: number; text: string; id: string }>;
 }
 // A computed path: site/ is outside the TypeScript project of src/.
-const { renderMarkdown, safeUrl, slugify } = (await import(path.join(ROOT, 'site', 'markdown.mjs'))) as {
+const { renderMarkdown, safeUrl, slugify } = (await import(new URL('../../site/markdown.mjs', import.meta.url).href)) as {
   renderMarkdown(text: string, options?: { resolveLink?: (href: string) => string | undefined; resolveImage?: (src: string) => string | undefined; reservedIds?: string[] }): Rendered;
   safeUrl(url: string): string | undefined;
   slugify(text: string): string;

@@ -1,30 +1,41 @@
 /** The few things the tests ask of the TypeScript compiler, through TypeScript 7's API. */
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import type { SourceFile } from 'typescript/ast';
-import { API } from 'typescript/sync';
-import { createFileSystemWithLib } from 'typescript/fs';
 import { ModuleKind, ModuleResolutionKind, ScriptTarget } from 'typescript/proto';
+import { API } from 'typescript/sync';
 
 let shared: API | undefined;
-const api = (): API => (shared ??= new API({ cwd: '/' }));
+const api = (): API => (shared ??= new API({ cwd: process.cwd() }));
 
 const OPTIONS = { strict: true, noEmit: true, types: [], skipLibCheck: true, target: ScriptTarget.ES2022, module: ModuleKind.CommonJS, moduleResolution: ModuleResolutionKind.Bundler };
 
-function programOf(files: Record<string, string>) {
-  const entries = Object.entries(files).map(([name, text]) => [`/virtual/${name}`, text] as const);
-  const snapshot = api().createSnapshot({ fileSystem: createFileSystemWithLib(entries), createPrograms: [{ rootFiles: entries.map(([name]) => name), compilerOptions: OPTIONS }] });
-  return snapshot.getProjects()[0].program;
+/** Writes the files to a temporary folder and opens them as one program, with the strict settings of a generated project. */
+function withProgram<T>(files: Record<string, string>, use: (program: ReturnType<typeof open>, dir: string) => T): T {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'aws-viz-types-')));
+  try {
+    const names = Object.entries(files).map(([name, text]) => {
+      const full = path.join(dir, name);
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      fs.writeFileSync(full, text);
+      return full;
+    });
+    return use(open(names), dir);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 }
+const open = (rootFiles: string[]) => api().createSnapshot({ createPrograms: [{ rootFiles, compilerOptions: OPTIONS }] }).getProjects()[0].program;
 
-/** Type-checks files held in memory with the strict settings of a generated project. Returns the errors. */
+/** Type-checks the files. Returns the errors. */
 export function typecheck(files: Record<string, string>): string[] {
-  const program = programOf(files);
-  return [...program.getSyntacticDiagnostics(), ...program.getSemanticDiagnostics()].map((d) => `${d.fileName?.split('/').pop() ?? ''}: ${d.text}`);
+  return withProgram(files, (program) => [...program.getSyntacticDiagnostics(), ...program.getSemanticDiagnostics()].map((d) => `${d.fileName?.split(/[\\/]/).pop() ?? ''}: ${d.text}`));
 }
 
-/** Parses one file held in memory, with its syntax errors. */
+/** Parses one file, with its syntax errors. */
 export function parse(name: string, text: string): { file: SourceFile; errors: string[] } {
-  const program = programOf({ [name]: text });
-  return { file: program.getSourceFile(`/virtual/${name}`)!, errors: program.getSyntacticDiagnostics().map((d) => d.text) };
+  return withProgram({ [name]: text }, (program, dir) => ({ file: program.getSourceFile(path.join(dir, name))!, errors: program.getSyntacticDiagnostics().map((d) => d.text) }));
 }
 
 /** Removes the types from one file, without checking them. */

@@ -9,7 +9,7 @@ import { changeSetFromModels } from '../core/render/index.js';
 import { drawio, memoryProject } from '../testing.js';
 
 const ROOT = path.join(import.meta.dirname, '..', '..');
-const post = await import(path.join(ROOT, 'action', 'post-comment.js'));
+const post = await import(new URL('../../action/post-comment.js', import.meta.url).href);
 const text = (file: string) => fs.readFileSync(path.join(ROOT, file), 'utf-8');
 
 type Step = { name?: string; uses?: string; run?: string; shell?: string; env?: Record<string, string>; with?: Record<string, unknown>; if?: string };
