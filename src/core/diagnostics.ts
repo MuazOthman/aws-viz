@@ -22,6 +22,9 @@ export const CODES: Record<string, { severity: Severity; meaning: string }> = {
   AVZ213: { severity: 'error', meaning: 'This cannot be split across stacks' },
   AVZ214: { severity: 'error', meaning: 'This setting cannot differ by environment' },
   AVZ215: { severity: 'error', meaning: 'Resource must be inside a VPC, with what connects to it' },
+  AVZ230: { severity: 'error', meaning: 'A diagram of this project was left out of the run, so what it added would be removed' },
+  AVZ231: { severity: 'warning', meaning: 'An existing event bus is used by the name on its shape' },
+  AVZ232: { severity: 'warning', meaning: 'A function keeps the code location of an older project, which does not fit its language' },
   AVZ301: { severity: 'error', meaning: "These two kinds can't be connected in this direction" },
   AVZ302: { severity: 'error', meaning: 'Label could not be understood' },
   AVZ303: { severity: 'info', meaning: 'Bucket events go through EventBridge to avoid a cycle' },
@@ -120,9 +123,10 @@ export class Diagnostics {
   }
 
   add(d: DiagnosticInput, ignored?: Record<string, string>): void {
-    const configured = this._rules[d.code];
+    const configured = Object.hasOwn(this._rules, d.code) ? this._rules[d.code] : undefined;
     if (configured === 'off') return;
-    if (ignored && d.code in ignored) return;
+    // Own properties only, so that nothing but a shape can silence a rule.
+    if (ignored && Object.hasOwn(ignored, d.code)) return;
     let severity = d.severity ?? CODES[d.code]?.severity ?? 'warning';
     if (configured === 'error' || configured === 'warning' || configured === 'info') severity = configured;
     this._items.push({
@@ -148,6 +152,11 @@ export class Diagnostics {
   get hasErrors(): boolean {
     return this._items.some((d) => d.severity === 'error');
   }
+}
+
+/** For `--strict`: every warning becomes an error. */
+export function warningsAsErrors(items: Diagnostic[]): Diagnostic[] {
+  return items.map((d) => (d.severity === 'warning' ? { ...d, severity: 'error' as const } : d));
 }
 
 const ORDER: Record<Severity, number> = { error: 0, warning: 1, info: 2 };

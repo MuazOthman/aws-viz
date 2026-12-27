@@ -34,6 +34,14 @@ export function deepEqual(a: unknown, b: unknown): boolean {
   return false;
 }
 
+/**
+ * True if one part of a dotted name leads from an object to what all objects share. Such names are refused
+ * wherever a diagram gives the names of an object.
+ */
+export function isReservedName(name: string): boolean {
+  return name.split('.').some((part) => part === '__proto__' || part === 'constructor' || part === 'prototype');
+}
+
 export function clone<T>(v: T): T {
   return v === undefined ? v : (JSON.parse(JSON.stringify(v)) as T);
 }
@@ -155,8 +163,8 @@ export function getAt(root: unknown, path: Array<string | number>): unknown {
 export function setAt(root: Record<string, unknown>, path: string[], value: unknown): void {
   let node: Record<string, unknown> = root;
   for (let i = 0; i < path.length - 1; i++) {
-    const next = node[path[i]];
-    if (!isPlainObject(next)) node[path[i]] = {};
+    // Only what the object itself holds: a lock file could name `__proto__`.
+    if (!Object.hasOwn(node, path[i]) || !isPlainObject(node[path[i]])) node[path[i]] = {};
     node = node[path[i]] as Record<string, unknown>;
   }
   node[path[path.length - 1]] = value;
@@ -164,6 +172,20 @@ export function setAt(root: Record<string, unknown>, path: string[], value: unkn
 export function deleteAt(root: Record<string, unknown>, path: string[]): void {
   const parent = getAt(root, path.slice(0, -1));
   if (isPlainObject(parent)) delete parent[path[path.length - 1]];
+}
+
+/**
+ * A path as it is stored: relative, with `/`, and in one spelling, so that './app.drawio' is 'app.drawio'.
+ * What leads out of the folder keeps its '..' at the start.
+ */
+export function normalisePath(path: string): string {
+  const out: string[] = [];
+  for (const part of path.split('/')) {
+    if (part === '' || part === '.') continue;
+    if (part === '..' && out.length > 0 && out[out.length - 1] !== '..') out.pop();
+    else out.push(part);
+  }
+  return (path.startsWith('/') ? '/' : '') + out.join('/');
 }
 
 export function compareStrings(a: string, b: string): number {

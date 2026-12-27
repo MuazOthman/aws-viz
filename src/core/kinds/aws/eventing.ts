@@ -80,7 +80,7 @@ function busRule(to: string): ConnectionRule {
         } else allowDelivery(ctx, target, 'events.amazonaws.com', { 'Fn::GetAtt': [rule, 'Arn'] });
         if (target.kind === QUEUE && target.settings['fifo'] === true) t['SqsParameters'] = { MessageGroupId: groupOf(c, b.logicalId) };
         if (typeof c.options['retries'] === 'number') t['RetryPolicy'] = { MaximumRetryAttempts: c.options['retries'] };
-        const dlq = typeof c.options['dlq'] === 'string' ? ctx.byName(c.options['dlq']) : undefined;
+        const dlq = typeof c.options['dlq'] === 'string' ? ctx.byName(c.options['dlq'], QUEUE) : undefined;
         if (dlq) t['DeadLetterConfig'] = { Arn: ctx.arn(dlq) };
         const props: Record<string, unknown> = { EventPattern: eventPattern(c.filters), State: 'ENABLED', Targets: [t] };
         if (!isDefaultBus(b)) props['EventBusName'] = ctx.ref(b);

@@ -286,7 +286,7 @@ function queuePolicyStatements(q: Resource, ctx: ModelContext): Array<Record<str
   // Rules that use this queue as their dead-letter queue.
   for (const c of ctx.model.connections) {
     if (typeof c.options['dlq'] !== 'string') continue;
-    const target = ctx.byName(c.options['dlq']);
+    const target = ctx.byName(c.options['dlq'], QUEUE);
     if (target?.id !== q.id) continue;
     const from = ctx.resource(c.from);
     if (from.kind === BUS) allow('events.amazonaws.com', `arn:\${AWS::Partition}:events:\${AWS::Region}:\${AWS::AccountId}:rule/*`);
@@ -352,7 +352,7 @@ const queue = defineKind({
         edits: r.shapes.slice(0, 1).map((shape) => ({ op: 'setProperty' as const, shape, key: 'dlq', value: 'true' })),
       });
     }
-    if (typeof dlq === 'string' && !(ctx.byName(dlq)?.kind === QUEUE)) {
+    if (typeof dlq === 'string' && !(ctx.byName(dlq, QUEUE)?.kind === QUEUE)) {
       ctx.diag('AVZ310', `dlq=${dlq} on '${r.label}' names a queue that is not in the diagram.`, [r]);
     }
   },
@@ -374,7 +374,7 @@ const queue = defineKind({
         ctx.t.resource(r.id, dlqId, { Type: 'AWS::SQS::Queue', Properties: dlqProps });
         props['RedrivePolicy'] = { deadLetterTargetArn: { 'Fn::GetAtt': [dlqId, 'Arn'] }, maxReceiveCount: s['maxReceives'] };
       } else if (typeof s['dlq'] === 'string') {
-        const target = ctx.byName(s['dlq']);
+        const target = ctx.byName(s['dlq'], QUEUE);
         if (target?.kind === QUEUE) props['RedrivePolicy'] = { deadLetterTargetArn: ctx.arn(target), maxReceiveCount: s['maxReceives'] };
       }
       const tags = tagsOf(r);
@@ -589,8 +589,8 @@ const endpoint = defineKind({
     const sendsTo = ctx.incoming(r).some((c) => ctx.resource(c.from).kind === FUNCTION);
     let type: string | undefined;
     if (parseHttpRoute(r.label)) type = 'http';
+    // Without either sign it could be a mistyped route, so nothing is guessed: `validate` reports it.
     else if (sendsTo || out.some((c) => words(c).length > 0)) type = 'websocket';
-    else if (out.length > 0) type = 'websocket';
     if (type) {
       r.settings['apiType'] = type;
       r.settingSources['apiType'] = 'inferred';
@@ -598,7 +598,7 @@ const endpoint = defineKind({
   },
   validate(r, ctx) {
     if (!('apiType' in r.settings)) {
-      ctx.diag('AVZ208', `API endpoint '${r.label}' is neither an HTTP route nor a WebSocket API.`, [r], "Name an HTTP endpoint with its route, such as 'GET /items'. For a WebSocket API, label its arrows with route keys such as $connect.");
+      ctx.diag('AVZ208', `API endpoint '${r.label}' is neither an HTTP route nor a WebSocket API.`, [r], "Name an HTTP endpoint with its route, such as 'GET /items', or 'ANY /{proxy+}' to send every request to one function. For a WebSocket API, label its arrows with route keys such as $connect or $default.");
       return;
     }
     const targets = ctx.outgoing(r).filter((c) => ctx.resource(c.to).kind === FUNCTION);
@@ -888,7 +888,7 @@ const rules: ConnectionRule[] = [
         if (typeof c.options['window'] === 'number') props['MaximumBatchingWindowInSeconds'] = c.options['window'];
         if (typeof c.options['retries'] === 'number') props['MaximumRetryAttempts'] = c.options['retries'];
         if (c.options['partial'] === true) props['FunctionResponseTypes'] = ['ReportBatchItemFailures'];
-        const dlq = typeof c.options['dlq'] === 'string' ? ctx.byName(c.options['dlq']) : undefined;
+        const dlq = typeof c.options['dlq'] === 'string' ? ctx.byName(c.options['dlq'], QUEUE) : undefined;
         if (dlq) props['DestinationConfig'] = { OnFailure: { Destination: ctx.arn(dlq) } };
         setEvent(ctx, ctx.resource(c.to), eventKey(ctx, c, `${t.logicalId}Stream`), { Type: 'DynamoDB', Properties: props });
       },
@@ -967,7 +967,7 @@ const rules: ConnectionRule[] = [
         const props: Record<string, unknown> = { Pattern: eventPattern(c.filters) };
         if (b.settings['external'] !== 'default') props['EventBusName'] = ctx.ref(b);
         if (typeof c.options['retries'] === 'number') props['RetryPolicy'] = { MaximumRetryAttempts: c.options['retries'] };
-        const dlq = typeof c.options['dlq'] === 'string' ? ctx.byName(c.options['dlq']) : undefined;
+        const dlq = typeof c.options['dlq'] === 'string' ? ctx.byName(c.options['dlq'], QUEUE) : undefined;
         if (dlq) props['DeadLetterConfig'] = { Arn: ctx.arn(dlq) };
         setEvent(ctx, ctx.resource(c.to), eventKey(ctx, c, `${b.logicalId}Rule`), { Type: 'EventBridgeRule', Properties: props });
       },

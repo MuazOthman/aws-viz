@@ -268,9 +268,14 @@ describe('known differences, one test each', () => {
   });
 
   test('K4: a WebSocket arrow without a label comes back labelled $default', () => {
-    const { first, second } = roundTrip(drawio({ shapes: [{ id: 'ws', type: 'endpoint', label: 'Chat' }, { id: 'f', type: 'function', label: 'Any' }], edges: [{ from: 'ws', to: 'f' }] }));
-    expect(first.model.connections[0].options['words']).toBeUndefined();
-    expect(second.model.connections[0].options['words']).toEqual(['$default']);
+    const { first, second } = roundTrip(
+      drawio({
+        shapes: [{ id: 'ws', type: 'endpoint', label: 'Chat' }, { id: 'f', type: 'function', label: 'Any' }, { id: 'g', type: 'function', label: 'Connect' }],
+        edges: [{ from: 'ws', to: 'f' }, { from: 'ws', to: 'g', label: '$connect' }],
+      }),
+    );
+    expect(first.model.connections.map((c) => c.options['words'])).toEqual([undefined, ['$connect']]);
+    expect(second.model.connections.map((c) => c.options['words'])).toEqual([['$default'], ['$connect']]);
     expect(second.template).toEqual(first.template);
   });
 

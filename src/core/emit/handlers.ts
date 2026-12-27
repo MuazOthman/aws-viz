@@ -10,14 +10,14 @@ import { AppModel } from '../model.js';
 export { generatedDir, SAMPLE_EVENTS } from '../languages/describe.js';
 export type { HandlerOutput } from '../languages/types.js';
 
-/** Works out every handler file for the model. Pure: returns contents, writes nothing. */
-export function emitHandlers(model: AppModel, config: Config, catalog: Catalog): HandlerOutput {
+/** Works out every handler file for the model, except for the functions in `skip` (logical IDs). Pure: returns contents, writes nothing. */
+export function emitHandlers(model: AppModel, config: Config, catalog: Catalog, skip: string[] = []): HandlerOutput {
   const ctx = createContext(model, config, catalog, new Diagnostics());
   const out: HandlerOutput = { generated: {}, scaffolds: {}, optional: [], dependencies: {}, devDependencies: {}, scripts: {} };
   const byLanguage = new Map<string, FunctionDescription[]>();
   for (const fn of model.resources.filter((r) => r.kind === FUNCTION)) {
     const language = languageOf(fn, ctx);
-    if (!language) continue;
+    if (!language || skip.includes(fn.logicalId)) continue;
     const description = describeFunction(ctx, fn);
     language.emit(description, out, ctx);
     (byLanguage.get(language.name) ?? byLanguage.set(language.name, []).get(language.name)!).push(description);

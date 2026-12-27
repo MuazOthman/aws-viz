@@ -49,9 +49,10 @@ export function createContext(model: AppModel, config: Config, catalog: Catalog,
     outgoing: (r) => out.get(r.id) ?? [],
     incoming: (r) => inc.get(r.id) ?? [],
     kindOf,
-    byName(name) {
+    byName(name, kind) {
       const n = normaliseLabel(name);
-      return model.resources.find((r) => r.logicalId === name) ?? model.resources.find((r) => normaliseLabel(r.label) === n);
+      const resources = kind === undefined ? model.resources : model.resources.filter((r) => r.kind === kind);
+      return resources.find((r) => r.logicalId === name) ?? resources.find((r) => normaliseLabel(r.label) === n);
     },
     container: (id) => (id === undefined ? undefined : model.containers.find((c) => c.id === id)),
     refSub(r) {

@@ -18,6 +18,8 @@ export interface BuildInput {
   diagnostics: Diagnostics;
   /** Build the model as it is in one environment (see `environments` in the config). */
   environment?: string;
+  /** Parameters and resources that people added to the template, if it is one people edit. A `!Ref` to them works. */
+  declared?: Set<string>;
 }
 
 const META_PROPERTIES = new Set(['aws-viz.kind', 'aws-viz.ignore', 'logicalId']);
@@ -79,6 +81,7 @@ export function buildModel(input: BuildInput): AppModel {
   const candidates = new Map<string, Candidate>();
   const cellOwner = new Map<string, string>(); // shapeKey → candidate key
   const containerCells = new Map<string, Container>(); // shapeKey → container
+  const containerRaw = new Map<Container, Record<string, string>>(); // settings as written, for kinds that check them
   const notManaged = new Map<string, string>(); // shapeKey → why
   const edges: Array<{ file: string; page: Page; cell: Cell }> = [];
   const cellIndex = new Map<string, { file: string; page: Page; cell: Cell }>();
@@ -150,20 +153,23 @@ export function buildModel(input: BuildInput): AppModel {
           continue;
         }
         if (kind.container) {
-          const checked = validateSettings(kind.settings, Object.fromEntries(Object.entries(cell.properties).filter(([k]) => !META_PROPERTIES.has(k) && !k.startsWith('x-'))));
+          const written = Object.fromEntries(Object.entries(cell.properties).filter(([k, v]) => !META_PROPERTIES.has(k) && !k.startsWith('x-') && v !== ''));
+          const checked = validateSettings(kind.settings, written);
           for (const p of checked.problems) {
             diagnostics.add({ code: 'AVZ203', message: `${kind.title} '${cell.label}': ${p.message}`, ...(p.hint ? { hint: p.hint } : {}), shapes: [ref] });
           }
           const settings: Record<string, unknown> = { ...checked.values };
           for (const [k, spec] of Object.entries(kind.settings)) if (spec.type !== 'map' && spec.default !== undefined && !(k in settings)) settings[k] = spec.default;
-          containerCells.set(key, {
+          const container: Container = {
             id: `g_${shortHash(key)}`,
             kind: kind.kind,
             label: cell.label.replace(/[\r\n]+/g, ' ').trim(),
             logicalId: toLogicalId(cell.label) || kind.suffix,
             settings,
             shapes: [ref],
-          });
+          };
+          containerCells.set(key, container);
+          containerRaw.set(container, written);
           continue;
         }
         const label = cell.label.replace(/[\r\n]+/g, ' ').trim() || (kind.nameOptional ? kind.title : '');
@@ -219,6 +225,7 @@ export function buildModel(input: BuildInput): AppModel {
     model.containers.push(container);
   }
   model.containers.sort((a, b) => compareStrings(a.id, b.id));
+  mergeSameBoxes(containerRaw, catalog, diagnostics);
 
   // ---- 3. Match candidates to the lock file -------------------------------------------------
   const lockResources = lock?.resources ?? {};
@@ -335,8 +342,10 @@ export function buildModel(input: BuildInput): AppModel {
   for (const c of sortedCandidates) {
     const r = resourceByCandidate.get(c.key);
     if (!r) continue;
-    const raw: Record<string, string> = {};
-    const from: Record<string, ShapeRef> = {};
+    // Without a prototype, so that a property called 'constructor' is only that.
+    const raw = Object.create(null) as Record<string, string>;
+    const from = Object.create(null) as Record<string, ShapeRef>;
+    const colours: Array<{ setting: string; value: string; ref: ShapeRef }> = [];
     for (const { cell, ref } of c.cells) {
       const at = cellIndex.get(shapeKey(ref.file, ref.pageId, ref.cellId))!;
       const container = containerOf(at.file, at.page, cell);
@@ -388,12 +397,24 @@ export function buildModel(input: BuildInput): AppModel {
       for (const [setting, mapping, kind] of colourSettings) {
         if (!mapping || r.kind !== kind || fill === '') continue;
         for (const [colour, value] of Object.entries(mapping)) {
-          if (colour.replace(/^#/, '').toLowerCase() === fill && !(setting in r.settings)) {
-            r.settings[setting] = setting === 'apiType' ? value.toLowerCase() : value;
-            r.settingSources[setting] = 'legacy';
-          }
+          if (colour.replace(/^#/, '').toLowerCase() !== fill) continue;
+          colours.push({ setting, value: setting === 'apiType' ? value.toLowerCase() : value, ref });
+          if (setting in r.settings) continue;
+          r.settings[setting] = colours[colours.length - 1].value;
+          r.settingSources[setting] = 'legacy';
         }
       }
+    }
+    for (const c1 of colours) {
+      const c2 = colours.find((x) => x.setting === c1.setting)!;
+      // A property on the shape wins over its colour, so then the colours don't matter.
+      if (c1.value === c2.value || c1.setting in raw) continue;
+      diagnostics.add({
+        code: 'AVZ204',
+        message: `'${r.label}' has a colour that means ${c1.setting}=${c2.value} on one shape and one that means ${c1.setting}=${c1.value} on another.`,
+        hint: `Shapes with the same name are the same resource. Give them the same colour, or set ${c1.setting} on one of them.`,
+        shapes: [c2.ref, c1.ref],
+      });
     }
     const layer = (values: Record<string, unknown>, source: SettingSource, report: boolean, what: string) => {
       const checked = validateSettings(c.kind.settings, values);
@@ -454,8 +475,18 @@ export function buildModel(input: BuildInput): AppModel {
     // Buses matching the 0.0.x ignore pattern are existing buses.
     if (r.kind === 'aws.events.bus' && config.legacy.ignoreBusNamePattern && !('external' in r.settings)) {
       if (new RegExp(config.legacy.ignoreBusNamePattern).test(r.label)) {
-        r.settings['external'] = r.label;
+        // 0.0.x wrote `!Ref <name>` and left it to the user to declare the name, usually as a parameter.
+        const declared = [r.label, r.logicalId].find((name) => input.declared?.has(name));
+        r.settings['external'] = declared !== undefined ? `\${${declared}}` : r.label;
         r.settingSources['external'] = 'legacy';
+        if (declared === undefined) {
+          diagnostics.add({
+            code: 'AVZ231',
+            message: `'${r.label}' matches ignoreBusNamePattern, so aws-viz uses an existing event bus with exactly that name.`,
+            hint: `If the bus has another name, ${input.declared ? `declare a parameter '${r.logicalId}' in the template that holds it, or ` : ''}set the property external on the shape to its name.`,
+            shapes: r.shapes,
+          }, r.ignored);
+        }
       }
     }
   }
@@ -587,6 +618,39 @@ export function buildModel(input: BuildInput): AppModel {
   return model;
 }
 
+/** Boxes of one kind with one name are one resource in the template, such as a VPC drawn on two pages: their settings must agree. */
+function mergeSameBoxes(written: Map<Container, Record<string, string>>, catalog: Catalog, diagnostics: Diagnostics): void {
+  const groups = new Map<string, Container[]>();
+  const where = (c: Container) => shapeKey(c.shapes[0].file, c.shapes[0].pageId, c.shapes[0].cellId);
+  for (const c of [...written.keys()].sort((a, b) => compareStrings(where(a), where(b)))) {
+    const key = `${c.kind}|${c.logicalId}`;
+    (groups.get(key) ?? groups.set(key, []).get(key)!).push(c);
+  }
+  for (const boxes of groups.values()) {
+    const kind = catalog.kind(boxes[0].kind)!;
+    // A box that creates nothing, such as a subnet group, is only a place.
+    if (boxes.length < 2 || !kind.emitContainer) continue;
+    const values = new Map<string, { value: string; box: Container }>();
+    for (const box of boxes) {
+      for (const [k, value] of Object.entries(written.get(box)!)) {
+        const first = values.get(k);
+        if (!first) values.set(k, { value, box });
+        else if (first.value !== value) {
+          diagnostics.add({
+            code: 'AVZ204',
+            message: `The ${kind.title} '${box.label || box.logicalId}' has ${k}=${first.value} on one box and ${k}=${value} on another.`,
+            hint: `Boxes with the same name are the same ${kind.title}, so their settings must agree. If they are different ones, give them different names.`,
+            shapes: [...first.box.shapes, ...box.shapes],
+          });
+        }
+      }
+    }
+    // A setting written on one of the boxes holds for all, as it does for shapes.
+    const settings = validateSettings(kind.settings, Object.fromEntries([...values].map(([k, v]) => [k, v.value]))).values;
+    for (const box of boxes) Object.assign(box.settings, settings);
+  }
+}
+
 function firstLine(s: string): string {
   const line = s.split('\n')[0];
   return line.length > 40 ? `${line.slice(0, 40)}…` : line;
@@ -613,7 +677,7 @@ function interpretLabel(c: Connection, rule: ConnectionRule, from: Resource, to:
   const words: string[] = [];
   for (const w of parsed.words) {
     const lower = w.text.toLowerCase();
-    if (lower in verbs && c.verb === undefined) {
+    if (Object.hasOwn(verbs, lower) && c.verb === undefined) {
       c.verb = lower;
       c.intent = verbs[lower].intent;
       continue;
@@ -649,14 +713,14 @@ function interpretLabel(c: Connection, rule: ConnectionRule, from: Resource, to:
   const optionValues: Record<string, unknown> = {};
   for (const [key, values] of Object.entries(parsed.pairs)) {
     const base = key.includes('.') ? key.slice(0, key.indexOf('.')) : key;
-    if (key in rule.options || rule.options[base]?.type === 'map') {
+    if (Object.hasOwn(rule.options, key) || (Object.hasOwn(rule.options, base) && rule.options[base].type === 'map')) {
       if (values.length > 1 && rule.options[key]) {
         diagnostics.add({ code: 'AVZ302', message: `On ${where}: the option '${key}' is given ${values.length} times with different values.`, shapes: c.shapes }, ignored);
       }
       optionValues[key] = values[values.length - 1];
     } else if (rule.filters) {
       const name = key.startsWith('filter.') ? key.slice('filter.'.length) : key;
-      c.filters[name] = uniq([...(c.filters[name] ?? []), ...values]);
+      c.filters[name] = uniq([...(Object.hasOwn(c.filters, name) ? c.filters[name] : []), ...values]);
     } else {
       const guess = nearest(key, Object.keys(rule.options));
       diagnostics.add(

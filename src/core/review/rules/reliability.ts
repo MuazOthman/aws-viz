@@ -374,7 +374,7 @@ export const reliabilityRules: BuiltInRule[] = [
       }
       for (const q of ctx.model.resources) {
         if (q.kind !== QUEUE || isExternal(q) || typeof q.settings['dlq'] !== 'string') continue;
-        const dlq = ctx.byName(q.settings['dlq']);
+        const dlq = ctx.byName(q.settings['dlq'], QUEUE);
         if (!dlq || dlq.kind !== QUEUE || isExternal(dlq) || fifo(dlq) === fifo(q)) continue;
         ctx.diag(
           'AVZ521',

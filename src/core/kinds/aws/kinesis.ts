@@ -1,6 +1,6 @@
 import { Resource } from '../../model.js';
 import { ConnectionRule, defineConnection, defineKind, Plugin } from '../registry.js';
-import { BUCKET, FUNCTION, eventKey, grant, namedQueue, setEnv, setEvent, tagsOf } from './helpers.js';
+import { BUCKET, FUNCTION, QUEUE, eventKey, grant, namedQueue, setEnv, setEvent, tagsOf } from './helpers.js';
 import { FIREHOSE, STREAM, emitServiceRole, externalOf, grantsOf, problem, statementOf } from './common.js';
 
 // ============================================================================================
@@ -180,7 +180,7 @@ const rules: ConnectionRule[] = [
         if (typeof c.options['retries'] === 'number') props['MaximumRetryAttempts'] = c.options['retries'];
         if (typeof c.options['parallel'] === 'number') props['ParallelizationFactor'] = c.options['parallel'];
         if (c.options['partial'] === true) props['FunctionResponseTypes'] = ['ReportBatchItemFailures'];
-        const dlq = typeof c.options['dlq'] === 'string' ? ctx.byName(c.options['dlq']) : undefined;
+        const dlq = typeof c.options['dlq'] === 'string' ? ctx.byName(c.options['dlq'], QUEUE) : undefined;
         if (dlq) props['DestinationConfig'] = { OnFailure: { Destination: ctx.arn(dlq) } };
         setEvent(ctx, ctx.resource(c.to), eventKey(ctx, c, `${s.logicalId}Stream`), { Type: 'Kinesis', Properties: props });
       },
