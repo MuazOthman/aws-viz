@@ -76,12 +76,14 @@ describe('lock file identity (F-14)', () => {
     expect(project.generate().model.resources[0].logicalId).toBe('OrdersV2');
   });
 
-  test('replacing a shape with another kind of the same name is a replacement that needs confirmation', () => {
+  test('replacing a shape with another kind of the same name removes the old resource, which needs confirmation', () => {
     const { project } = start();
     project.files['app.drawio'] = drawio(page({ shapes: [{ id: 'f', type: 'function', label: 'Get Items' }, { id: 't', type: 'bucket', label: 'Orders' }], edges: [] }));
     const p = project.plan();
-    expect(p.changeSet.resources.find((r) => r.op === 'replace')).toMatchObject({ logicalId: 'Orders', kind: 'aws.s3.bucket' });
-    expect(p.changeSet.diagnostics.map((d) => d.code)).toContain('AVZ404');
+    // CloudFormation can't change the type of a resource, so the bucket needs a logical ID of its own.
+    expect(p.changeSet.resources.find((r) => r.op === 'remove')).toMatchObject({ logicalId: 'Orders', kind: 'aws.dynamodb.table' });
+    expect(p.changeSet.resources.find((r) => r.op === 'add')).toMatchObject({ logicalId: 'OrdersBucket', kind: 'aws.s3.bucket' });
+    expect(p.changeSet.diagnostics.map((d) => d.code)).toContain('AVZ403');
   });
 
   test('two people generating from the same diagram get the same lock file', () => {

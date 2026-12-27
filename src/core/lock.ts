@@ -1,5 +1,5 @@
 import { Diagnostics } from './diagnostics.js';
-import { isPlainObject, normalisePath, stableStringify } from './util.js';
+import { isPlainObject, normalisePath, pathOf, stableStringify } from './util.js';
 
 export interface LockShape {
   file: string;
@@ -17,6 +17,16 @@ export interface LockResource {
   generated: Record<string, unknown>;
 }
 
+/** A box that creates something itself: a VPC, or a nested stack. */
+export interface LockContainer {
+  kind: string;
+  label: string;
+  logicalId: string;
+  /** For a stack box: the logical ID of the nested stack. */
+  stackId?: string;
+  shapes: LockShape[];
+}
+
 export type LockFileEntry = { owner: 'user'; scaffoldHash: string } | { owner: 'aws-viz'; hash: string };
 
 export interface LockFile {
@@ -28,6 +38,8 @@ export interface LockFile {
     target?: string;
   };
   resources: Record<string, LockResource>;
+  /** Missing if there are no such boxes, and in files written before boxes were recorded. */
+  containers?: Record<string, LockContainer>;
   /** Template values that belong to no single resource: globals, parameters, outputs. */
   shared: { generated: Record<string, unknown> };
   /** Values written to the templates of nested stacks, by file and then by JSON pointer. */
@@ -44,6 +56,17 @@ export function emptyLock(): LockFile {
 /** Sorted keys and one value per line, so Git diffs and merges stay readable. */
 export function serialiseLock(lock: LockFile): string {
   return stableStringify(lock, 2) + '\n';
+}
+
+function readShapes(list: unknown): LockShape[] {
+  const shapes: LockShape[] = [];
+  for (const s of Array.isArray(list) ? list : []) {
+    if (isPlainObject(s) && typeof s['file'] === 'string' && typeof s['page'] === 'string' && typeof s['cell'] === 'string') {
+      // Older versions stored a path as it was typed.
+      shapes.push({ file: normalisePath(s['file']), page: s['page'], cell: s['cell'] });
+    }
+  }
+  return shapes;
 }
 
 /**
@@ -80,22 +103,31 @@ export function parseLock(text: string | undefined, diagnostics?: Diagnostics): 
       if (!isPlainObject(value) || typeof value['kind'] !== 'string' || typeof value['logicalId'] !== 'string') {
         return bad(`${LOCK_FILE_NAME}: resource '${id}' is incomplete.`);
       }
-      const shapes: LockShape[] = [];
-      for (const s of Array.isArray(value['shapes']) ? value['shapes'] : []) {
-        if (isPlainObject(s) && typeof s['file'] === 'string' && typeof s['page'] === 'string' && typeof s['cell'] === 'string') {
-          // Older versions stored a path as it was typed.
-          shapes.push({ file: normalisePath(s['file']), page: s['page'], cell: s['cell'] });
-        }
-      }
       lock.resources[id] = {
         kind: value['kind'],
         label: typeof value['label'] === 'string' ? value['label'] : value['logicalId'],
         logicalId: value['logicalId'],
         ...(typeof value['handlerDir'] === 'string' ? { handlerDir: value['handlerDir'] } : {}),
-        shapes,
+        shapes: readShapes(value['shapes']),
         generated: isPlainObject(value['generated']) ? value['generated'] : {},
       };
     }
+  }
+  if (isPlainObject(raw['containers'])) {
+    const containers: Record<string, LockContainer> = {};
+    for (const [id, value] of Object.entries(raw['containers'])) {
+      if (!isPlainObject(value) || typeof value['kind'] !== 'string' || typeof value['logicalId'] !== 'string') {
+        return bad(`${LOCK_FILE_NAME}: box '${id}' is incomplete.`);
+      }
+      containers[id] = {
+        kind: value['kind'],
+        label: typeof value['label'] === 'string' ? value['label'] : value['logicalId'],
+        logicalId: value['logicalId'],
+        ...(typeof value['stackId'] === 'string' ? { stackId: value['stackId'] } : {}),
+        shapes: readShapes(value['shapes']),
+      };
+    }
+    if (Object.keys(containers).length > 0) lock.containers = containers;
   }
   if (isPlainObject(raw['shared']) && isPlainObject(raw['shared']['generated'])) lock.shared.generated = raw['shared']['generated'];
   if (isPlainObject(raw['stacks'])) {
@@ -119,6 +151,18 @@ export function parseLock(text: string | undefined, diagnostics?: Diagnostics): 
 /** Every diagram that something in the lock file comes from, whether or not the last run read it. */
 export function recordedDiagrams(lock: LockFile): string[] {
   return [...new Set([...lock.diagrams, ...Object.values(lock.resources).flatMap((r) => r.shapes.map((s) => s.file))])].sort();
+}
+
+/** Logical ID → type, for every resource the lock file says is in a template, nested stacks included. */
+export function recordedTypes(lock: LockFile | undefined): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const values of [allGenerated(lock), ...Object.values(lock?.stacks ?? {})]) {
+    for (const [pointer, value] of Object.entries(values)) {
+      const path = pathOf(pointer);
+      if (path.length === 3 && path[0] === 'Resources' && path[2] === 'Type' && typeof value === 'string') out.set(path[1], value);
+    }
+  }
+  return out;
 }
 
 /** Every template value recorded in the lock, in one map. */
@@ -164,6 +208,7 @@ export function identities(locks: LockFile[], inTemplate: (logicalId: string) =>
       if (twin) twin.shapes.push(...r.shapes.filter((s) => !twin.shapes.some((t) => t.file === s.file && t.page === s.page && t.cell === s.cell)));
       else if (!known || (!inTemplate(known.logicalId) && inTemplate(r.logicalId))) out.resources[id] = { ...r, shapes: [...r.shapes], generated: {} };
     }
+    for (const [id, box] of Object.entries(lock.containers ?? {})) (out.containers ??= {})[id] ??= box;
   }
   return out;
 }

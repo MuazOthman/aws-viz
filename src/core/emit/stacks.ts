@@ -97,7 +97,14 @@ export function splitStacks(template: Template, owners: Record<string, string>, 
   const byId = new Map(model.resources.map((r) => [r.id, r]));
   const stackIds = new Map<string, string>();
   const taken = new Set(Object.keys(resources));
+  // A box that has its ID already keeps it, whatever other boxes are called.
+  for (const s of stacks) {
+    if (s.stackId === undefined || taken.has(s.stackId)) continue;
+    taken.add(s.stackId);
+    stackIds.set(s.id, s.stackId);
+  }
   for (const s of [...stacks].sort((a, b) => (a.id < b.id ? -1 : 1))) {
+    if (stackIds.has(s.id)) continue;
     let id = `${s.logicalId || 'Nested'}Stack`.replace(/StackStack$/, 'Stack');
     for (let n = 2; taken.has(id); n++) id = `${s.logicalId}Stack${n}`;
     taken.add(id);
@@ -246,6 +253,7 @@ export function splitStacks(template: Template, owners: Record<string, string>, 
     }
     const application: Record<string, unknown> = { Type: 'AWS::Serverless::Application', Properties: { Location: `./${file.split('/').pop()}`, ...(Object.keys(inputs).length > 0 ? { Parameters: inputs } : {}) } };
     newResources[id] = application;
+    s.stackId = id;
     result.location[id] = config.template;
   }
   // Added last, when every reference is known: an order that would be circular can't be asked for.

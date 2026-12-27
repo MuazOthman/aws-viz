@@ -184,6 +184,46 @@ const KNOWN_KEYS = [
   'rules',
 ];
 
+type Must = (setting: string, what: string) => void;
+
+/** Reports what `upgradeConfig` can't carry over from a 0.0.x config, because it has the wrong type. */
+function checkLegacyShape(raw: Record<string, unknown>, must: Must): void {
+  for (const key of ['readerOptions', 'codeGeneratorOptions']) if (raw[key] !== undefined && !isPlainObject(raw[key])) must(key, 'an object');
+  const gen = isPlainObject(raw['codeGeneratorOptions']) ? raw['codeGeneratorOptions'] : {};
+  if (gen['isCorsDisabled'] !== undefined && typeof gen['isCorsDisabled'] !== 'boolean') must('codeGeneratorOptions.isCorsDisabled', 'true or false, without quotes');
+  if (gen['defaultRuntime'] !== undefined && typeof gen['defaultRuntime'] !== 'string') must('codeGeneratorOptions.defaultRuntime', 'the name of a runtime');
+}
+
+/** Keeps the options that can be used. The others are reported under `legacy`, where `config upgrade` puts them. */
+function readLegacy(value: unknown, must: Must): LegacyOptions {
+  if (!isPlainObject(value)) {
+    must('legacy', 'an object');
+    return {};
+  }
+  const out: Record<string, unknown> = { ...value };
+  const drop = (key: string, what: string) => {
+    must(`legacy.${key}`, what);
+    delete out[key];
+  };
+  for (const key of ['runtimeColorMapping', 'apiTypeColorMapping']) {
+    const mapping = value[key];
+    if (mapping !== undefined && !(isPlainObject(mapping) && Object.values(mapping).every((v) => typeof v === 'string'))) drop(key, 'an object of colours and names');
+  }
+  for (const key of ['additionalGlobalEnvironmentVariables', 'defaultTableProperties', 'globals']) {
+    if (value[key] !== undefined && !isPlainObject(value[key])) drop(key, 'an object');
+  }
+  const pattern = value['ignoreBusNamePattern'];
+  if (pattern !== undefined && typeof pattern !== 'string') drop('ignoreBusNamePattern', 'a regular expression, as text');
+  else if (pattern !== undefined) {
+    try {
+      new RegExp(pattern);
+    } catch (e) {
+      drop('ignoreBusNamePattern', `a regular expression, and '${pattern}' is not one (${(e as Error).message})`);
+    }
+  }
+  return out as LegacyOptions;
+}
+
 /** Reads a config in either format. Problems are reported, and a usable config is always returned. */
 export function normaliseConfig(input: unknown, diagnostics?: Diagnostics, file = 'aws-viz.config.json'): Config {
   const config = defaultConfig();
@@ -193,6 +233,27 @@ export function normaliseConfig(input: unknown, diagnostics?: Diagnostics, file 
     problem(`${file} must contain a JSON object.`);
     return config;
   }
+  const must = (setting: string, what: string) => problem(`${file}: '${setting}' must be ${what}.`);
+  /** The entries of `value` that are objects; anything else is reported. */
+  const objects = (value: unknown, setting: string): Record<string, Record<string, unknown>> => {
+    const out: Record<string, Record<string, unknown>> = {};
+    if (value === undefined) return out;
+    if (!isPlainObject(value)) {
+      must(setting, 'an object');
+      return out;
+    }
+    for (const [name, entry] of Object.entries(value)) {
+      if (isPlainObject(entry)) out[name] = entry;
+      else must(`${setting}.${name}`, 'an object');
+    }
+    return out;
+  };
+  const texts = (value: unknown, setting: string, what: string): string[] => {
+    if (value === undefined) return [];
+    if (!Array.isArray(value) || !value.every((x) => typeof x === 'string')) must(setting, `a list of ${what}`);
+    return Array.isArray(value) ? value.filter((x): x is string => typeof x === 'string') : [];
+  };
+  if (isLegacyShape(input)) checkLegacyShape(input, must);
   const raw = upgradeConfig(clone(input));
   for (const key of Object.keys(raw)) {
     if (!KNOWN_KEYS.includes(key)) {
@@ -200,55 +261,55 @@ export function normaliseConfig(input: unknown, diagnostics?: Diagnostics, file 
     }
   }
   if (raw['version'] !== undefined && raw['version'] !== 1) problem(`${file}: version ${String(raw['version'])} is not supported by this release.`);
-  if (Array.isArray(raw['diagrams'])) config.diagrams = raw['diagrams'].filter((d): d is string => typeof d === 'string');
-  else if (raw['diagrams'] !== undefined) problem(`${file}: 'diagrams' must be a list of file names.`);
+  config.diagrams = texts(raw['diagrams'], 'diagrams', 'file names');
   if (raw['target'] !== undefined) {
     if (typeof raw['target'] === 'string') config.target = raw['target'];
-    else problem(`${file}: 'target' must be the name of a target, such as sam, cdk or terraform.`);
+    else must('target', 'the name of a target, such as sam, cdk or terraform');
   }
-  if (typeof raw['template'] === 'string') config.template = raw['template'];
+  if (typeof raw['template'] === 'string' && raw['template'].trim() !== '') config.template = raw['template'];
+  else if (raw['template'] !== undefined) must('template', 'the name of the template file');
   if (isPlainObject(raw['handlers'])) {
     const h = raw['handlers'];
+    for (const key of Object.keys(h)) {
+      if (key !== 'language' && key !== 'directory') diagnostics?.add({ code: 'AVZ411', severity: 'warning', file, message: `${file}: 'handlers.${key}' is not a known setting and is ignored.` });
+    }
     if (typeof h['language'] === 'string') config.handlers.language = h['language'];
-    else if (h['language'] !== undefined) problem(`${file}: 'handlers.language' must be the name of a language, such as typescript or python.`);
+    else if (h['language'] !== undefined) must('handlers.language', 'the name of a language, such as typescript or python');
     if (typeof h['directory'] === 'string') config.handlers.directory = h['directory'].replace(/\\/g, '/').replace(/\/+$/, '');
-  }
+    else if (h['directory'] !== undefined) must('handlers.directory', 'the name of a folder');
+  } else if (raw['handlers'] !== undefined) must('handlers', 'an object, such as { "language": "python" }');
   if (raw['build'] === 'esbuild' || raw['build'] === 'webpack') config.build = raw['build'];
+  else if (raw['build'] !== undefined) must('build', 'esbuild or webpack');
   if (typeof raw['cors'] === 'boolean') config.cors = raw['cors'];
-  if (typeof raw['lambdaInsightsLayerVersion'] === 'number' || raw['lambdaInsightsLayerVersion'] === false) {
-    config.lambdaInsightsLayerVersion = raw['lambdaInsightsLayerVersion'];
-  }
+  else if (raw['cors'] !== undefined) must('cors', 'true or false, without quotes');
+  const insights = raw['lambdaInsightsLayerVersion'];
+  if (insights === false || (typeof insights === 'number' && Number.isInteger(insights) && insights > 0)) config.lambdaInsightsLayerVersion = insights;
+  else if (insights !== undefined) must('lambdaInsightsLayerVersion', 'the version of the layer, as a whole number, or false');
   if (typeof raw['alarms'] === 'boolean') config.alarms = raw['alarms'];
+  else if (raw['alarms'] !== undefined) must('alarms', 'true or false, without quotes');
   if (typeof raw['alarmTopic'] === 'string') config.alarmTopic = raw['alarmTopic'];
-  if (isPlainObject(raw['defaults'])) {
-    for (const [kind, values] of Object.entries(raw['defaults'])) {
-      if (isPlainObject(values)) config.defaults[kind] = values;
-      else problem(`${file}: 'defaults.${kind}' must be an object.`);
+  else if (raw['alarmTopic'] !== undefined) must('alarmTopic', 'the ARN of an SNS topic');
+  config.defaults = objects(raw['defaults'], 'defaults');
+  for (const [name, env] of Object.entries(objects(raw['environments'], 'environments'))) {
+    if (!/^[A-Za-z][A-Za-z0-9-]*$/.test(name)) {
+      problem(`${file}: environment name '${name}' must start with a letter and use only letters, digits and hyphens.`);
+      continue;
     }
-  }
-  if (isPlainObject(raw['environments'])) {
-    for (const [name, env] of Object.entries(raw['environments'])) {
-      if (!isPlainObject(env)) {
-        problem(`${file}: 'environments.${name}' must be an object.`);
-        continue;
-      }
-      if (!/^[A-Za-z][A-Za-z0-9-]*$/.test(name)) {
-        problem(`${file}: environment name '${name}' must start with a letter and use only letters, digits and hyphens.`);
-        continue;
-      }
-      config.environments[name] = {
-        defaults: isPlainObject(env['defaults']) ? (env['defaults'] as Record<string, Record<string, unknown>>) : {},
-        resources: isPlainObject(env['resources']) ? (env['resources'] as Record<string, Record<string, unknown>>) : {},
-      };
+    for (const key of Object.keys(env)) {
+      if (key !== 'defaults' && key !== 'resources') diagnostics?.add({ code: 'AVZ411', severity: 'warning', file, message: `${file}: 'environments.${name}.${key}' is not a known setting and is ignored.`, hint: "An environment has 'defaults' and 'resources'." });
     }
+    config.environments[name] = {
+      defaults: objects(env['defaults'], `environments.${name}.defaults`),
+      resources: objects(env['resources'], `environments.${name}.resources`),
+    };
   }
-  if (isPlainObject(raw['legacy'])) config.legacy = raw['legacy'] as LegacyOptions;
-  if (Array.isArray(raw['plugins'])) config.plugins = raw['plugins'].filter((p): p is string => typeof p === 'string');
+  if (raw['legacy'] !== undefined) config.legacy = readLegacy(raw['legacy'], must);
+  config.plugins = texts(raw['plugins'], 'plugins', 'names of packages or files');
   if (isPlainObject(raw['rules'])) {
     for (const [code, level] of Object.entries(raw['rules'])) {
       if (typeof level === 'string' && ['off', 'error', 'warning', 'info'].includes(level)) config.rules[code] = level;
       else problem(`${file}: rule '${code}' must be off, error, warning or info.`);
     }
-  }
+  } else if (raw['rules'] !== undefined) must('rules', 'an object, such as { "AVZ312": "off" }');
   return config;
 }

@@ -12,7 +12,8 @@ npx @muazothman/aws-viz adopt
 npx @muazothman/aws-viz plan
 ```
 
-`adopt` matches the template to the diagram and writes `aws-viz.lock.json`. It changes nothing else.
+`adopt` matches the template to the diagram and writes `aws-viz.lock.json`. It changes nothing else. Resources keep the
+logical IDs they have in the template: `users` stays `users`, although in a new project it would be `Users`.
 
 The first `plan` then lists what aws-viz would now correct. Typical entries:
 

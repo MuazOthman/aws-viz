@@ -17,7 +17,13 @@ the similarly named VPC "Endpoints" icon is not an API endpoint. Both the resour
 **The name is the label.** "Get Items" becomes the logical ID `GetItems` in the template. Two shapes
 with the same name and kind, on the same page or on different pages, are the same resource: draw a
 table once on each page that uses it. The same holds for a VPC. Settings can be on any one of the shapes, but
-must not contradict each other ([AVZ204](diagnostics/AVZ204.md)).
+must not contradict each other ([AVZ204](diagnostics/AVZ204.md)). Capital letters and extra spaces make no
+difference; anything else does, so `GET /user/name` and `GET /username` are two routes. In a route, the case of
+the path counts.
+
+A `logicalId` property chooses the name in the template: a letter, then letters and digits. A shape without
+it joins the shape of the same name that has it. Two shapes with the same `logicalId` and different labels are
+an error ([AVZ211](diagnostics/AVZ211.md)): draw.io copies the property when you duplicate a shape.
 
 ## Properties
 
@@ -38,10 +44,10 @@ here. Did you mean 'memory'?`
 `external` marks a resource that already exists somewhere else. aws-viz grants access to it but does
 not create it.
 
-A value that looks like a secret stops generation ([AVZ207](diagnostics/AVZ207.md)). Keep secrets
-out of diagrams.
+A value that looks like a secret stops generation ([AVZ207](diagnostics/AVZ207.md)), also on a box and in
+`aws-viz.config.json`. Keep secrets out of both.
 
-Where a value comes from, highest priority first: the shape, the group box around it, `defaults` in
+Where a value comes from, highest priority first: the shape, the boxes around it (the innermost first), `defaults` in
 the config, the built-in default.
 
 ## Arrows
@@ -88,8 +94,11 @@ route, label its arrow `$default`.
 |---|---|
 | VPC group | Functions and databases inside are attached to it. Security groups come from the arrows |
 | Box with `aws-viz.kind=stack` | Contents go to a nested stack. Arrows that cross become parameters and outputs |
-| Box with `aws-viz.kind=group` | Its settings and tags apply to everything inside |
+| Box with `aws-viz.kind=group` | Its settings and tags apply to everything inside, also in boxes within it. One that nothing inside has is an error |
 | Account, region | Recorded in the model |
+
+A VPC or stack box keeps its name in the template when you change its label, as shapes do. Set `logicalId` on it to
+choose the name.
 
 A shape belongs to its draw.io parent. If it is only drawn on top of a container, aws-viz warns
 ([AVZ206](diagnostics/AVZ206.md)) and offers a fix, instead of guessing.
@@ -113,6 +122,10 @@ Values that differ by environment live in the config, not in copies of the diagr
 aws-viz writes one template. Each value that differs becomes a lookup keyed by the `EnvironmentName`
 parameter, so the same template deploys to every environment. Environments can change single values
 such as memory, timeout and capacity; they cannot add or remove resources.
+
+Under `resources`, a name is a logical ID or, if there is none, a label. With `"env": { "URL": "..." }` only that
+variable changes. A function's memory, timeout and runtime can differ even if the shape does not set them; any other
+setting needs a value on the shape too.
 
 This works with the target `sam`. CDK and Terraform output has one value for every environment, so with those
 targets a value that differs is an error ([AVZ214](diagnostics/AVZ214.md)).

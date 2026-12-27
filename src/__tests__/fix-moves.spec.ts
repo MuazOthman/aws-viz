@@ -3,7 +3,9 @@ import { drawio, memoryProject, MemoryProject, TestShape } from '../testing.js';
 import { readYaml } from '../core/yaml/cfn.js';
 import { getAt } from '../core/util.js';
 
-const box = (label: string): TestShape => ({ id: 's', type: 'box', label, props: { 'aws-viz.kind': 'stack' }, width: 400, height: 400 });
+const box = (label: string, props: Record<string, string> = {}): TestShape => ({ id: 's', type: 'box', label, props: { 'aws-viz.kind': 'stack', ...props }, width: 400, height: 400 });
+/** A new label alone keeps the nested stack. This box asks for another one. */
+const otherStack = () => box('Backend', { logicalId: 'BackendStack' });
 const fn = (id: string, label: string, parent?: string): TestShape => ({ id, type: 'function', label, ...(parent ? { parent } : {}) });
 const start = (...shapes: TestShape[]) => {
   const project = memoryProject({ 'app.drawio': drawio({ shapes }) });
@@ -21,12 +23,23 @@ const properties = (project: MemoryProject, file: string, name: string) => getAt
 const text = (p: ReturnType<MemoryProject['plan']>) => formatChangeSet(p.changeSet, p.model);
 
 describe('hand edits follow a resource to another template', () => {
-  test('renaming a stack box keeps everything in its template', () => {
+  test('a new label on a stack box keeps its stack, its file and what is in it', () => {
+    const project = start(box('Api'), fn('f', 'Worker', 's'));
+    edit(project, 'template.Api.yaml', 'Worker');
+    const before = project.files['template.Api.yaml'];
+    project.files['app.drawio'] = drawio({ shapes: [box('Backend'), fn('f', 'Worker', 's')] });
+    expect(project.generate().blocked).toBe(false);
+    expect(project.files['template.Api.yaml']).toBe(before.replace("stack 'Api'", "stack 'Backend'"));
+    expect(properties(project, 'template.yaml', 'ApiStack')).toMatchObject({ Location: './template.Api.yaml' });
+    expect(project.files['template.Backend.yaml']).toBeUndefined();
+  });
+
+  test('a stack box that becomes another stack keeps everything in its template', () => {
     const project = start(box('Api'), fn('f', 'Worker', 's'));
     edit(project, 'template.Api.yaml', 'Worker');
     project.files['template.Api.yaml'] = project.files['template.Api.yaml'].replace('Resources:\n', 'Conditions:\n  Always: !Equals [a, a]\nResources:\n');
     project.files['template.yaml'] = project.files['template.yaml'].replace('      Location: ./template.Api.yaml\n', '      Location: ./template.Api.yaml\n      TimeoutInMinutes: 9\n');
-    project.files['app.drawio'] = drawio({ shapes: [box('Backend'), fn('f', 'Worker', 's')] });
+    project.files['app.drawio'] = drawio({ shapes: [otherStack(), fn('f', 'Worker', 's')] });
     const p = project.generate();
     expect(p.blocked).toBe(false);
     expect(project.files['template.Api.yaml']).toBeUndefined();
@@ -90,7 +103,7 @@ describe('hand edits follow a resource to another template', () => {
   test('a table of your own in a renamed box needs confirmation', () => {
     const project = start(box('Api'), fn('f', 'Worker', 's'));
     project.files['template.Api.yaml'] = project.files['template.Api.yaml'].replace('Resources:\n', 'Resources:\n  Audit:\n    Type: AWS::DynamoDB::Table\n');
-    project.files['app.drawio'] = drawio({ shapes: [box('Backend'), fn('f', 'Worker', 's')] });
+    project.files['app.drawio'] = drawio({ shapes: [otherStack(), fn('f', 'Worker', 's')] });
     expect(project.plan().changeSet.diagnostics.find((d) => d.code === 'AVZ404')?.message).toContain("'Audit'");
     expect(project.generate({ allowRemove: ['Audit'] }).blocked).toBe(false);
     expect(project.files['template.Backend.yaml']).toContain('  Audit:');

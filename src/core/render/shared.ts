@@ -250,6 +250,7 @@ export function changeSetFromModels(before: AppModel, after: AppModel, catalog?:
     c.note = p.reason;
     changes.set(p.after, c);
   }
+  const boxes = d.boxesReplaced.map((p): ResourceChange => ({ op: 'replace', resourceId: p.after.id, logicalId: p.after.stackId ?? p.after.logicalId, label: p.after.label, kind: p.after.kind, stateful: false, dataLoss: 'none', details: [], note: p.reason }));
   // Part of a resource that stays, so it has no shape of its own.
   const lost = d.dataLost.map((l): ResourceChange => ({
     op: l.op,
@@ -262,7 +263,7 @@ export function changeSetFromModels(before: AppModel, after: AppModel, catalog?:
     details: [],
     note: `part of '${l.owner.label}'; ${l.reason}`,
   }));
-  const resources = [...changes.values(), ...lost, ...d.removed.map((r) => entry('remove', r))].sort(
+  const resources = [...changes.values(), ...boxes, ...lost, ...d.removed.map((r) => entry('remove', r))].sort(
     (a, b) => compareStrings(a.logicalId, b.logicalId) || compareStrings(a.resourceId, b.resourceId) || compareStrings(a.op, b.op),
   );
   const other = otherChanges(d, catalog);

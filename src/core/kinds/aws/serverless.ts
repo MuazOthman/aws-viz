@@ -7,7 +7,7 @@ import { busRuleId, s3DeliveryStatement } from './common.js';
 import { Catalog, ConnectionRule, defineConnection, defineKind, EmitContext, KindDefinition, ModelContext, Plugin } from '../registry.js';
 import {
   BUCKET, BUS, CLIENT, ENDPOINT, FUNCTION, QUEUE, SCHEDULE, TABLE, TOPIC,
-  deadLetterQueues, eventKey, eventPattern, grant, languageOf, namedQueue, runtimeOf, setEnv, setEvent, tagsOf, timeoutOf, words,
+  deadLetterQueues, DEFAULT_MEMORY, eventKey, eventPattern, grant, languageOf, namedQueue, runtimeOf, setEnv, setEvent, tagsOf, timeoutOf, words,
 } from './helpers.js';
 
 /** The date runtime retirement is judged against. Fixed per release so the same input gives the same output. */
@@ -61,6 +61,8 @@ const lambdaFunction = defineKind({
     sam(r, ctx) {
       const s = r.settings;
       const src = r.settingSources;
+      // A value that differs by environment is written on the function in all of them, so that one can replace the other.
+      const varies = (k: string) => r.variesBy?.includes(k) === true;
       const own = (k: string) => k in s && src[k] !== 'config' && src[k] !== 'default';
       const props: Record<string, unknown> = {};
       const body: Record<string, unknown> = { Type: 'AWS::Serverless::Function' };
@@ -71,15 +73,15 @@ const lambdaFunction = defineKind({
       props['CodeUri'] = code.codeUri;
       props['Handler'] = code.handler;
       if (code.metadata) body['Metadata'] = code.metadata;
-      if (own('runtime')) props['Runtime'] = s['runtime'];
-      if (own('memory')) props['MemorySize'] = s['memory'];
-      if (own('timeout')) props['Timeout'] = s['timeout'];
+      if (own('runtime') || varies('runtime')) props['Runtime'] = runtimeOf(r, ctx);
+      if (own('memory') || varies('memory')) props['MemorySize'] = s['memory'] ?? DEFAULT_MEMORY;
+      if (own('timeout') || varies('timeout')) props['Timeout'] = timeoutOf(r);
       // Unlike memory and timeout, a default from the config has no place in Globals, so it is written here.
       if ('concurrency' in s) props['ReservedConcurrentExecutions'] = s['concurrency'];
       if (own('architecture')) props['Architectures'] = [s['architecture']];
       if (typeof s['description'] === 'string') props['Description'] = s['description'];
       if (isPlainObject(s['tags'])) props['Tags'] = Object.fromEntries(Object.entries(s['tags']).map(([k, v]) => [k, String(v)]));
-      if (isPlainObject(s['env']) && src['env'] !== 'config') {
+      if (isPlainObject(s['env']) && (src['env'] !== 'config' || varies('env'))) {
         props['Environment'] = { Variables: Object.fromEntries(Object.entries(s['env']).map(([k, v]) => [k, String(v)])) };
       }
       body['Properties'] = props;
