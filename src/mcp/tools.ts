@@ -8,10 +8,9 @@ import { Catalog, defaultCatalog } from '../core/kinds/index.js';
 import { Diagnostics } from '../core/diagnostics.js';
 import type { ChangeSet, Diagnostic, ResourceChange } from '../core/model.js';
 import type { Plan } from '../core/plan.js';
-import { formatReview, review } from '../core/review/index.js';
+import { formatReview, review, templatesForReview } from '../core/review/index.js';
 import { checkCapacity, explainArchitecture, formatCapacity, formatFailure, formatWalk, LIMITS, SimulationError, walkEvent, walkFailure, WalkInput } from '../core/simulate/index.js';
 import { isPlainObject, sha256, stableStringify } from '../core/util.js';
-import { readYaml } from '../core/yaml/cfn.js';
 import { applyPlan } from '../node/apply.js';
 import { CONFIG_FILE_NAME, loadConfig, planProject, ProjectCatalog, ProjectError, readProjectFile, resolveInside } from '../node/project.js';
 import { describeConventions, listServices } from './conventions.js';
@@ -234,14 +233,7 @@ export function createTools(catalog: Catalog = defaultCatalog()): Tool[] {
       run(args, ctx) {
         const p = planOf(ctx, args);
         const config = loadConfig(ctx.cwd).config;
-        const onDisk = readProjectFile(ctx.cwd, config.template);
-        let currentTemplate: unknown;
-        try {
-          currentTemplate = onDisk !== undefined ? readYaml(onDisk).value : undefined;
-        } catch {
-          currentTemplate = undefined;
-        }
-        const findings = review({ model: p.model, config, catalog: ctx.catalog, template: p.template, ...(currentTemplate !== undefined ? { currentTemplate } : {}) });
+        const findings = review({ model: p.model, config, catalog: ctx.catalog, ...templatesForReview(p, config, (file) => readProjectFile(ctx.cwd, file)) });
         const text = formatReview(findings, ctx.catalog);
         return { text: [text, json({ counts: countBySeverity(findings), findings: findings.map(diagnosticJson) })] };
       },

@@ -4,13 +4,14 @@ import * as path from 'path';
 import * as cost from '../../core/cost/index.js';
 import { diffModels, formatModelDiff } from '../../core/diff.js';
 import type { Catalog } from '../../core/kinds/index.js';
-import type { AppModel, Diagnostic } from '../../core/model.js';
+import type { AppModel, ChangeSet, Diagnostic, Grant } from '../../core/model.js';
 import { changeSetFromModels, pageOrder, renderHtmlReport } from '../../core/render/index.js';
 import type { HtmlReportInput } from '../../core/render/index.js';
 import { annotations, buildPrComment, decideCheck, DEFAULT_APPROVAL_LABEL, DEFAULT_FAIL_ON, FAIL_ON, formatAnnotations, logLine, parseFailOn, safeUrl, splitFindings, summarise } from '../../core/report/index.js';
-import { review } from '../../core/review/index.js';
+import { accessByHand, review, templatesForReview } from '../../core/review/index.js';
+import { stableStringify } from '../../core/util.js';
 import { projectAtCommit } from '../../node/base.js';
-import { loadCatalog, loadConfig, planProject, ProjectError, readDiagram, resolveInside } from '../../node/project.js';
+import { loadCatalog, loadConfig, planProject, ProjectError, readDiagram, readProjectFile, resolveInside } from '../../node/project.js';
 import { Command, EXIT, list } from '../command.js';
 
 const DEFAULT_OUT = '.aws-viz-report';
@@ -68,6 +69,19 @@ function costFor(model: AppModel, before: AppModel, catalog: Catalog, env: NodeJ
   }
 }
 
+/** The change set with hand-made access in its permissions, where it was not there on the other side. */
+function withAccessByHand(changeSet: ChangeSet, byHand: { before: Grant[]; after: Grant[] }): ChangeSet {
+  const key = (g: Grant) => stableStringify(g);
+  const [was, now] = [new Set(byHand.before.map(key)), new Set(byHand.after.map(key))];
+  return {
+    ...changeSet,
+    permissions: {
+      added: [...changeSet.permissions.added, ...byHand.after.filter((g) => !was.has(key(g)))],
+      removed: [...changeSet.permissions.removed, ...byHand.before.filter((g) => !now.has(key(g)))],
+    },
+  };
+}
+
 const report: Command = {
   name: 'ci',
   summary: 'Report on a pull request: comment, HTML report and check result',
@@ -78,6 +92,7 @@ const report: Command = {
     labels: { type: 'string', multiple: true, value: 'a,b', doc: 'Labels on the pull request, as a list with commas or a JSON list.' },
     'fail-on': { type: 'string', multiple: true, value: 'list', doc: `What fails the check: ${FAIL_ON.join(', ')}, or none. Default ${DEFAULT_FAIL_ON.join(',')}.` },
     'approval-label': { type: 'string', value: 'name', doc: `Label that approves removing stateful resources. Default ${DEFAULT_APPROVAL_LABEL}; '<name>:<LogicalId>' approves one.` },
+    'comment-id': { type: 'string', value: 'text', doc: "Which report this is, if a pull request gets more than one: each has a comment of its own. Default: the project's folder in the repository." },
     'run-url': { type: 'string', value: 'url', doc: 'Address of the workflow run, linked from the comment. Default: from the GITHUB_* variables.' },
     region: { type: 'string', value: 'name', doc: 'AWS region whose prices to use for the cost section.' },
     plugins: { type: 'boolean', doc: 'Load the plugins named in the config. Plugins run code: not for pull requests from people you do not trust.' },
@@ -87,6 +102,7 @@ const report: Command = {
     '  comment.md   the pull request comment (Markdown, under the size GitHub accepts)\n' +
     '  report.html  the whole report as one file that needs no network\n' +
     '  result.json  { conclusion, reasons, summary }\n' +
+    'The committed templates are reviewed with their hand edits, now and at --base.\n' +
     'It prints GitHub annotations for new findings and exits 1 when the check fails, otherwise 0.\n' +
     'It only reads the project: nothing but the three files is written. Without --plugins it runs no code\n' +
     'from the project, so it is safe on a pull request from a fork. With --plugins it runs the plugins as\n' +
@@ -146,8 +162,12 @@ const report: Command = {
 
     // Removing a stateful resource is decided by the approval label, not by the plan's own refusal.
     const own = (d: Diagnostic) => d.code !== 'AVZ403' && d.code !== 'AVZ404';
-    const findings = [...after.changeSet.diagnostics.filter(own), ...review({ model: after.model, config, catalog, template: after.template })];
-    const findingsBefore = [...before.changeSet.diagnostics.filter(own), ...review({ model: before.model, config: configBefore, catalog, template: before.template })];
+    // The committed templates count too, now and at the base: a hand edit can add access, or protection.
+    const templates = templatesForReview(after, config, (file) => readProjectFile(ctx.cwd, file));
+    const templatesBefore = templatesForReview(before, configBefore, earlier.read);
+    const byHand = { before: accessByHand(before.model, templatesBefore.template, templatesBefore.currentTemplate), after: accessByHand(after.model, templates.template, templates.currentTemplate) };
+    const findings = [...after.changeSet.diagnostics.filter(own), ...review({ model: after.model, config, catalog, ...templates })];
+    const findingsBefore = [...before.changeSet.diagnostics.filter(own), ...review({ model: before.model, config: configBefore, catalog, ...templatesBefore })];
     const fresh = splitFindings(findings, findingsBefore).fresh;
     const pendingFiles = after.changeSet.files.map((f) => f.path).sort();
     const labels = readLabels(ctx.flags['labels']);
@@ -158,16 +178,17 @@ const report: Command = {
     const cost = costFor(after.model, before.model, catalog, env, typeof ctx.flags['region'] === 'string' ? ctx.flags['region'] : undefined);
     const planText = `${diagrams.join(', ')} compared with ${ref}\n\n${formatModelDiff(diffModels(before.model, after.model, deployed), before.model, after.model, catalog)}`;
 
-    const parts = { model: after.model, before: before.model, changeSet, review: findings, reviewBefore: findingsBefore, pendingFiles };
+    const parts = { model: after.model, before: before.model, changeSet, review: findings, reviewBefore: findingsBefore, pendingFiles, byHand };
     const summary = summarise(parts);
     // The note is this command's own words, so it can stand where the cost table would be.
     const costMarkdown = cost.markdown ?? `### Estimated monthly cost\n\n${cost.note ?? 'Not available.'}\n`;
-    const comment = buildPrComment({ ...parts, planText, catalog, costMarkdown, ...(runUrl ? { runUrl } : {}) });
+    const commentId = typeof ctx.flags['comment-id'] === 'string' && ctx.flags['comment-id'].trim() !== '' ? ctx.flags['comment-id'].trim() : pathPrefix.replace(/\/+$/, '');
+    const comment = buildPrComment({ ...parts, id: commentId, planText, catalog, costMarkdown, ...(runUrl ? { runUrl } : {}) });
     const html = renderHtmlReport({
       title: `aws-viz: ${diagrams.join(', ')}`,
       model: after.model,
       before: before.model,
-      changeSet,
+      changeSet: withAccessByHand(changeSet, byHand),
       planText,
       review: findings,
       catalog,

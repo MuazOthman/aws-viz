@@ -14,7 +14,7 @@ export interface ReviewRuleInfo {
   area: ReviewArea;
   title: string;
   explain: string;
-  /** `not-applicable-yet`: the rule is defined but the kinds it needs do not exist, so it reports nothing. */
+  /** `not-applicable-yet`: the rule is defined but has no check yet, so it reports nothing. */
   status: RuleStatus;
 }
 

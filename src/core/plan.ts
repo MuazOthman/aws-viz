@@ -59,6 +59,8 @@ export interface Plan {
   inputs: Record<string, string | null>;
   adopted: boolean;
   template: Record<string, unknown>;
+  /** File → wanted template of a nested stack. `template` is the main one. */
+  stackTemplates: Record<string, Record<string, unknown>>;
   /** What a comparison with another version needs beyond the model. */
   deployed: Deployed;
 }
@@ -224,7 +226,8 @@ export function plan(input: PlanInput): Plan {
     }
     applyEnvironments(sam.template, perEnvironment, diagnostics);
   }
-  const withData = resourcesWithData(clone(sam.template), catalog);
+  const whole = clone(sam.template);
+  const withData = resourcesWithData(whole, catalog);
   const split = splitStacks(sam.template, sam.owners, model, config, diagnostics);
   const desired = flattenTemplate(sam.template);
 
@@ -727,8 +730,10 @@ export function plan(input: PlanInput): Plan {
   const deployed: Deployed = {
     ...(target.stacks ? { stacks: split.stack } : {}),
     data: Object.fromEntries(Object.entries(withData).map(([id, r]) => [id, { ...r, owner: sam.owners[id] ?? '' }])),
+    template: whole,
+    owners: sam.owners,
   };
-  return { catalog, model, changeSet, writes, deletes, lock: newLock, blocked, inputs, adopted, template: sam.template, deployed };
+  return { catalog, model, changeSet, writes, deletes, lock: newLock, blocked, inputs, adopted, template: sam.template, stackTemplates: split.children, deployed };
 }
 
 /** True when a plan would change nothing but the bookkeeping of a first run. */

@@ -534,7 +534,8 @@ describe('renderMermaid', () => {
     );
     const text = renderMermaid(model, { changeSet: cs });
     expectWellFormed(text);
-    expect(text).toContain(`"+ ${a.label}<br/>`);
+    // A no-break space: "+ " would start a Markdown list, which Mermaid before 11.17 can't draw.
+    expect(text).toContain(`"+#160;${a.label}<br/>`);
     expect(text).toContain(`"~ ${b.label}<br/>`);
     expect(text).toContain(`"= ${c.label}<br/>`);
     expect(text).toContain(`"! ${d.label}<br/>`);

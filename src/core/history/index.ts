@@ -59,6 +59,8 @@ export function summariseDiff(diff: ModelDiff, catalog?: Catalog): string {
   if (settings > 0) parts.push(`${settings} ${plural('setting change', settings)}`);
   if (diff.connectionsAdded.length > 0) parts.push(`+${diff.connectionsAdded.length} ${plural('arrow', diff.connectionsAdded.length)}`);
   if (diff.connectionsRemoved.length > 0) parts.push(`${MINUS}${diff.connectionsRemoved.length} ${plural('arrow', diff.connectionsRemoved.length)}`);
+  const boxes = diff.containers.length + diff.moved.length;
+  if (boxes > 0) parts.push(`${boxes} ${plural('box change', boxes)}`);
   const permissions = diff.permissions.added.length + diff.permissions.removed.length;
   if (permissions > 0) parts.push(`${permissions} ${plural('permission change', permissions)}`);
   return parts.length > 0 ? parts.join(', ') : 'no change to the architecture';

@@ -68,9 +68,9 @@ export const costRules: BuiltInRule[] = [
     area: 'cost',
     status: 'not-applicable-yet',
     title: 'NAT gateway is used where endpoints would do',
-    explain: 'A NAT gateway is billed by the hour and by the gigabyte. aws-viz has no VPC, subnet or NAT gateway kinds yet, so this rule does not report anything.',
+    explain: 'A NAT gateway is billed by the hour and by the gigabyte. aws-viz creates endpoints by default, and a NAT gateway only for a VPC box with nat=true. Whether endpoints would do for such a box is not checked yet: this rule does not report anything.',
     check() {
-      // Needs VPC, subnet and NAT gateway kinds.
+      // Needs to know what the functions in a VPC box with nat=true reach.
     },
   },
   {

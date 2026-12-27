@@ -24,7 +24,7 @@ export interface ReviewContext extends ModelContext {
   templateIds: string[];
   /** A resource as it will be deployed: the one on disk if it is there, otherwise the wanted one. */
   templateResource(logicalId: string): TemplateResource | undefined;
-  /** A value of a template resource: the one on disk if it is set there, otherwise the wanted one. */
+  /** A value of a template resource as it will be deployed. Of one on disk, only what is set there counts: a deleted value stays deleted. */
   templateValue(logicalId: string, path: Array<string | number>): unknown;
   /** A value at the top of the template (Globals, Parameters), on disk first. */
   templateRoot(path: Array<string | number>): unknown;
@@ -72,8 +72,8 @@ export function extendContext(base: ModelContext, template: unknown, currentTemp
     templateIds: [...new Set([...Object.keys(wanted), ...Object.keys(onDisk)])].sort(),
     templateResource: (id) => onDisk[id] ?? wanted[id],
     templateValue(id, path) {
-      const mine = getAt(onDisk[id], path);
-      return mine !== undefined && mine !== null ? mine : getAt(wanted[id], path);
+      const value = getAt(onDisk[id] ?? wanted[id], path);
+      return value === null ? undefined : value;
     },
     templateRoot(path) {
       const mine = getAt(diskRoot, path);
