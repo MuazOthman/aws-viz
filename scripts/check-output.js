@@ -34,7 +34,7 @@ function findSamples(dir) {
 
 function run(cmd, cmdArgs, options = {}) {
   const r = spawnSync(cmd, cmdArgs, { encoding: 'utf-8', maxBuffer: 256 * 1024 * 1024, ...options });
-  return { ok: r.status === 0, missing: Boolean(r.error && r.error.code === 'ENOENT'), out: `${r.stdout || ''}${r.stderr || ''}`, stdout: r.stdout || '' };
+  return { ok: r.status === 0, status: r.status, missing: Boolean(r.error && r.error.code === 'ENOENT'), out: `${r.stdout || ''}${r.stderr || ''}`, stdout: r.stdout || '' };
 }
 
 /** Finds circular dependencies between resources of a CloudFormation template. */
@@ -171,9 +171,11 @@ function main() {
       const before = failures.length;
 
       if (!lint.missing) {
-        const r = run('cfn-lint', ['--format', 'parseable', template]);
+        // With this option the exit code is 0 unless there is an error, so a cfn-lint that crashes counts as a failure too.
+        const r = run('cfn-lint', ['--format', 'parseable', '--non-zero-exit-code', 'error', template]);
         const errors = r.out.split('\n').filter((l) => /:E\d{4}:/.test(l));
         if (errors.length > 0) failures.push(`${name}: cfn-lint errors:\n${errors.join('\n')}`);
+        else if (!r.ok) failures.push(`${name}: cfn-lint did not finish (${r.status === null ? 'it was stopped' : `exit code ${r.status}`}):\n${r.out.slice(-2000)}`);
       }
       if (sam.ok) {
         const r = run('python3', [path.join(import.meta.dirname, 'sam_transform.py'), template]);

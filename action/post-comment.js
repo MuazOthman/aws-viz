@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Creates or updates the one aws-viz comment on a pull request.
+ * Creates or updates the aws-viz comment on a pull request: one for each project folder or comment ID.
  *
  * It has no dependencies and takes everything from the environment and from files:
  *
@@ -11,9 +11,11 @@
  *   EXPECTED_HEAD_SHA   commit the report was made for. Needed when PR_NUMBER is not given: the number
  *                       is then read from the artifact, which a pull request from a fork controls, so it
  *                       is only believed if that pull request's head is this commit.
- *   UNTRUSTED           'true' when the report was made by a workflow that ran code from a fork
+ *   UNTRUSTED           'true' when the report was made by a workflow that ran code from a fork; 'auto' to decide
+ *                       by RUN_REPOSITORY, the repository the run was for as GitHub's event names it (trusted)
  *   GITHUB_API_URL      default https://api.github.com
- *   BOT_LOGIN           default github-actions[bot]: only this account's comment is updated
+ *   BOT_LOGIN           the account the token belongs to: only its comment is updated. Default: github-actions[bot],
+ *                       or else what GitHub says about the token
  *
  * The files are data. Nothing in them is run, used as a path, or put in a command.
  */
@@ -21,6 +23,8 @@
 import nodeFs, { realpathSync } from 'fs';
 import nodePath from 'path';
 const MARKER = '<!-- aws-viz-report -->';
+/** The first line of a comment: `MARKER`, or the same with the ID of the report (`commentMarker` in src/core/report). */
+const MARKER_LINE = /^<!-- aws-viz-report(?:: [A-Za-z0-9._/%-]{1,300})? -->(?=\n|$)/;
 /** GitHub refuses a longer comment. */
 const MAX_COMMENT = 65536;
 /** Nothing larger is even read. */
@@ -40,6 +44,12 @@ function parsePrNumber(text) {
   return Number(trimmed);
 }
 
+/** The marker a comment starts with, or undefined. */
+function markerOf(comment) {
+  const match = MARKER_LINE.exec(comment);
+  return match ? match[0] : undefined;
+}
+
 /**
  * Checks what came out of an artifact. Returns `{ ok: true, prNumber, body }` or `{ ok: false, error }`.
  * `untrusted` adds a line that says where the report came from, and makes every `@name` in it inert, so a
@@ -51,14 +61,15 @@ function validate(input) {
   if (number === undefined) return { ok: false, error: 'The pull request number is not a number.' };
   if (typeof comment !== 'string') return { ok: false, error: 'There is no comment.' };
   if (comment.length > MAX_COMMENT || Buffer.byteLength(comment, 'utf8') > MAX_FILE_BYTES) return { ok: false, error: 'The comment is too large.' };
-  if (!(comment.startsWith(MARKER + '\n') || comment === MARKER)) return { ok: false, error: 'The comment does not start with the aws-viz marker.' };
-  if (comment.indexOf(MARKER, MARKER.length) !== -1) return { ok: false, error: 'The comment has the aws-viz marker more than once.' };
+  const marker = markerOf(comment);
+  if (marker === undefined) return { ok: false, error: 'The comment does not start with the aws-viz marker.' };
+  if (comment.indexOf('<!-- aws-viz-report', marker.length) !== -1) return { ok: false, error: 'The comment has the aws-viz marker more than once.' };
   // eslint-disable-next-line no-control-regex
   if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(comment)) return { ok: false, error: 'The comment has control characters.' };
   let body = comment;
   if (untrusted) {
-    const rest = comment.slice(MARKER.length).replace(/@(?=[A-Za-z0-9])/g, '@\u200b');
-    body = `${MARKER}\n${UNTRUSTED_NOTE}\n${rest}`;
+    const rest = comment.slice(marker.length).replace(/@(?=[A-Za-z0-9])/g, '@\u200b');
+    body = `${marker}\n${UNTRUSTED_NOTE}\n${rest}`;
     if (body.length > MAX_COMMENT) return { ok: false, error: 'The comment is too large.' };
   }
   return { ok: true, prNumber: number, body };
@@ -88,12 +99,20 @@ function apiBase(url) {
   return base;
 }
 
+/** The address of the GraphQL API: https://api.github.com/graphql, or https://<server>/api/graphql on GitHub Enterprise Server. */
+function graphqlUrl(url) {
+  return `${apiBase(url).replace(/\/v3$/, '')}/graphql`;
+}
+
 /**
  * Creates the comment, or updates the one that is there. The existing comment is found by the marker at
  * its start and by its author, so a comment somebody else wrote with the marker in it is left alone.
+ * The author is `botLogin`. If that is not given, it is github-actions[bot], and if only other accounts have
+ * comments with this marker, GitHub is asked whose the token is.
  *
  * `fetch` is injected, so this can be tested without a network.
- * Returns `{ action: 'created' | 'updated' | 'unchanged', id }`, or `{ action: 'skipped', reason }` when the
+ * Returns `{ action: 'created' | 'updated' | 'unchanged', id }`, with `unknownAuthor: true` if the next run will not
+ * find the comment again, or `{ action: 'skipped', reason }` when the
  * pull request is closed or its head is not `expectedHeadSha`.
  */
 async function postComment(options) {
@@ -131,12 +150,22 @@ async function postComment(options) {
     if (pr.state !== 'open') return { action: 'skipped', reason: 'the pull request is not open' };
   }
 
+  const marker = markerOf(checked.body);
+  const mine = (c, login) => c.user.login === login;
   let existing;
+  const others = [];
   for (let page = 1; page <= 30 && !existing; page++) {
     const comments = await call('GET', `${base}/issues/${number}/comments?per_page=100&page=${page}`);
     if (!Array.isArray(comments)) throw new Error('GitHub did not answer with a list of comments.');
-    existing = comments.find((c) => c && typeof c.body === 'string' && c.body.startsWith(MARKER) && c.user && c.user.login === botLogin);
+    const marked = comments.filter((c) => c && typeof c.body === 'string' && markerOf(c.body) === marker && c.user && typeof c.user.login === 'string');
+    existing = marked.find((c) => mine(c, botLogin));
+    others.push(...marked);
     if (comments.length < 100) break;
+  }
+  if (!existing && !options.botLogin && others.length > 0) {
+    const login = await tokenOwner(call, graphqlUrl(options.apiUrl));
+    // An app may be named without '[bot]'. Only an app can have such a login, so nobody can pretend to be one.
+    if (login !== undefined) existing = others.find((c) => mine(c, login) || (c.user.type === 'Bot' && mine(c, `${login}[bot]`)));
   }
   if (existing) {
     if (existing.body === checked.body) return { action: 'unchanged', id: existing.id };
@@ -145,7 +174,21 @@ async function postComment(options) {
     return { action: 'updated', id: existing.id };
   }
   const created = await call('POST', `${base}/issues/${number}/comments`, { body: checked.body });
-  return { action: 'created', id: created && created.id };
+  const author = created && created.user && created.user.login;
+  // Asked now, while someone can still read the answer in the log: next time this comment has to be found.
+  const unknownAuthor = typeof author === 'string' && author !== botLogin && (Boolean(options.botLogin) || ![author, author.replace(/\[bot\]$/, '')].includes(await tokenOwner(call, graphqlUrl(options.apiUrl))));
+  return { action: 'created', id: created && created.id, ...(unknownAuthor ? { unknownAuthor } : {}) };
+}
+
+/** The login the token belongs to, or undefined if GitHub does not say. */
+async function tokenOwner(call, url) {
+  try {
+    const answer = await call('POST', url, { query: '{ viewer { login } }' });
+    const login = answer && answer.data && answer.data.viewer && answer.data.viewer.login;
+    return typeof login === 'string' && login !== '' ? login : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Reads the environment and the files, checks them, and posts. */
@@ -161,7 +204,10 @@ async function main(env, deps = {}) {
   // A number that comes from the artifact is only believed together with the commit it must belong to.
   if (!trustedNumber && !expectedHeadSha) throw new RefusedError('Without PR_NUMBER, EXPECTED_HEAD_SHA is needed.');
   const prNumber = trustedNumber ? env.PR_NUMBER : readArtifactFile(dir, FILES.prNumber, fs, path);
-  const checked = validate({ prNumber, comment, untrusted: env.UNTRUSTED === 'true' });
+  // 'auto' trusts nothing but the name of this repository in GitHub's own event. The pull request the artifact names
+  // is no proof: a fork can have the same head commit.
+  const sameRepository = Boolean(env.GITHUB_REPOSITORY) && env.RUN_REPOSITORY === env.GITHUB_REPOSITORY;
+  const checked = validate({ prNumber, comment, untrusted: env.UNTRUSTED === 'true' || (env.UNTRUSTED === 'auto' && !sameRepository) });
   if (!checked.ok) throw new RefusedError(checked.error);
   return postComment({
     fetch: deps.fetch || globalThis.fetch,
@@ -175,13 +221,14 @@ async function main(env, deps = {}) {
   });
 }
 
-export { MARKER, MAX_COMMENT, MAX_FILE_BYTES, FILES, UNTRUSTED_NOTE, RefusedError, parsePrNumber, validate, readArtifactFile, postComment, main };
+export { MARKER, MAX_COMMENT, MAX_FILE_BYTES, FILES, UNTRUSTED_NOTE, RefusedError, markerOf, parsePrNumber, validate, readArtifactFile, postComment, main };
 
 if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
   main(process.env).then(
     (result) => {
       // Fixed words only: nothing from the report is printed.
       process.stdout.write(`aws-viz: comment ${result.action}${result.reason ? ` (${result.reason})` : ''}.\n`);
+      if (result.unknownAuthor) process.stdout.write("::warning title=aws-viz::The comment was written by another account than expected, so the next run will add a second one. Set the input 'comment-author' to the login of the account that github-token belongs to.\n");
     },
     (error) => {
       const refused = error instanceof RefusedError;

@@ -46,7 +46,9 @@ export function mermaidText(text: string): string {
     else if (PLAIN.test(ch)) out += ch;
     else out += `#${code};`;
   }
-  return out.replace(/ +/g, ' ').trim();
+  // "+ x", "- x" or "1. x" at the start is a Markdown list, and "# x" a heading, which Mermaid before 11.17 can't draw. With a no-break
+  // space it is text. (Writing the sign as an entity doesn't help: those are decoded first.)
+  return out.replace(/ +/g, ' ').trim().replace(/^([+-]|#42;|(?:#35;){1,6}|\d+[.)]) /, '$1#160;');
 }
 
 function ids(): (wanted: string, prefix: string) => string {

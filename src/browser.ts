@@ -40,7 +40,7 @@ export { diffModels, formatModelDiff } from './core/diff.js';
 
 export { renderSvg, measureSvg, renderMermaid, changeSetFromModels, listPages, pageOrder } from './core/render/index.js';
 export type { RenderOptions, MermaidOptions, PageRef } from './core/render/index.js';
-export { review, REVIEW_RULES, formatReview, permissionDiff, formatPermissionDiff } from './core/review/index.js';
+export { review, templatesForReview, accessByHand, REVIEW_RULES, formatReview, permissionDiff, formatPermissionDiff } from './core/review/index.js';
 export type { PermissionDiff } from './core/review/index.js';
 export { estimateCost, formatCost, costOverlays } from './core/cost/index.js';
 export type { CostEstimate, CostRow, CostOptions } from './core/cost/index.js';

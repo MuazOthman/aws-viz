@@ -316,8 +316,14 @@ export const reliabilityRules: BuiltInRule[] = [
     explain: 'Without point-in-time recovery, items deleted or overwritten by mistake cannot be brought back.',
     check(ctx) {
       for (const r of ctx.model.resources) {
-        if (r.kind !== TABLE || isExternal(r) || r.settings['pitr'] === true) continue;
+        if (r.kind !== TABLE || isExternal(r)) continue;
+        const drawn = r.settings['pitr'] === true;
+        if (drawn && !ctx.onDisk[r.logicalId]) continue;
         if (ctx.templateValue(r.logicalId, ['Properties', 'PointInTimeRecoverySpecification', 'PointInTimeRecoveryEnabled']) === true) continue;
+        if (drawn) {
+          ctx.diag('AVZ519', `Table '${r.label}' has pitr=true in the diagram, but no point-in-time recovery in the template.`, [r], `Run 'aws-viz generate'. If the value was deleted from the template by hand, aws-viz leaves it out: add PointInTimeRecoverySpecification with PointInTimeRecoveryEnabled: true to ${r.logicalId} again, or ${accept('AVZ519')}.`);
+          continue;
+        }
         ctx.diag('AVZ519', `Table '${r.label}' has no point-in-time recovery.`, [r], `Set the property pitr=true on the table, or ${accept('AVZ519')}.`, setPropertyFix(`Turn on point-in-time recovery for '${r.label}'`, r, 'pitr', 'true'));
       }
     },
@@ -334,7 +340,7 @@ export const reliabilityRules: BuiltInRule[] = [
       for (const id of ctx.templateIds) {
         const res = ctx.templateResource(id)!;
         if (typeof res['Type'] !== 'string' || !STATEFUL_TYPES.has(res['Type'])) continue;
-        const policy = ctx.onDisk[id]?.['DeletionPolicy'] ?? ctx.wanted[id]?.['DeletionPolicy'];
+        const policy = res['DeletionPolicy'];
         if (policy === 'Retain' || policy === 'Snapshot' || policy === 'RetainExceptOnCreate') continue;
         if (ctx.templateValue(id, ['Properties', 'DeletionProtectionEnabled']) === true) continue;
         const owner = ctx.ownerOf(id);

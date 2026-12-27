@@ -203,10 +203,22 @@ export interface FileChange {
   owner: 'aws-viz' | 'user' | 'shared';
 }
 
+/** A change that no shape or arrow stands for: a box, or a part of the template that the config or a box decides. */
+export interface OtherChange {
+  op: 'add' | 'update' | 'remove';
+  name: string;
+  /** What it is, in words or as a CloudFormation type. */
+  what: string;
+  /** What changed, for `update`. */
+  details: ValueChange[];
+}
+
 export interface ChangeSet {
   resources: ResourceChange[];
   /** Missing when two models are compared, because only a plan has a template. */
   shared?: SharedChange[];
+  /** Only in a comparison of two versions, and only if there are any. */
+  other?: OtherChange[];
   permissions: { added: Grant[]; removed: Grant[] };
   files: FileChange[];
   conflicts: Conflict[];

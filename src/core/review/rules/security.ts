@@ -1,7 +1,9 @@
 import { BUCKET, CLIENT, ENDPOINT, FUNCTION } from '../../kinds/aws/helpers.js';
-import type { Resource } from '../../model.js';
-import { isPlainObject, stableStringify } from '../../util.js';
-import { accept, asList, BuiltInRule, find, isExternal, quoteSome, ReviewContext, setPropertyFix } from '../context.js';
+import { parseHttpRoute } from '../../labels.js';
+import { USERPOOL } from '../../kinds/aws/common.js';
+import type { AppModel, Grant, Resource } from '../../model.js';
+import { getAt, isPlainObject, stableStringify } from '../../util.js';
+import { accept, asList, BuiltInRule, find, isExternal, quoteSome, ReviewContext, setPropertyFix, TemplateResource } from '../context.js';
 
 // ---------------------------------------------------------------------------------------------
 // Wildcards
@@ -84,19 +86,41 @@ function isIntrinsicValue(v: Record<string, unknown>): boolean {
   return keys.length === 1 && (keys[0] === 'Ref' || keys[0].startsWith('Fn::'));
 }
 
+interface Extra {
+  text: string;
+  actions: string[];
+  resources: string[];
+  conditions?: Record<string, unknown>;
+}
+
+const resourceText = (v: unknown): string => {
+  if (typeof v === 'string') return v;
+  if (isPlainObject(v)) {
+    if (typeof v['Ref'] === 'string') return `\${${v['Ref']}}`;
+    if (Array.isArray(v['Fn::GetAtt'])) return `\${${v['Fn::GetAtt'].join('.')}}`;
+    if (typeof v['Fn::Sub'] === 'string') return v['Fn::Sub'];
+  }
+  return JSON.stringify(v) ?? '*';
+};
+
 /** What the policies on disk allow that the wanted policies do not, as short descriptions. */
 export function extraAccess(current: unknown, wanted: unknown): string[] {
+  return extraStatements(current, wanted).map((e) => e.text);
+}
+
+function extraStatements(current: unknown, wanted: unknown): Extra[] {
   const wantedList = asList(wanted);
   const wantedNames = new Set(wantedList.filter((p) => !statementsOf(p)).map((p) => stableStringify(p)));
   const wantedStatements = wantedList.flatMap((p) => statementsOf(p) ?? []).filter((st) => st['Effect'] !== 'Deny').map(normalise);
-  const extra: string[] = [];
+  const extra: Extra[] = [];
+  const named = (text: string, name: string) => extra.push({ text, actions: [`policy ${name}`], resources: ['what the policy names'] });
   for (const policy of asList(current)) {
     const statements = statementsOf(policy);
     if (!statements) {
       if (wantedNames.has(stableStringify(policy))) continue;
-      if (typeof policy === 'string') extra.push(`the managed policy ${policy}`);
-      else if (isPlainObject(policy) && !isIntrinsicValue(policy) && Object.keys(policy).length === 1) extra.push(`the policy template ${Object.keys(policy)[0]}`);
-      else extra.push(`the policy ${stableStringify(policy)}`);
+      if (typeof policy === 'string') named(`the managed policy ${policy}`, policy);
+      else if (isPlainObject(policy) && !isIntrinsicValue(policy) && Object.keys(policy).length === 1) named(`the policy template ${Object.keys(policy)[0]}`, Object.keys(policy)[0]);
+      else named(`the policy ${stableStringify(policy)}`, resourceText(policy));
       continue;
     }
     for (const st of statements) {
@@ -105,13 +129,52 @@ export function extraAccess(current: unknown, wanted: unknown): string[] {
       if (mine.actions.length === 0) continue;
       const allowed = new Set(wantedStatements.filter((w) => w.resources === mine.resources && w.conditions === mine.conditions).flatMap((w) => w.actions));
       const more = mine.actions.filter((a) => !allowed.has(a));
-      if (more.length > 0) extra.push(st['NotAction'] !== undefined ? 'every action except those in NotAction' : more.join(', '));
+      if (more.length === 0) continue;
+      extra.push({
+        text: st['NotAction'] !== undefined ? 'every action except those in NotAction' : more.join(', '),
+        actions: more,
+        resources: st['Resource'] === undefined && st['NotResource'] !== undefined ? ['*'] : asList(st['Resource']).map(resourceText),
+        ...(isPlainObject(st['Condition']) ? { conditions: st['Condition'] } : {}),
+      });
     }
   }
   return extra;
 }
 
+const policiesOf = (template: unknown, logicalId: string): unknown => getAt(template, ['Resources', logicalId, 'Properties', 'Policies']);
+
+/**
+ * The access that hand edits of the template give to functions, beyond what their arrows give, as grants for
+ * `permissionDiff`. The templates are the ones for `review`.
+ */
+export function accessByHand(model: AppModel, template: unknown, currentTemplate: unknown): Grant[] {
+  if (!isPlainObject(template) || !isPlainObject(currentTemplate)) return [];
+  return model.resources
+    .filter((r) => r.kind === FUNCTION && getAt(currentTemplate, ['Resources', r.logicalId]) !== undefined && getAt(template, ['Resources', r.logicalId]) !== undefined)
+    .flatMap((r) =>
+      extraStatements(policiesOf(currentTemplate, r.logicalId), policiesOf(template, r.logicalId)).map(({ text: _, ...e }): Grant => ({ principal: r.id, ...e, scope: 'by hand in the template' })),
+    );
+}
+
 // ---------------------------------------------------------------------------------------------
+
+/** The logical ID of the one HTTP API that all routes share. */
+const HTTP_API = 'HttpApiResource';
+
+/** Whether the route of `endpoint` to `fn` asks who is calling. The API's own authorisers only do that if one is the default. */
+function hasAuthoriser(ctx: ReviewContext, endpoint: Resource, fn: Resource): boolean {
+  if (!ctx.hasTemplate) return ctx.incoming(endpoint).some((c) => find(ctx, c.from)?.kind === USERPOOL);
+  const route = parseHttpRoute(endpoint.label);
+  const eventIn = (template: Record<string, TemplateResource>): Record<string, unknown> | undefined => {
+    const events = getAt(template[fn.logicalId], ['Properties', 'Events']);
+    const http = (isPlainObject(events) ? Object.values(events) : []).filter(isPlainObject).filter((e) => e['Type'] === 'HttpApi' && isPlainObject(e['Properties'])).map((e) => e['Properties'] as Record<string, unknown>);
+    return http.find((p) => route !== undefined && p['Path'] === route.path && String(p['Method']).toUpperCase() === route.method.toUpperCase());
+  };
+  const own = getAt(eventIn(ctx.onDisk) ?? eventIn(ctx.wanted), ['Auth', 'Authorizer']);
+  if (own !== undefined && own !== null) return own !== 'NONE';
+  const byDefault = ctx.templateValue(HTTP_API, ['Properties', 'Auth', 'DefaultAuthorizer']) ?? ctx.templateRoot(['Globals', 'HttpApi', 'Auth', 'DefaultAuthorizer']);
+  return byDefault !== undefined && byDefault !== null && byDefault !== 'NONE';
+}
 
 function httpEndpoints(ctx: ReviewContext): Resource[] {
   return ctx.model.resources.filter((r) => r.kind === ENDPOINT && r.settings['apiType'] === 'http' && !isExternal(r) && ctx.outgoing(r).some((c) => find(ctx, c.to)?.kind === FUNCTION));
@@ -172,16 +235,15 @@ export const securityRules: BuiltInRule[] = [
     area: 'security',
     status: 'implemented',
     title: "API route has no authoriser and isn't marked public",
-    explain: 'Anyone on the internet can call the route. aws-viz cannot add an authoriser yet, so a route that is meant to be public is accepted with aws-viz.ignore and a reason.',
+    explain: 'Anyone on the internet can call the route. An arrow from a Cognito user pool to an HTTP route protects that route only; a DefaultAuthorizer added to HttpApiResource in the template protects every route without an authoriser of its own. A route that is meant to be public is accepted with aws-viz.ignore and a reason.',
     check(ctx) {
-      const httpAuth = ctx.templateValue('HttpApiResource', ['Properties', 'Auth']);
       for (const r of ctx.model.resources) {
         if (r.kind !== ENDPOINT || isExternal(r)) continue;
         const routes = ctx.outgoing(r).filter((c) => find(ctx, c.to)?.kind === FUNCTION);
         if (routes.length === 0) continue;
         if (r.settings['apiType'] === 'http') {
-          if (isPlainObject(httpAuth) && Object.keys(httpAuth).length > 0) continue;
-          ctx.diag('AVZ503', `HTTP route '${r.label}' has no authoriser, so anyone can call it.`, [r], `Add an authoriser to HttpApiResource in the template (aws-viz keeps your edit). If the route is meant to be public, ${accept('AVZ503')}.`);
+          if (routes.every((c) => hasAuthoriser(ctx, r, find(ctx, c.to)!))) continue;
+          ctx.diag('AVZ503', `HTTP route '${r.label}' has no authoriser, so anyone can call it.`, [r], `Draw an arrow from a Cognito user pool to the route, or set a DefaultAuthorizer on HttpApiResource in the template (aws-viz keeps your edit). If the route is meant to be public, ${accept('AVZ503')}.`);
         } else if (r.settings['apiType'] === 'websocket') {
           // Only $connect can be authorised on a WebSocket API.
           const protectedConnect = ctx.templateIds.some((id) => {
@@ -276,9 +338,9 @@ export const securityRules: BuiltInRule[] = [
     area: 'security',
     status: 'not-applicable-yet',
     title: 'Database reachable from the internet',
-    explain: 'A database is in a public subnet or allows connections from anywhere. aws-viz has no database or network kinds yet, so this rule does not report anything.',
+    explain: 'A database is in a public subnet or allows connections from anywhere. aws-viz puts the databases it creates in private subnets, open only to the functions and services with an arrow to them, so there is nothing to report for the diagram. A hand edit of the template that opens a database is not checked yet: this rule does not report anything.',
     check() {
-      // Needs database, subnet and security group kinds.
+      // Needs a look at PubliclyAccessible, subnets and security groups in the template on disk.
     },
   },
   {
@@ -313,9 +375,9 @@ export const securityRules: BuiltInRule[] = [
     area: 'security',
     status: 'not-applicable-yet',
     title: 'Old TLS version is allowed',
-    explain: 'A custom domain or distribution accepts TLS versions older than 1.2. aws-viz has no custom domain, CloudFront or load balancer kinds yet, so this rule does not report anything.',
+    explain: 'A custom domain or distribution accepts TLS versions older than 1.2. With a certificate of your own, the distributions and load balancers aws-viz creates accept TLS 1.2 or later only. Without one, a distribution uses the certificate of cloudfront.net, for which CloudFront chooses the versions, and a load balancer serves plain HTTP (AVZ360). A hand edit of the template that allows older versions is not checked yet: this rule does not report anything.',
     check() {
-      // Needs custom domains, CloudFront or load balancers.
+      // Needs a look at MinimumProtocolVersion, SslPolicy and SecurityPolicy in the template on disk.
     },
   },
   {

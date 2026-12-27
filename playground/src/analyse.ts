@@ -78,7 +78,7 @@ export function analyse(input: { name?: string; text: string; config?: Config; p
   const catalog = engine.defaultCatalog(plugins);
   const diagrams = [{ file, text: input.text }];
   const plan = engine.plan({ diagrams, config, catalog, read: () => undefined });
-  const reviewFindings = engine.review({ model: plan.model, config, catalog, template: plan.template });
+  const reviewFindings = engine.review({ model: plan.model, config, catalog, ...engine.templatesForReview(plan, config, () => undefined) });
 
   // The page can't read an npm package, so a name in the config loads nothing by itself.
   const missing = config.plugins

@@ -168,7 +168,7 @@ const COMMON = ['logicalId', 'description', 'external', 'tags', 'cost'];
     let page = `# ${code}: ${CODES[code].meaning}\n\n${GENERATED}\n**Severity:** ${sev}${rule ? ` · **Area:** ${rule.area}` : ''}\n`;
     if (rule) {
       page += `\n${rule.explain}\n`;
-      if (rule.status !== 'implemented') page += '\nThis rule is defined but does not report anything yet: the kinds it needs are not supported.\n';
+      if (rule.status !== 'implemented') page += '\nThis rule is defined but does not report anything yet.\n';
     }
     if (WHAT_TO_DO[code]) page += `\n## What to do\n\n${WHAT_TO_DO[code]}\n`;
     if (CODES[code].severity !== 'error' || rule) {

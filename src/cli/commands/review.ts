@@ -1,7 +1,6 @@
 import { countBySeverity, sortDiagnostics } from '../../core/diagnostics.js';
 import { defaultCatalog } from '../../core/kinds/index.js';
-import { areaOf, formatReview, review } from '../../core/review/index.js';
-import { readYaml } from '../../core/yaml/cfn.js';
+import { areaOf, formatReview, review, templatesForReview } from '../../core/review/index.js';
 import { loadConfig, loadPlugins, planProject, ProjectOptions, readProjectFile } from '../../node/project.js';
 import { Command, EXIT } from '../command.js';
 
@@ -15,7 +14,7 @@ const reviewCommand: Command = {
     plugins: { type: 'boolean', doc: 'Load the plugins named in the config, and their review rules. Plugins run code.' },
   },
   help:
-    'Checks the diagram, and the template next to it, against the rules AVZ501 to AVZ544. Nothing is written.\n' +
+    'Checks the diagram, and the template next to it with its nested stacks, against the rules AVZ501 to AVZ544. Nothing is written.\n' +
     'Accept a finding on one shape with the property aws-viz.ignore = "AVZ519: test data only" (a reason is required),\n' +
     'or for the whole project with "rules": { "AVZ519": "off" } in aws-viz.config.json.\n' +
     'Exit code 1 if a finding is an error, or a warning with --strict; otherwise 0.',
@@ -28,12 +27,7 @@ const reviewCommand: Command = {
     if (ctx.args.length > 0) options.diagrams = ctx.args;
     const p = planProject(options);
 
-    const text = readProjectFile(ctx.cwd, config.template);
-    const current = text !== undefined && text.trim() !== '' ? readYaml(text) : undefined;
-    // A template that cannot be read is reported by `plan` (AVZ408); the review then uses the wanted template only.
-    const currentTemplate = current && current.errors.length === 0 ? current.value : undefined;
-
-    const findings = review({ model: p.model, config, catalog, template: p.template, currentTemplate });
+    const findings = review({ model: p.model, config, catalog, ...templatesForReview(p, config, (file) => readProjectFile(ctx.cwd, file)) });
     const counts = countBySeverity(findings);
     const setup = [...loaded.diagnostics, ...plugins.diagnostics];
     const diagramErrors = [...setup, ...p.model.diagnostics].filter((d) => d.severity === 'error' && !(d.code.startsWith('AVZ4') && d.code !== 'AVZ411' && d.code !== 'AVZ412'));

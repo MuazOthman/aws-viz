@@ -38,7 +38,7 @@ export { diffModels, formatModelDiff } from './core/diff.js';
 
 export { renderSvg, measureSvg, renderMermaid, renderHtmlReport, changeSetFromModels, listPages } from './core/render/index.js';
 export type { RenderOptions, MermaidOptions, HtmlReportInput, PageRef } from './core/render/index.js';
-export { review, REVIEW_RULES, formatReview, permissionDiff, formatPermissionDiff, permissionDiffMarkdown } from './core/review/index.js';
+export { review, templatesForReview, accessByHand, REVIEW_RULES, formatReview, permissionDiff, formatPermissionDiff, permissionDiffMarkdown } from './core/review/index.js';
 export type { PermissionDiff } from './core/review/index.js';
 
 export { estimateCost, formatCost, costMarkdown, costOverlays, COST_USAGE } from './core/cost/index.js';
@@ -52,7 +52,7 @@ export type { ImportResult } from './core/import/index.js';
 export { detectDrift, formatDriftReport, DRIFT_WORKFLOW } from './core/drift/index.js';
 export type { DriftReport } from './core/drift/index.js';
 
-export { buildPrComment, decideCheck, annotations, formatAnnotations, COMMENT_MARKER } from './core/report/index.js';
+export { buildPrComment, decideCheck, annotations, formatAnnotations, commentMarker, COMMENT_MARKER } from './core/report/index.js';
 export { pipelineTemplate, OIDC_TRUST_POLICY, PIPELINE_EXPLANATION, emitAlarms, alarmResources } from './core/ops/index.js';
 
 export { emitCdk, checkSwitch } from './core/emit/cdk/index.js';

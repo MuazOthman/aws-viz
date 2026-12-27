@@ -188,6 +188,31 @@ export function normalisePath(path: string): string {
   return (path.startsWith('/') ? '/' : '') + out.join('/');
 }
 
+/**
+ * Two values as text of at most `max` characters each (a little more if only the length differs). Longer ones lose what they have in common first, so two
+ * values that differ never look the same.
+ */
+export function shortenPair(before: string, after: string, max: number): [string, string] {
+  const [a, b] = [Array.from(before), Array.from(after)];
+  if (a.length <= max && b.length <= max) return [before, after];
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start++;
+  let end = 0;
+  while (end < a.length - start && end < b.length - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
+  const cut = (chars: string[]) => {
+    if (chars.length <= max) return chars.join('');
+    // The part that differs, with what is around it as far as there is room. Two characters are for the dots.
+    const room = Math.max(1, max - 2);
+    const spare = Math.max(0, room - (chars.length - start - end));
+    const from = Math.max(0, Math.min(start - Math.min(Math.ceil(spare / 2), start), chars.length - room));
+    const to = Math.min(chars.length, from + room);
+    return `${from > 0 ? '…' : ''}${chars.slice(from, to).join('')}${to < chars.length ? '…' : ''}`;
+  };
+  const [x, y] = [cut(a), cut(b)];
+  // Only with text that repeats itself, such as a longer run of one character.
+  return x === y ? [`${x} (${a.length} characters)`, `${y} (${b.length} characters)`] : [x, y];
+}
+
 export function compareStrings(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }

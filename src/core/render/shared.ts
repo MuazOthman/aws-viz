@@ -1,6 +1,6 @@
 /** Helpers shared by the SVG, Mermaid and HTML renderers. Pure: text and data in, text out. */
 import { Diagnostics } from '../diagnostics.js';
-import { DeployedPair, diffModels } from '../diff.js';
+import { DeployedPair, diffModels, otherChanges } from '../diff.js';
 import { kindWord } from '../format.js';
 import type { Catalog } from '../kinds/registry.js';
 import type { AppModel, ChangeSet, Rect, Resource, ResourceChange, ResourceOp, ShapeRef } from '../model.js';
@@ -220,7 +220,8 @@ export function indexChanges(model: AppModel, changeSet: ChangeSet | undefined):
  */
 export function changeSetFromModels(before: AppModel, after: AppModel, catalog?: Catalog, deployed?: DeployedPair): ChangeSet {
   const d = diffModels(before, after, deployed);
-  const stateful = (r: Resource) => catalog?.kind(r.kind)?.stateful ?? false;
+  // A shape with external= only refers to a resource. Nothing is lost when it goes.
+  const stateful = (r: Resource) => r.settings['external'] === undefined && (catalog?.kind(r.kind)?.stateful ?? false);
   const entry = (op: ResourceOp, r: Resource): ResourceChange => ({ op, resourceId: r.id, logicalId: r.logicalId, label: r.label, kind: r.kind, stateful: stateful(r), dataLoss: 'none', details: [] });
   const changes = new Map<Resource, ResourceChange>();
   for (const r of d.added) changes.set(r, entry('add', r));
@@ -235,9 +236,17 @@ export function changeSetFromModels(before: AppModel, after: AppModel, catalog?:
     for (const s of p.settings) c.details.push({ path: s.key, before: s.before, after: s.after });
     changes.set(p.after, c);
   }
+  for (const p of d.moved) {
+    if (p.drawing) continue;
+    const c = changes.get(p.after) ?? entry('update', p.after);
+    if (c.op === 'relabel') c.op = 'update';
+    c.details.push({ path: 'box', before: p.from?.label, after: p.to?.label });
+    changes.set(p.after, c);
+  }
   for (const p of d.replaced) {
     const c = changes.get(p.after) ?? entry('replace', p.after);
     c.op = 'replace';
+    c.stateful = stateful(p.before);
     c.note = p.reason;
     changes.set(p.after, c);
   }
@@ -256,8 +265,10 @@ export function changeSetFromModels(before: AppModel, after: AppModel, catalog?:
   const resources = [...changes.values(), ...lost, ...d.removed.map((r) => entry('remove', r))].sort(
     (a, b) => compareStrings(a.logicalId, b.logicalId) || compareStrings(a.resourceId, b.resourceId) || compareStrings(a.op, b.op),
   );
+  const other = otherChanges(d, catalog);
   return {
     resources,
+    ...(other.length > 0 ? { other } : {}),
     permissions: { added: d.permissions.added, removed: d.permissions.removed },
     files: [],
     conflicts: [],
