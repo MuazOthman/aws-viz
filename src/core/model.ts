@@ -132,6 +132,10 @@ export interface Connection {
    * for it, and it has no `grants`: what the template allows can be narrower than what an arrow would give.
    */
   existing?: string;
+  /** With `existing`: what the arrow would give, to know which access in the template it stands for. */
+  shows?: Grant[];
+  /** With `existing`: the plan found that it is not in the template, so nothing creates it (AVZ606). */
+  missing?: boolean;
 }
 
 export interface Container {

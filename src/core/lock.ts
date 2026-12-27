@@ -49,6 +49,8 @@ export interface LockFile {
   files: Record<string, LockFileEntry>;
   /** Values that were in the template when it was taken over and were kept: pointer → hash. They are not hand edits. */
   kept?: Record<string, string>;
+  /** Only while a target without a template of its own is used: hashes of the list items, such as policies, that aws-viz wrote to the SAM template, by pointer. */
+  written?: Record<string, string[]>;
 }
 
 export const LOCK_FILE_NAME = 'aws-viz.lock.json';
@@ -145,6 +147,10 @@ export function parseLock(text: string | undefined, diagnostics?: Diagnostics): 
     const kept = Object.entries(raw['kept']).filter((e): e is [string, string] => typeof e[1] === 'string');
     if (kept.length > 0) lock.kept = Object.fromEntries(kept);
   }
+  if (isPlainObject(raw['written'])) {
+    const written = Object.entries(raw['written']).filter((e): e is [string, string[]] => Array.isArray(e[1]) && e[1].every((x) => typeof x === 'string'));
+    if (written.length > 0) lock.written = Object.fromEntries(written);
+  }
   if (isPlainObject(raw['files'])) {
     for (const [path, value] of Object.entries(raw['files'])) {
       if (!isPlainObject(value)) continue;
@@ -180,6 +186,11 @@ const recorded = new WeakMap<object, Record<string, unknown>>();
 /** Keeps what the lock file recorded at hand for the emitters of `model`, so that a name already in use stays as it is. */
 export function rememberRecorded(model: object, lock: LockFile): void {
   recorded.set(model, Object.assign(allGenerated(lock), ...Object.values(lock.stacks ?? {})));
+}
+
+/** The same without a lock file: what the templates have now, by JSON pointer. */
+export function rememberExisting(model: object, values: Record<string, unknown>): void {
+  recorded.set(model, values);
 }
 
 /** Lets a model that is made from another one use the same recorded values. */

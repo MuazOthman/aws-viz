@@ -2,6 +2,7 @@ import type { Config } from '../config.js';
 import { createContext } from '../context.js';
 import { Diagnostics } from '../diagnostics.js';
 import type { Catalog, ReviewRule } from '../kinds/registry.js';
+import { withoutMissing } from '../managed.js';
 import type { AppModel, Connection, Diagnostic, Resource, ShapeRef } from '../model.js';
 import { BUILT_IN_RULES } from './codes.js';
 import { accept, extendContext, ReviewArea } from './context.js';
@@ -38,7 +39,8 @@ const isResource = (x: Resource | Connection): x is Resource => 'logicalId' in x
  * has `rules: { CODE: 'off' }`; `rules` can also change the severity of a code.
  */
 export function review(input: ReviewInput): Diagnostic[] {
-  const { model, config, catalog } = input;
+  const { config, catalog } = input;
+  const model = withoutMissing(input.model);
   const diagnostics = new Diagnostics(config.rules);
   const rules = rulesFor(catalog);
   const severities = new Map(rules.map((r) => [r.code, r.severity]));

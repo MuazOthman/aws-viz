@@ -212,6 +212,18 @@ function handAccess(template: unknown, currentTemplate: unknown): Map<string, Ex
 /** A function of the diagram whose policies aws-viz writes. */
 const isDrawnFunction = (ctx: ReviewContext, r: Resource): boolean => r.kind === FUNCTION && ctx.onDisk[r.logicalId] !== undefined && ctx.wanted[r.logicalId] !== undefined;
 
+/** Without what an arrow of the diagram stands for: that is access the diagram shows, although aws-viz did not write it. */
+function notShown(ctx: ReviewContext, r: Resource, extra: Extra[]): Extra[] {
+  const shown = ctx.model.connections.flatMap((c) => (c.shows ?? []).filter((g) => g.principal === r.id));
+  if (shown.length === 0) return extra;
+  const names = (resources: string[]) => resources.map((x) => /^\$\{([A-Za-z0-9]+)/.exec(x)?.[1]);
+  return extra.flatMap((e) => {
+    const on = names(e.resources);
+    const actions = e.actions.filter((a) => !shown.some((g) => g.actions.includes(a) && on.every((n) => n !== undefined && names(g.resources).includes(n))));
+    return actions.length === 0 ? [] : actions.length === e.actions.length ? [e] : [{ ...e, actions, text: actions.join(', ') }];
+  });
+}
+
 const describeExtra = (e: Extra): string => `${e.text}${e.from !== undefined ? ` (from ${e.from})` : ''}`;
 
 /**
@@ -496,8 +508,8 @@ export const securityRules: BuiltInRule[] = [
       if (!ctx.template || !ctx.currentTemplate) return;
       const access = handAccess(ctx.template, ctx.currentTemplate);
       for (const r of ctx.model.resources) {
-        const extra = access.get(r.logicalId);
-        if (!isDrawnFunction(ctx, r) || !extra) continue;
+        const extra = notShown(ctx, r, access.get(r.logicalId) ?? []);
+        if (!isDrawnFunction(ctx, r) || extra.length === 0) continue;
         const places = [...new Set(extra.map((e) => e.from ?? r.logicalId))].join(' and ');
         ctx.diag(
           'AVZ510',

@@ -2,6 +2,7 @@ import { hookError } from '../kinds/hooks.js';
 import type { Catalog } from '../kinds/registry.js';
 import { BUCKET, BUS, CLIENT, ENDPOINT, FUNCTION, QUEUE, SCHEDULE, TABLE, TOPIC } from '../kinds/aws/helpers.js';
 import { kindWord } from '../format.js';
+import { withoutMissing } from '../managed.js';
 import { AppModel, Connection, Resource } from '../model.js';
 import { createGraph, dlqOf, documented, maxReceivesOf, namedDlq, q, retentionOf, sourced, visibilityOf } from './graph.js';
 import { DISCLAIMER, LIMITS, LIMITS_NOTE, SourcedNumber } from './limits.js';
@@ -67,7 +68,7 @@ export interface FailureInput {
  * is lost. A model of AWS's documented behaviour; nothing is run.
  */
 export function walkFailure(model: AppModel, catalog: Catalog, input: FailureInput): FailureReport {
-  const g = createGraph(model, catalog);
+  const g = createGraph(withoutMissing(model), catalog);
   const broken = g.need(input.break, 'The component to break');
   const lines: FailureLine[] = [];
   const assumptions = new Set<string>();

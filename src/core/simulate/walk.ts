@@ -208,6 +208,7 @@ export function deliveryOf(c: Connection, g: Graph): Delivery {
 
 function decide(c: Connection, from: Resource, to: Resource, payload: Payload, g: Graph): Decision {
   if (c.existing === undefined) return decideDrawn(c, from, to, payload, g);
+  if (c.missing) return { outcome: 'not-triggered', reason: `The arrow stands for ${c.existing}, which is not in the template, so nothing creates it.` };
   const more = `The arrow stands for ${c.existing} in the template, which can say more than the arrow does, such as a filter or that it is turned off. That is not simulated.`;
   if (from.kind === BUS && Object.keys(c.filters).length === 0) {
     return { outcome: 'delivered', assumed: true, reason: `The diagram does not say which events ${q(from.label)} passes on, so this one is assumed to match. ${more}`, next: { known: payload.known, data: payload.data, ...(payload.shape ? { shape: payload.shape } : {}) } };

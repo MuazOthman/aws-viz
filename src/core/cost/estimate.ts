@@ -14,6 +14,7 @@ import { usesScheduler } from '../kinds/aws/serverless.js';
 import { hookError } from '../kinds/hooks.js';
 import type { CostHookContext, KindCost } from '../kinds/hooks.js';
 import type { Catalog } from '../kinds/registry.js';
+import { withoutMissing } from '../managed.js';
 import type { AppModel, Connection, Diagnostic, Resource } from '../model.js';
 import { compareStrings, nearest } from '../util.js';
 import { loadPrices, missingPrices, PriceData, RegionPrices, UNVERIFIED_PRICES_WARNING } from './prices.js';
@@ -184,7 +185,8 @@ function findLoops(resources: Resource[], connections: Connection[]): { loopOf: 
  * Estimates what the application in `model` costs a month.
  * Throws if the price data has no prices for the region: an estimate with another region's prices would mislead.
  */
-export function estimateCost(model: AppModel, options: CostOptions): CostEstimate {
+export function estimateCost(drawn: AppModel, options: CostOptions): CostEstimate {
+  const model = withoutMissing(drawn);
   const data = options.prices ?? loadPrices();
   const region = options.region ?? DEFAULT_COST_REGION;
   if (!data.regions[region]) {

@@ -3,7 +3,7 @@ import { createContext } from './context.js';
 import { Diagnostics } from './diagnostics.js';
 import type { Catalog, ConnectionRule, KindDefinition } from './kinds/registry.js';
 import { isHttpRoute, isS3Event, isWebSocketRouteKey, parseHttpRoute, parseLabel } from './labels.js';
-import { LockFile, recordedTypes, rememberRecorded } from './lock.js';
+import { LockFile, recordedTypes, rememberExisting, rememberRecorded } from './lock.js';
 import { managedModel } from './managed.js';
 import { AppModel, Connection, Container, Diagnostic, Resource, SettingSource, ShapeRef } from './model.js';
 import { cleanString, labelKey, LOGICAL_ID_PATTERN, normaliseLabel, toLogicalId, uniqueName } from './names.js';
@@ -19,6 +19,8 @@ export interface BuildInput {
   lock?: LockFile;
   /** Without a lock file: logical ID → type of what the template already has, so that those names are kept. */
   existing?: Record<string, string>;
+  /** Without a lock file: what the templates have, by JSON pointer, to see which of two similar names is whose. */
+  existingValues?: Record<string, unknown>;
   diagnostics: Diagnostics;
   /** Build the model as it is in one environment (see `environments` in the config). */
   environment?: string;
@@ -123,7 +125,8 @@ export function buildModel(input: BuildInput): AppModel {
     unused: [],
     stats: { files: diagrams.length, pages: 0, shapes: 0, arrows: 0 },
   };
-  if (lock) rememberRecorded(model, lock);
+  if (input.existingValues) rememberExisting(model, input.existingValues);
+  else if (lock) rememberRecorded(model, lock);
 
   /** Whether a box creates something of its own in the template, under its logical ID. */
   const createsResources = (c: Container) => c.kind === 'stack' || catalog.kind(c.kind)?.emitContainer !== undefined;
@@ -1025,6 +1028,7 @@ function checkWithShown(model: AppModel, managed: AppModel, found: Diagnostic[],
     if (c.existing === undefined) continue;
     rules.get(c.id)?.resolve?.(c, quiet);
     // The template says what is allowed, and import marks an arrow just when it would allow more.
+    if (c.grants.length > 0) c.shows = c.grants;
     c.grants = [];
   }
   const all = new Diagnostics(config.rules);

@@ -13,3 +13,11 @@ export function managedModel(model: AppModel): AppModel {
   shareRecorded(model, out);
   return out;
 }
+
+/** The model without the arrows that stand for something that is gone from the template: nothing goes along them. */
+export function withoutMissing(model: AppModel): AppModel {
+  if (!model.connections.some((c) => c.missing)) return model;
+  const out: AppModel = { ...model, connections: model.connections.filter((c) => !c.missing) };
+  shareRecorded(model, out);
+  return out;
+}

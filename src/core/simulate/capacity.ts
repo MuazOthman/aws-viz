@@ -2,6 +2,7 @@ import { hookError } from '../kinds/hooks.js';
 import type { Catalog } from '../kinds/registry.js';
 import { BUCKET, BUS, ENDPOINT, FUNCTION, QUEUE, SCHEDULE, TABLE, TOPIC } from '../kinds/aws/helpers.js';
 import { kindWord } from '../format.js';
+import { withoutMissing } from '../managed.js';
 import { AppModel, Resource } from '../model.js';
 import { isPlainObject } from '../util.js';
 import { createGraph, q, SimulationError } from './graph.js';
@@ -114,7 +115,8 @@ const round = (n: number): number => (n === 0 ? 0 : Number(n.toPrecision(6)));
  * Carries request rates along the arrows and compares the result with AWS's documented limits.
  * The limits are in `LIMITS`; they are defaults that can be raised and were not read from an account.
  */
-export function checkCapacity(model: AppModel, catalog: Catalog, input: CapacityInput): CapacityReport {
+export function checkCapacity(drawn: AppModel, catalog: Catalog, input: CapacityInput): CapacityReport {
+  const model = withoutMissing(drawn);
   const g = createGraph(model, catalog);
   const assumptions = new Set<string>();
   const notes = new Set<string>();
