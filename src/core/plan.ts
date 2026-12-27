@@ -319,8 +319,9 @@ export function plan(input: PlanInput): Plan {
   const keepResources = new Set<string>();
   /** Templates of nested stacks that hold a resource kept by `noRemove`. */
   const keepStacks = new Set<string>();
+  const merges = target.mergesTemplate === true;
   // Only a template that is merged can keep a resource that is no longer drawn. Other targets write their files anew.
-  const canKeep = input.noRemove === true && target.mergesTemplate === true;
+  const canKeep = input.noRemove === true && merges;
   const ownedBy = (id: string, generated: Record<string, unknown>) => [...new Set(Object.keys(generated).map((p) => pathOf(p)).filter((p) => p[0] === 'Resources').map((p) => p[1]))].filter((n) => n !== undefined && id !== '');
   const currentResource = (logicalId: string) => getAt(currentValue, ['Resources', logicalId]);
 
@@ -381,6 +382,29 @@ export function plan(input: PlanInput): Plan {
     }
   }
 
+  // A shape that is still drawn can stop needing a resource too: it became `external`, or lost an arrow.
+  for (const [file, values] of [[config.template, base], ...Object.entries(lock?.stacks ?? {})] as Array<[string, Record<string, unknown>]>) {
+    if (!lock || !merges) break;
+    const recorded = unflatten(values);
+    const holdsData = resourcesWithData(recorded, catalog);
+    for (const [name, body] of Object.entries(isPlainObject(recorded['Resources']) ? recorded['Resources'] : {})) {
+      // What belongs to a removed shape is handled above, and what holds data is asked about below.
+      if (name in split.location || keepResources.has(name) || name in holdsData || removedLock.some(([, old]) => `/Resources/${name}/Type` in old.generated)) continue;
+      const type = isPlainObject(body) ? body['Type'] : undefined;
+      if (typeof type !== 'string' || type === 'AWS::Serverless::Application') continue;
+      // A deployment of a WebSocket API is made anew whenever its routes change, under another name.
+      if (type === 'AWS::ApiGatewayV2::Deployment' && Object.keys(split.location).some((n) => n.startsWith(name.replace(/Deployment.*$/, 'Deployment')))) continue;
+      const shape = model.resources.find((r) => r.logicalId === name);
+      if (canKeep) {
+        keepResources.add(name);
+        if (file !== config.template) keepStacks.add(file);
+      } else if (!shape) continue;
+      const kind = shape?.kind ?? type;
+      const note = canKeep ? 'the diagram no longer needs it; kept for now, because this run never removes resources' : 'the diagram no longer creates it, so it is removed from the template';
+      resources.push({ op: 'remove', resourceId: `${shape?.id ?? ''}/${name}`, logicalId: name, label: shape?.label ?? name, kind, stateful: false, dataLoss: 'none', details: [], note });
+    }
+  }
+
   /**
    * With a resource kept in a nested stack, the values that connect the stacks stay too: the kept resource may use
    * a parameter of its template, which the parent passes and another stack's output provides.
@@ -402,7 +426,6 @@ export function plan(input: PlanInput): Plan {
     return out;
   };
   // Only SAM has a template that people edit. For other targets, what is there now is what was generated last time.
-  const merges = target.mergesTemplate === true;
   const currentOf = (value: unknown, recorded: Record<string, unknown>) => (merges || !lock ? value : unflatten(recorded));
   const merge = mergeTemplate({
     base,
@@ -730,7 +753,12 @@ export function plan(input: PlanInput): Plan {
     const path = pathOf(pointer);
     const owner = path[0] === 'Resources' ? sam.owners[path[1]] : undefined;
     if (owner && newLock.resources[owner]) newLock.resources[owner].generated[pointer] = value;
-    else if (path[0] === 'Resources' && keepResources.has(path[1])) continue;
+    else if (path[0] === 'Resources' && keepResources.has(path[1])) {
+      // Kept for a shape that is still drawn: recorded where it was, so that a later run can remove it.
+      const drawn = Object.entries(lockResources).find(([id, old]) => pointer in old.generated && modelIds.has(id))?.[0];
+      if (drawn !== undefined) newLock.resources[drawn].generated[pointer] = value;
+      else if (lock && pointer in lock.shared.generated) newLock.shared.generated[pointer] = value;
+    }
     else newLock.shared.generated[pointer] = value;
   }
   if (input.adoptOnly) {
@@ -765,7 +793,8 @@ export function plan(input: PlanInput): Plan {
     files: files.sort((a, b) => (a.path < b.path ? -1 : 1)),
     conflicts: merge.conflicts,
     diagnostics: items,
-    inputHash: sha256(stableStringify(inputs)),
+    // An approval must not hold for another plan, so the hash covers the settings and what would be written too.
+    inputHash: sha256(stableStringify({ inputs, config: input.config, writes, deletes })),
     summary: { resources: model.resources.length, connections: model.connections.length, diagrams: newLock.diagrams },
   };
   const deployed: Deployed = {

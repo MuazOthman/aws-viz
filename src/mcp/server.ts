@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import * as readline from 'readline';
 import { Writable } from 'stream';
+import { StringDecoder } from 'string_decoder';
 import type { Catalog } from '../core/kinds/index.js';
 import { isPlainObject } from '../core/util.js';
 import { loadCatalog } from '../node/project.js';
@@ -261,11 +261,29 @@ export async function serveStdio(options: ServerOptions): Promise<void> {
  */
 export function runStdio(ctx: ServerContext, input: NodeJS.ReadableStream = process.stdin, output: NodeJS.WritableStream = process.stdout): Promise<void> {
   return new Promise((resolve) => {
-    const rl = readline.createInterface({ input, crlfDelay: Infinity });
-    rl.on('line', (line) => {
+    const decoder = new StringDecoder('utf-8');
+    let rest = '';
+    const answer = (line: string) => {
       const reply = handleLine(line, ctx);
       if (reply !== undefined) output.write(`${reply}\n`);
-    });
-    rl.on('close', () => resolve());
+    };
+    // Only a line feed ends a message. `readline` also splits at characters that JSON allows inside a text, such as U+2028.
+    const read = (text: string) => {
+      const lines = (rest + text).split('\n');
+      rest = lines.pop()!;
+      lines.forEach(answer);
+    };
+    let ended = false;
+    const end = () => {
+      if (ended) return;
+      ended = true;
+      read(decoder.end());
+      if (rest !== '') answer(rest);
+      resolve();
+    };
+    input.on('data', (chunk: Buffer | string) => read(typeof chunk === 'string' ? chunk : decoder.write(chunk)));
+    input.on('end', end);
+    input.on('close', end);
+    input.on('error', end);
   });
 }

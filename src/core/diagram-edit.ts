@@ -1,6 +1,6 @@
 import { Diagnostics } from './diagnostics.js';
 import { DiagramEdit } from './model.js';
-import { inflatePage, parseDrawio } from './parser/drawio.js';
+import { inflatePage, parseDrawio, unwrapSvg } from './parser/drawio.js';
 
 /**
  * Applies edits to the text of a draw.io file. Only the attributes concerned are changed; the rest of
@@ -90,7 +90,19 @@ function locate(text: string, pageId: string, cellId: string): Located {
   return { pageStart, pageEnd, tagStart: m.index, tagEnd: m.index + m[0].length, tag: m[0], wrapper: m[1] !== 'mxCell' };
 }
 
+/** The opening <svg> tag, whose `content` attribute holds the diagram in a `.drawio.svg` file. */
+const SVG_TAG = /<svg\b(?:[^>"']|"[^"]*"|'[^']*')*>/;
+
+/** For a `.drawio.svg` file, `source` is the SVG. Its diagram is edited; the picture stays as it is until draw.io saves the file. */
 export function applyDiagramEdits(source: string, edits: DiagramEdit[], file = 'diagram.drawio'): string {
+  const svg = SVG_TAG.exec(source);
+  if (svg && !/<(?:mxfile|mxGraphModel)\b/.test(source.slice(0, svg.index))) {
+    const inner = unwrapSvg(source);
+    if (!inner) throw new DiagramEditError(`'${file}' is an SVG without an embedded draw.io diagram.`);
+    const content = escAttr(applyDiagramEdits(inner, edits, file)).replace(/\r/g, '&#13;').replace(/\t/g, '&#9;');
+    const tag = svg[0].replace(/(\scontent\s*=\s*)(?:"[^"]*"|'[^']*')/, (_m, name: string) => `${name}"${content}"`);
+    return source.slice(0, svg.index) + tag + source.slice(svg.index + svg[0].length);
+  }
   let text = decompress(source);
   for (const edit of edits) {
     if (!edit.shape) throw new DiagramEditError(`The edit '${edit.op}' needs a shape.`);

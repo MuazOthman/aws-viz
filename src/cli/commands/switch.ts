@@ -118,6 +118,7 @@ export function switchCommands(deps: { run?: CommandRunner } = {}): Command[] {
       json: { type: 'boolean', doc: 'Print the comparison as JSON. Changes the config only with --yes.' },
       region: { type: 'string', value: 'name', doc: 'AWS region, with --stack.' },
       profile: { type: 'string', value: 'name', doc: 'AWS CLI profile, with --stack.' },
+      plugins: { type: 'boolean', doc: 'Load the plugins named in the config. Plugins run code.' },
       'print-policy': { type: 'boolean', doc: 'Print the read-only IAM policy that --stack needs, and stop.' },
     },
     async run(ctx) {
@@ -201,7 +202,7 @@ export function switchCommands(deps: { run?: CommandRunner } = {}): Command[] {
           // Planning with the CDK target shows whether the diagram can be written as a CDK app at all.
           let problems = '';
           try {
-            const planned = planProject({ root: ctx.cwd, config: { ...loaded.config, target: 'cdk' } });
+            const planned = planProject({ root: ctx.cwd, plugins: ctx.flags['plugins'] === true, config: { ...loaded.config, target: 'cdk' } });
             const errors = planned.changeSet.diagnostics.filter((d) => d.severity === 'error');
             if (errors.length > 0) problems = `\n  The diagram has errors with the CDK target. Fix these first:\n${formatDiagnostics(errors)}`;
           } catch (e) {

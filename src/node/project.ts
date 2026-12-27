@@ -5,10 +5,10 @@ import { Config, normaliseConfig } from '../core/config.js';
 import { Diagnostics, warningsAsErrors } from '../core/diagnostics.js';
 import { Catalog, defaultCatalog, Plugin } from '../core/kinds/index.js';
 import { LOCK_FILE_NAME, parseLock, recordedDiagrams } from '../core/lock.js';
-import { extractDrawioFromPng } from '../core/parser/drawio.js';
+import { embedDrawioInPng, extractDrawioFromPng } from '../core/parser/drawio.js';
 import { plan, Plan, PlanInput } from '../core/plan.js';
 import type { Diagnostic } from '../core/model.js';
-import { normalisePath, uniq } from '../core/util.js';
+import { normalisePath, sha256, uniq } from '../core/util.js';
 
 export const CONFIG_FILE_NAME = 'aws-viz.config.json';
 const DIAGRAM_EXTENSIONS = ['.drawio', '.dio', '.drawio.svg', '.drawio.png', '.drawio.xml'];
@@ -73,6 +73,11 @@ export function readDiagram(full: string): string {
     return xml;
   }
   return fs.readFileSync(full, 'utf-8');
+}
+
+/** Writes a diagram file from the text `readDiagram` gives. In a `.drawio.png` only the embedded diagram is replaced, not the picture. */
+export function writeDiagram(full: string, text: string): void {
+  fs.writeFileSync(full, full.toLowerCase().endsWith('.png') ? embedDrawioInPng(new Uint8Array(fs.readFileSync(full)), text) : text);
 }
 
 /** True for a file name draw.io diagrams have. */
@@ -225,10 +230,15 @@ export function planProject(options: ProjectOptions): Plan {
   const loadedPlugins = givenCatalog ? { plugins: [], diagnostics: pluginDiagnostics ?? [] } : loadPlugins(root, config.plugins, usePlugins === true);
   const catalog = givenCatalog ?? defaultCatalog(loadedPlugins.plugins);
   const result = plan({ ...rest, diagrams, config, catalog, read });
+  if (!givenConfig) {
+    const text = read(CONFIG_FILE_NAME);
+    result.inputs[CONFIG_FILE_NAME] = text === undefined ? null : sha256(text);
+  }
   // `--strict` holds for these too. `plan` has done it for its own.
   const strictly = (items: Diagnostic[]) => (rest.strict ? warningsAsErrors(items) : items);
   const add = (items: Diagnostic[]) => {
     result.changeSet.diagnostics = [...strictly(items), ...result.changeSet.diagnostics];
+    result.model.diagnostics = result.changeSet.diagnostics;
     if (result.changeSet.diagnostics.some((d) => d.severity === 'error')) result.blocked = true;
   };
   add([...loaded.diagnostics, ...loadedPlugins.diagnostics]);

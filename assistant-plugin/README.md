@@ -46,7 +46,7 @@ Writing: `generate`, `import_template`.
 ## What the server will not do
 
 - **Apply something nobody saw.** `generate` and `import_template` return the plan and a hash first.
-  They write only when called again with that hash, and refuse if any file changed in between.
+  They write only when called again with that hash, and refuse if any file changed in between, the config included.
 - **Remove data.** A plan that removes or replaces a table, bucket, queue or other resource that
   holds data is refused. Run `aws-viz generate --allow-remove <name>` yourself if you mean it.
 - **Leave the project folder.** Every path is checked, including through symbolic links.

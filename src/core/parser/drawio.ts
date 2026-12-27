@@ -233,7 +233,7 @@ function readCells(root: Node): Cell[] {
 }
 
 /** Finds the draw.io XML stored inside a `.drawio.svg` file. */
-function unwrapSvg(text: string): string | undefined {
+export function unwrapSvg(text: string): string | undefined {
   let parsed: Node;
   try {
     parsed = xml.parse(text) as Node;
@@ -280,6 +280,40 @@ export function extractDrawioFromPng(bytes: Uint8Array): string | undefined {
     offset = end + 4;
   }
   return undefined;
+}
+
+function crc32(bytes: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (const b of bytes) {
+    crc ^= b;
+    for (let k = 0; k < 8; k++) crc = crc & 1 ? (crc >>> 1) ^ 0xedb88320 : crc >>> 1;
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+/** Replaces the draw.io XML in a `.drawio.png` file. The picture itself stays as it is. */
+export function embedDrawioInPng(bytes: Uint8Array, drawio: string): Uint8Array {
+  if (extractDrawioFromPng(bytes) === undefined) throw new Error('The PNG has no embedded draw.io diagram.');
+  const data = new TextEncoder().encode(`tEXtmxfile\0${encodeURIComponent(drawio)}`);
+  const chunk = new Uint8Array(data.length + 8);
+  const header = new DataView(chunk.buffer);
+  header.setUint32(0, data.length - 4);
+  chunk.set(data, 4);
+  header.setUint32(data.length + 4, crc32(data));
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const text = (from: number, length: number) => String.fromCharCode(...bytes.subarray(from, from + length));
+  for (let offset = 8; offset + 8 <= bytes.length; ) {
+    const end = offset + 12 + view.getUint32(offset);
+    if (['tEXt', 'zTXt'].includes(text(offset + 4, 4)) && text(offset + 8, 7) === 'mxfile\0') {
+      const out = new Uint8Array(bytes.length - (end - offset) + chunk.length);
+      out.set(bytes.subarray(0, offset));
+      out.set(chunk, offset);
+      out.set(bytes.subarray(end), offset + chunk.length);
+      return out;
+    }
+    offset = end;
+  }
+  throw new Error('The PNG has no embedded draw.io diagram.');
 }
 
 /**

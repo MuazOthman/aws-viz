@@ -7,7 +7,7 @@ A worked example of a plugin that adds an infrastructure-as-code framework.
 ```
 
 ```bash
-npx aws-viz generate --plugins
+npx @muazothman/aws-viz generate --plugins
 ```
 
 `serverless.yml` is yours. It reads `serverless.generated.json`, which follows the diagram.

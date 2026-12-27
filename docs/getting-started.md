@@ -16,7 +16,7 @@ cd my-app
 npx @muazothman/aws-viz init
 ```
 
-`init` asks before it writes, then creates:
+`init` asks before it writes (without a terminal, pass `--yes`), then creates:
 
 | File | What it is |
 |---|---|
@@ -28,6 +28,8 @@ npx @muazothman/aws-viz init
 | `aws-viz.lock.json` | The identity of each shape, and what aws-viz last wrote. Commit it |
 | `package.json`, `tsconfig.json`, `.gitignore` | Created if missing |
 
+A folder that already has diagrams gets no starter diagram: the config lists every diagram in it.
+
 For Python handlers, run `npx @muazothman/aws-viz init --language python`.
 
 ## 2. Change the diagram
@@ -38,7 +40,7 @@ extension. Shapes come from the **AWS 2019** and later shape libraries (search "
 Try this: add a queue named `Jobs`, and draw an arrow from the function to it. Save, then:
 
 ```bash
-npx aws-viz plan
+npx @muazothman/aws-viz plan
 ```
 
 ```text
@@ -53,7 +55,7 @@ npx aws-viz plan
 Nothing has been written yet. When the plan is what you want:
 
 ```bash
-npx aws-viz generate
+npx @muazothman/aws-viz generate
 ```
 
 Your handler file is untouched. `src/generated/GetItems.ts` now exports an SQS client and
@@ -84,21 +86,31 @@ projects use. `npm install typescript-eslint` fails there, because it accepts on
 ## 4. Deploy it
 
 ```bash
-npx aws-viz deploy --stack-name my-app
+npx @muazothman/aws-viz deploy --stack-name my-app
 ```
 
 `deploy` first checks that the generated files are up to date. It then runs `sam build`, creates a
 CloudFormation change set with `sam deploy`, shows it, and asks before going on. If the change set
-would replace or delete anything that holds data, it says so separately. aws-viz never holds
-credentials: this uses your own SAM CLI and AWS CLI profile.
+would or could replace or delete anything that holds data, or can't be checked, `deploy` stops, whatever
+you answer: only `--allow-data-loss` lets it go on. It waits for the result, and exits with code 1 if the
+deployment fails or is rolled back. aws-viz never holds credentials: this uses your own SAM CLI and AWS CLI
+profile.
+
+Unless `samconfig.toml` or arguments after `--` say otherwise, `sam deploy` gets `--resolve-s3` (SAM keeps
+your code in a bucket it manages) and `--capabilities CAPABILITY_IAM` (your functions need roles).
 
 ## 5. Keep it true
 
-Add this to your CI. It fails when someone changes the diagram without regenerating, or the reverse:
+Add this to your CI. It fails when someone changes the diagram without regenerating, or edits a file in
+`src/generated`:
 
 ```bash
-npx aws-viz generate --check
+npx @muazothman/aws-viz generate --check
 ```
+
+It does not fail for hand edits to `template.yaml`, because aws-viz [keeps those on purpose](regenerating.md#hand-edits-to-the-template).
+`npx @muazothman/aws-viz drift` lists the values that were changed by hand, and `npx @muazothman/aws-viz review` warns
+when a hand edit gives a function more access than its arrows do.
 
 ## Next
 

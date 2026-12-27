@@ -23,8 +23,8 @@ In draw.io, add any shape, name it, and give it the property `aws-viz.kind` with
 `example.location.placeindex` (Edit Data, Ctrl/Cmd+M). Draw an arrow from a function to it. Then:
 
 ```bash
-npx aws-viz plan --plugins
-npx aws-viz cost --plugins
+npx @muazothman/aws-viz plan --plugins
+npx @muazothman/aws-viz cost --plugins
 ```
 
 Or open the playground and choose `index.js` under "Plugins".

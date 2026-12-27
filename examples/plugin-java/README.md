@@ -8,7 +8,7 @@ A worked example of a plugin that adds a programming language. Functions become 
 ```
 
 ```bash
-npx aws-viz generate --plugins
+npx @muazothman/aws-viz generate --plugins
 ```
 
 To write only some functions in Java, leave `handlers.language` as it is and set `runtime` to `java25` on their shapes.
