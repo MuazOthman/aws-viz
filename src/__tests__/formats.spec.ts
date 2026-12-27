@@ -149,7 +149,7 @@ describe('deploy (F-23), with stand-ins for the SAM and AWS command lines', () =
     fs.mkdirSync(bin);
     const arn = 'arn:aws:cloudformation:us-east-1:123456789012:changeSet/samcli-deploy1/abc';
     fs.writeFileSync(path.join(bin, 'sam'), `#!/bin/sh\necho "sam $*" >> "$FAKE_LOG"\ncase "$1" in deploy) echo "Changeset created successfully. ${arn}";; esac\n`, { mode: 0o755 });
-    fs.writeFileSync(path.join(bin, 'aws'), `#!/bin/sh\necho "aws $*" >> "$FAKE_LOG"\ncase "$2" in describe-change-set) echo "{\\"Changes\\": $FAKE_CHANGES}";; esac\n`, { mode: 0o755 });
+    fs.writeFileSync(path.join(bin, 'aws'), `#!/bin/sh\necho "aws $*" >> "$FAKE_LOG"\ncase "$2" in describe-change-set) echo "{\\"StackId\\": \\"demo\\", \\"Changes\\": $FAKE_CHANGES}";; describe-stacks) echo "{\\"Stacks\\": [{\\"StackStatus\\": \\"UPDATE_COMPLETE\\"}]}";; esac\n`, { mode: 0o755 });
     fs.writeFileSync(path.join(root, 'app.drawio'), diagram);
     delete process.env['FAKE_CHANGES'];
   });
@@ -172,7 +172,7 @@ describe('deploy (F-23), with stand-ins for the SAM and AWS command lines', () =
     fs.rmSync(path.join(root, 'calls.log'));
     const ok = await run(['deploy', '--stack-name', 'demo', '--yes']);
     expect(ok.code).toBe(0);
-    expect(ok.calls.split('\n').filter(Boolean).map((l) => l.split(' ').slice(0, 3).join(' '))).toEqual(['sam build --template', 'sam deploy --no-execute-changeset', 'aws cloudformation describe-change-set', 'aws cloudformation execute-change-set', 'aws cloudformation wait']);
+    expect(ok.calls.split('\n').filter(Boolean).map((l) => l.split(' ').slice(0, 3).join(' '))).toEqual(['sam build --template', 'sam deploy --no-execute-changeset', 'aws cloudformation describe-change-set', 'aws cloudformation describe-stacks', 'aws cloudformation execute-change-set', 'aws cloudformation wait']);
   });
 
   (skip ? test.skip : test)('asks separately before replacing or deleting stateful resources', async () => {

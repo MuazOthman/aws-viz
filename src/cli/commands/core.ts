@@ -12,10 +12,15 @@ import { toLogicalId } from '../../core/names.js';
 import type { Plan } from '../../core/plan.js';
 import { applyPlan } from '../../node/apply.js';
 import { projectAtCommit } from '../../node/base.js';
-import { CONFIG_FILE_NAME, findDiagrams, loadConfig, planProject, ProjectOptions, readProjectFile } from '../../node/project.js';
+import { CONFIG_FILE_NAME, findDiagrams, loadCatalog, loadConfig, planProject, ProjectOptions, readDiagram, readProjectFile, resolveInside, toPosix, writeDiagram } from '../../node/project.js';
 import { Command, CommandContext, EXIT, FlagSpec, list } from '../command.js';
 import { getPattern, listPatterns } from '../../core/patterns/index.js';
 import { STARTER_DIAGRAM } from '../starter.js';
+import { watchFiles } from '../watch.js';
+import { deploy } from './deploy.js';
+import { exitCodeFor, pluginsHint } from './shared.js';
+
+export { exitCodeFor };
 
 const PLAN_FLAGS: Record<string, FlagSpec> = {
   'allow-remove': { type: 'string', multiple: true, value: 'name', doc: 'Allow a stateful resource to be removed or replaced. Repeat for more.' },
@@ -38,12 +43,6 @@ export function projectOptions(ctx: CommandContext): ProjectOptions {
   if (ctx.flags['strict']) o.strict = true;
   if (ctx.flags['plugins']) o.plugins = true;
   return o;
-}
-
-export function exitCodeFor(p: Plan): number {
-  if (p.changeSet.diagnostics.some((d) => d.severity === 'error' && d.code !== 'AVZ402')) return EXIT.problems;
-  if (p.changeSet.conflicts.length > 0) return EXIT.conflicts;
-  return EXIT.ok;
 }
 
 function printPlan(ctx: CommandContext, p: Plan): void {
@@ -98,14 +97,16 @@ const generate: Command = {
     const p = planProject(projectOptions(ctx));
     const code = exitCodeFor(p);
     const pending = p.changeSet.files.length;
+    // With --json, standard output holds the plan and nothing else.
+    const say = (text: string) => (ctx.flags['json'] ? ctx.err(text) : ctx.out(text));
     if (ctx.flags['check']) {
-      if (pending > 0 || code !== EXIT.ok) printPlan(ctx, p);
+      if (pending > 0 || code !== EXIT.ok || ctx.flags['json']) printPlan(ctx, p);
       if (code !== EXIT.ok) return code;
       if (pending > 0) {
         ctx.err(`${pending} file${pending === 1 ? ' is' : 's are'} out of date. Run 'aws-viz generate' and commit the result.\n`);
         return EXIT.pending;
       }
-      ctx.out('Everything is up to date.\n');
+      say('Everything is up to date.\n');
       return EXIT.ok;
     }
     printPlan(ctx, p);
@@ -114,7 +115,7 @@ const generate: Command = {
       return code;
     }
     if (pending === 0) {
-      ctx.out('Everything is up to date.\n');
+      say('Everything is up to date.\n');
       return EXIT.ok;
     }
     if (!ctx.flags['yes']) {
@@ -123,12 +124,12 @@ const generate: Command = {
         return EXIT.pending;
       }
       if (!(await ctx.confirm(`Write ${pending} file${pending === 1 ? '' : 's'}?`))) {
-        ctx.out('Nothing was written.\n');
+        say('Nothing was written.\n');
         return EXIT.pending;
       }
     }
     const result = applyPlan(ctx.cwd, p);
-    ctx.out(`Wrote ${result.written.length} file${result.written.length === 1 ? '' : 's'}${result.deleted.length ? `, deleted ${result.deleted.length}` : ''}.\n`);
+    say(`Wrote ${result.written.length} file${result.written.length === 1 ? '' : 's'}${result.deleted.length ? `, deleted ${result.deleted.length}` : ''}.\n`);
     return EXIT.ok;
   },
 };
@@ -149,9 +150,12 @@ const init: Command = {
       ctx.err(`'${language}' is not a language aws-viz has built in. It has ${languages.join(' and ')}. For a language from a plugin, run init without --language, then set handlers.language and plugins in ${CONFIG_FILE_NAME}.\n`);
       return EXIT.problems;
     }
-    const created: string[] = [];
-    const existing = findDiagrams(ctx.cwd);
-    const diagram = existing[0] ?? 'architecture.drawio';
+    const hasConfig = fs.existsSync(path.join(ctx.cwd, CONFIG_FILE_NAME));
+    const found = findDiagrams(ctx.cwd);
+    // An existing config says which diagrams belong to the project; they can be in other folders.
+    const configured = loadConfig(ctx.cwd).config.diagrams.filter((d) => readProjectFile(ctx.cwd, d) !== undefined);
+    const existing = configured.length > 0 ? configured : found;
+    const diagrams = existing.length > 0 ? existing : ['architecture.drawio'];
     const files: Record<string, string> = {};
     let starter = STARTER_DIAGRAM;
     if (ctx.flags['pattern'] !== undefined) {
@@ -166,36 +170,46 @@ const init: Command = {
       }
       starter = pattern.diagram;
     }
-    if (existing.length === 0) files[diagram] = starter;
-    if (!fs.existsSync(path.join(ctx.cwd, CONFIG_FILE_NAME))) {
+    if (existing.length === 0) files[diagrams[0]] = starter;
+    if (!hasConfig) {
       files[CONFIG_FILE_NAME] =
         JSON.stringify(
-          { $schema: 'https://unpkg.com/@muazothman/aws-viz/schema/config.v1.json', version: 1, diagrams: [diagram], target: 'sam', handlers: { language, directory: 'src/handlers' } },
+          { $schema: 'https://unpkg.com/@muazothman/aws-viz/schema/config.v1.json', version: 1, diagrams, target: 'sam', handlers: { language, directory: 'src/handlers' } },
           null,
           2,
         ) + '\n';
     }
-    if (Object.keys(files).length > 0 && !ctx.flags['yes'] && ctx.interactive) {
-      if (!(await ctx.confirm(`Create ${Object.keys(files).join(' and ')} in ${ctx.cwd}?`))) {
+    const skipped = found.filter((d) => !diagrams.includes(d));
+    if (hasConfig && configured.length > 0 && skipped.length > 0) ctx.out(`Not used, because "diagrams" in ${CONFIG_FILE_NAME} does not list ${skipped.length === 1 ? 'it' : 'them'}: ${skipped.join(', ')}.\n`);
+
+    // Plan with the new files as if they were there, so that nothing is written if a diagram has a problem.
+    const p = planProject({ root: ctx.cwd, diagramText: files, read: (f) => files[f] ?? readProjectFile(ctx.cwd, f) });
+    ctx.out(formatChangeSet(p.changeSet, p.model));
+    const names = Object.keys(files);
+    const pending = p.changeSet.files.length;
+    if (exitCodeFor(p) !== EXIT.ok) {
+      ctx.err(`Nothing was written.\n${pluginsHint(ctx, p)}`);
+      return exitCodeFor(p);
+    }
+    if (names.length + pending > 0 && !ctx.flags['yes']) {
+      if (!ctx.interactive) {
+        ctx.err('Nothing was written: pass --yes to write without being asked.\n');
+        return EXIT.pending;
+      }
+      const what = [names.length > 0 ? `Create ${names.join(' and ')}` : '', pending > 0 ? `write ${pending} project file${pending === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and ');
+      if (!(await ctx.confirm(`${what[0].toUpperCase()}${what.slice(1)} in ${ctx.cwd}?`))) {
         ctx.out('Nothing was written.\n');
         return EXIT.pending;
       }
     }
     // Existing files are never replaced.
-    for (const [name, content] of Object.entries(files)) {
-      fs.writeFileSync(path.join(ctx.cwd, name), content, { flag: 'wx' });
-      created.push(name);
-    }
-    if (created.length > 0) ctx.out(`Created ${created.join(', ')}.\n`);
-    const p = planProject({ root: ctx.cwd });
-    ctx.out(formatChangeSet(p.changeSet, p.model));
-    if (exitCodeFor(p) !== EXIT.ok) return exitCodeFor(p);
-    if (p.changeSet.files.length > 0) {
-      if (!ctx.flags['yes'] && ctx.interactive && !(await ctx.confirm(`Write ${p.changeSet.files.length} project files?`))) return EXIT.pending;
+    for (const [name, content] of Object.entries(files)) fs.writeFileSync(path.join(ctx.cwd, name), content, { flag: 'wx' });
+    if (names.length > 0) ctx.out(`Created ${names.join(', ')}.\n`);
+    if (pending > 0) {
       applyPlan(ctx.cwd, p);
-      ctx.out(`Wrote ${p.changeSet.files.length} files.\n`);
+      ctx.out(`Wrote ${pending} files.\n`);
     }
-    ctx.out(`\nNext:\n  1. Open ${diagram} in draw.io and draw your system.\n  2. aws-viz plan        to see what would change\n  3. aws-viz generate    to write it\n`);
+    ctx.out(`\nNext:\n  1. Open ${diagrams.join(' or ')} in draw.io and draw your system.\n  2. npx @muazothman/aws-viz plan        to see what would change\n  3. npx @muazothman/aws-viz generate    to write it\n`);
     return EXIT.ok;
   },
 };
@@ -273,7 +287,7 @@ const rename: Command = {
   name: 'rename',
   summary: 'Rename a resource fully, including its deployed name',
   usage: 'aws-viz rename <old> <new> [--yes]',
-  flags: { yes: { type: 'boolean', short: 'y', doc: 'Write without asking.' } },
+  flags: { yes: { type: 'boolean', short: 'y', doc: 'Write without asking.' }, plugins: PLAN_FLAGS['plugins'] },
   help: 'Renaming a shape in draw.io only changes its label. This command also changes the name in the template, which makes CloudFormation create a new resource and delete the old one.',
   async run(ctx) {
     const [oldName, newName] = ctx.args;
@@ -286,7 +300,9 @@ const rename: Command = {
       ctx.err(`'${newName}' has no letters or digits.\n`);
       return EXIT.problems;
     }
-    const before = planProject({ root: ctx.cwd });
+    const { catalog, diagnostics: pluginDiagnostics } = loadCatalog(ctx.cwd, ctx.flags['plugins'] === true);
+    const planWith = (more: Partial<ProjectOptions> = {}) => planProject({ root: ctx.cwd, catalog, pluginDiagnostics, ...more });
+    const before = planWith();
     const target = before.model.resources.find((r) => r.logicalId === oldName || r.label.toLowerCase() === oldName.toLowerCase());
     if (!target) {
       ctx.err(`No resource called '${oldName}' is in the diagram.\n`);
@@ -296,60 +312,108 @@ const rename: Command = {
       ctx.err(`'${newId}' is already used by another resource.\n`);
       return EXIT.problems;
     }
-    const kind = defaultCatalog().kind(target.kind);
-    // Work on copies of the diagrams, so that nothing changes unless the plan is accepted.
-    const diagramText: Record<string, string> = {};
-    for (const file of [...new Set(target.shapes.map((s) => s.file))]) {
-      const text = readProjectFile(ctx.cwd, file);
-      if (text === undefined) continue;
-      const edits = target.shapes.filter((s) => s.file === file).flatMap((shape) => [
-        { op: 'setLabel' as const, shape, value: newName },
-        { op: 'setProperty' as const, shape, key: 'logicalId', value: newId },
-      ]);
-      diagramText[file] = applyDiagramEdits(text, edits, file);
+    // Without its plugins, a project that needs them would be written differently, and the files of the plugin deleted.
+    const hint = pluginsHint(ctx, before);
+    if (hint !== '' && before.changeSet.files.length > 0) {
+      ctx.err(`Nothing was renamed: the generated files don't match the diagram. ${hint}Otherwise run 'aws-viz generate' first.\n`);
+      return EXIT.problems;
     }
-    const preview = planProject({ root: ctx.cwd, diagramText, allowRemove: [target.logicalId] });
+    // Your handler moves with the function.
+    const move = target.kind === 'aws.lambda.function' ? handlerMove(ctx.cwd, loadConfig(ctx.cwd).config.handlers.directory, target.logicalId, newId) : undefined;
+    if (move && move.inTheWay.length > 0) {
+      ctx.err(`Nothing was renamed: ${move.inTheWay.join(' and ')} already exist${move.inTheWay.length === 1 ? 's' : ''}, so '${newId}' would use that code instead of yours. Move or delete ${move.inTheWay.length === 1 ? 'it' : 'them'} first, or choose another name.\n`);
+      return EXIT.problems;
+    }
+    // Work on copies of the diagrams, so that nothing changes unless the plan is accepted.
+    const preparePlan = () => {
+      const diagramText: Record<string, string> = {};
+      for (const file of [...new Set(target.shapes.map((s) => s.file))]) {
+        const edits = target.shapes.filter((s) => s.file === file).flatMap((shape) => [
+          { op: 'setLabel' as const, shape, value: newName },
+          { op: 'setProperty' as const, shape, key: 'logicalId', value: newId },
+        ]);
+        diagramText[file] = applyDiagramEdits(readDiagram(resolveInside(ctx.cwd, file)), edits, file);
+      }
+      return { diagramText, plan: planWith({ diagramText, allowRemove: [target.logicalId] }) };
+    };
+    const preview = preparePlan();
     ctx.out(`Renaming '${target.label}' (${target.logicalId}) to '${newName}' (${newId}).\n`);
+    const kind = catalog.kind(target.kind);
     if (kind?.stateful) ctx.out(`This is a ${kind.title}: CloudFormation will create an empty '${newId}' and stop managing '${target.logicalId}'. Move the data yourself.\n`);
-    ctx.out(formatChangeSet(preview.changeSet, preview.model));
-    if (exitCodeFor(preview) !== EXIT.ok) return exitCodeFor(preview);
+    ctx.out(formatChangeSet(preview.plan.changeSet, preview.plan.model));
+    if (exitCodeFor(preview.plan) !== EXIT.ok) return exitCodeFor(preview.plan);
     if (!ctx.flags['yes']) {
       if (!ctx.interactive) {
         ctx.err('Nothing was written: pass --yes to rename without being asked.\n');
         return EXIT.pending;
       }
-      if (!(await ctx.confirm('Rename it?'))) return EXIT.pending;
-    }
-    for (const [file, text] of Object.entries(diagramText)) fs.writeFileSync(path.join(ctx.cwd, file), text);
-    // Your handler moves with the function.
-    const handlers = loadConfig(ctx.cwd).config.handlers.directory;
-    const oldDir = path.join(ctx.cwd, handlers, target.logicalId);
-    const newDir = path.join(ctx.cwd, handlers, newId);
-    if (target.kind === 'aws.lambda.function' && fs.existsSync(oldDir) && !fs.existsSync(newDir)) {
-      fs.renameSync(oldDir, newDir);
-      for (const name of fs.readdirSync(newDir)) {
-        const moved = name.replace(new RegExp(`^${target.logicalId}(\\.|$)`), `${newId}$1`);
-        const full = path.join(newDir, moved);
-        if (moved !== name) fs.renameSync(path.join(newDir, name), full);
-        if (fs.statSync(full).isFile() && /\.(ts|py|json)$/.test(moved)) {
-          const text = fs.readFileSync(full, 'utf-8');
-          const updated = text.split(`generated/${target.logicalId}'`).join(`generated/${newId}'`).split(`./${target.logicalId}'`).join(`./${newId}'`).split(`events/${target.logicalId}.json`).join(`events/${newId}.json`);
-          if (updated !== text) fs.writeFileSync(full, updated);
-        }
+      if (!(await ctx.confirm('Rename it?'))) {
+        ctx.out('Nothing was written.\n');
+        return EXIT.pending;
       }
-      const oldEvent = path.join(ctx.cwd, 'events', `${target.logicalId}.json`);
-      if (fs.existsSync(oldEvent)) fs.renameSync(oldEvent, path.join(ctx.cwd, 'events', `${newId}.json`));
+      // The question can stay open for long. What was shown must still be what is written.
+      let now: ReturnType<typeof preparePlan> | undefined;
+      try {
+        now = preparePlan();
+      } catch {
+        now = undefined;
+      }
+      if (now?.plan.changeSet.inputHash !== preview.plan.changeSet.inputHash) {
+        ctx.err('Nothing was written: a file of the project changed since the plan was made. Run the command again.\n');
+        return EXIT.problems;
+      }
     }
-    const after = planProject({ root: ctx.cwd, allowRemove: [target.logicalId] });
+    for (const [file, text] of Object.entries(preview.diagramText)) writeDiagram(resolveInside(ctx.cwd, file), text);
+    move?.run();
+    const after = planWith({ allowRemove: [target.logicalId] });
     if (after.blocked) {
       ctx.err(formatDiagnostics(after.changeSet.diagnostics.filter((d) => d.severity === 'error')) + '\n');
       return exitCodeFor(after);
     }
     applyPlan(ctx.cwd, after);
     ctx.out(`Renamed. Wrote ${after.changeSet.files.length} files.\n`);
+    const pictures = Object.keys(preview.diagramText).filter((f) => /\.(svg|png)$/i.test(f));
+    if (pictures.length > 0) ctx.out(`The picture in ${pictures.join(' and ')} still shows the old name until you save it in draw.io.\n`);
     return EXIT.ok;
   },
 };
+
+/** Moves a function's handler folder and sample event to a new name, and updates what refers to them. */
+function handlerMove(cwd: string, handlers: string, oldId: string, newId: string): { inTheWay: string[]; run(): void } {
+  const [oldDir, newDir] = [oldId, newId].map((id) => path.join(cwd, handlers, id));
+  const [oldEvent, newEvent] = [oldId, newId].map((id) => path.join(cwd, 'events', `${id}.json`));
+  // Where upper and lower case are the same, a name that differs only in case is the file itself.
+  const taken = (to: string, from: string) => fs.existsSync(to) && !(fs.existsSync(from) && fs.realpathSync.native(to) === fs.realpathSync.native(from));
+  const renamed = (name: string) => name.replace(new RegExp(`^${oldId}(\\.|$)`), `${newId}$1`);
+  const inTheWay = [[newDir, oldDir], [newEvent, oldEvent]].filter(([to, from]) => taken(to, from)).map(([to]) => to);
+  if (fs.existsSync(oldDir)) {
+    for (const name of fs.readdirSync(oldDir)) if (renamed(name) !== name && taken(path.join(oldDir, renamed(name)), path.join(oldDir, name))) inTheWay.push(path.join(oldDir, renamed(name)));
+  }
+  const update = (dir: string) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory() && entry.name !== 'node_modules') update(full);
+      if (!entry.isFile() || !/\.([cm]?[jt]sx?|py|json)$/.test(entry.name)) continue;
+      const text = fs.readFileSync(full, 'utf-8');
+      const updated = text
+        .replace(new RegExp(`((?:\\bgenerated|["'\`]\\.)/)${oldId}(?=(?:\\.[cm]?[jt]s)?["'\`])`, 'g'), `$1${newId}`)
+        // The Python starter test builds the path of the event from its parts.
+        .replace(new RegExp(`(\\bevents/|["'])${oldId}\\.json(?!\\w)`, 'g'), `$1${newId}.json`);
+      if (updated !== text) fs.writeFileSync(full, updated);
+    }
+  };
+  return {
+    inTheWay: inTheWay.map((f) => toPosix(path.relative(cwd, f))),
+    run() {
+      if (fs.existsSync(oldDir)) {
+        fs.renameSync(oldDir, newDir);
+        for (const name of fs.readdirSync(newDir)) if (renamed(name) !== name) fs.renameSync(path.join(newDir, name), path.join(newDir, renamed(name)));
+        update(newDir);
+      }
+      if (fs.existsSync(oldEvent)) fs.renameSync(oldEvent, newEvent);
+    },
+  };
+}
 
 function git(cwd: string, args: string[]): { ok: boolean; out: string } {
   const r = spawnSync('git', args, { cwd, encoding: 'utf-8', maxBuffer: 64 * 1024 * 1024 });
@@ -360,20 +424,24 @@ const diff: Command = {
   name: 'diff',
   summary: 'Compare the diagram with an earlier commit',
   usage: 'aws-viz diff <git-ref> [diagram...] [--json]',
-  flags: { json: PLAN_FLAGS['json'] },
+  flags: { json: PLAN_FLAGS['json'], plugins: PLAN_FLAGS['plugins'] },
   run(ctx) {
     const ref = ctx.args[0];
     if (!ref) {
       ctx.err('Usage: aws-viz diff <git-ref> [diagram...]\n');
       return EXIT.problems;
     }
-    const after = planProject({ root: ctx.cwd, ...(ctx.args.length > 1 ? { diagrams: ctx.args.slice(1) } : {}) });
+    const after = planProject({ root: ctx.cwd, plugins: ctx.flags['plugins'] === true, ...(ctx.args.length > 1 ? { diagrams: ctx.args.slice(1) } : {}) });
     const prefix = git(ctx.cwd, ['rev-parse', '--show-prefix']);
     if (!prefix.ok) {
       ctx.err('This folder is not in a Git repository.\n');
       return EXIT.problems;
     }
     const before = planProject({ root: ctx.cwd, ...projectAtCommit(ctx.cwd, ref, after.changeSet.summary.diagrams, ctx.args.length > 1), catalog: after.catalog });
+    // Without a plugin its resources are in neither version, so a change to them would not show.
+    const plugins = after.changeSet.diagnostics.filter((d) => d.code === 'AVZ412');
+    if (plugins.length > 0) ctx.err(formatDiagnostics(plugins) + '\n');
+    if (plugins.some((d) => d.severity === 'error')) return EXIT.problems;
     const d = diffModels(before.model, after.model, { before: before.deployed, after: after.deployed, catalog: after.catalog });
     if (ctx.flags['json']) ctx.out(JSON.stringify(d, null, 2) + '\n');
     else ctx.out(`${after.changeSet.summary.diagrams.join(', ')} compared with ${ref}\n\n` + formatModelDiff(d, before.model, after.model, after.catalog));
@@ -401,97 +469,21 @@ const watch: Command = {
         return [];
       }
     };
-    const diagrams = cycle();
+    let diagrams = cycle();
     if (ctx.flags['once']) return EXIT.ok;
     ctx.out('\nWatching for changes. Press Ctrl+C to stop.\n');
     let timer: NodeJS.Timeout | undefined;
-    const names = new Set([...diagrams, ...ctx.args, CONFIG_FILE_NAME].map((d) => path.basename(d)));
-    fs.watch(ctx.cwd, (_event, filename) => {
-      if (!filename || !(names.has(filename.toString()) || /\.(drawio|dio)(\.svg|\.png)?$/.test(filename.toString()))) return;
+    // Asked again after each change, because the config can name other diagrams by then.
+    const files = () => [CONFIG_FILE_NAME, ...diagrams, ...ctx.args, ...loadConfig(ctx.cwd).config.diagrams, ...findDiagrams(ctx.cwd)];
+    const watching = watchFiles(ctx.cwd, files, () => {
       if (timer) clearTimeout(timer);
-      timer = setTimeout(cycle, 200);
+      timer = setTimeout(() => {
+        const read = cycle();
+        if (read.length > 0) diagrams = read;
+        watching.refresh();
+      }, 200);
     });
     return new Promise<number>(() => undefined);
-  },
-};
-
-const STATEFUL_CFN = new Set(['AWS::DynamoDB::Table', 'AWS::S3::Bucket', 'AWS::SQS::Queue', 'AWS::RDS::DBCluster', 'AWS::RDS::DBInstance', 'AWS::Kinesis::Stream', 'AWS::Cognito::UserPool', 'AWS::SecretsManager::Secret', 'AWS::Events::EventBus']);
-
-const deploy: Command = {
-  name: 'deploy',
-  summary: 'Check files are current, then build and deploy with SAM',
-  usage: 'aws-viz deploy [--stack-name name] [--yes] [-- <extra sam deploy arguments>]',
-  flags: {
-    'stack-name': { type: 'string', value: 'name', doc: 'CloudFormation stack name. Defaults to samconfig.toml.' },
-    yes: { type: 'boolean', short: 'y', doc: 'Deploy without asking, unless stateful resources would be replaced or deleted.' },
-    'allow-data-loss': { type: 'boolean', doc: 'With --yes, also proceed when stateful resources would be replaced or deleted.' },
-  },
-  help: 'aws-viz never holds credentials: this runs your own SAM CLI and AWS CLI with your profile.',
-  async run(ctx) {
-    const wanted = loadConfig(ctx.cwd).config.target;
-    if (wanted !== 'sam') {
-      const command = defaultCatalog().target(wanted)?.deploy;
-      ctx.err(`This project has "target": "${wanted}", and 'aws-viz deploy' runs SAM only.${command ? ` Deploy it with: ${command}` : ' Deploy it with the tools of that framework.'}\n`);
-      return EXIT.problems;
-    }
-    const p = planProject({ root: ctx.cwd });
-    if (exitCodeFor(p) !== EXIT.ok || p.changeSet.files.length > 0) {
-      ctx.out(formatChangeSet(p.changeSet, p.model));
-      ctx.err("The generated files are out of date. Run 'aws-viz generate' first.\n");
-      return exitCodeFor(p) !== EXIT.ok ? exitCodeFor(p) : EXIT.pending;
-    }
-    const run = (cmd: string, args: string[], capture = false) => {
-      ctx.out(`$ ${cmd} ${args.join(' ')}\n`);
-      return spawnSync(cmd, args, { cwd: ctx.cwd, stdio: capture ? ['inherit', 'pipe', 'inherit'] : 'inherit', encoding: 'utf-8', env: ctx.env, shell: process.platform === 'win32' });
-    };
-    const template = loadConfig(ctx.cwd).config.template;
-    const build = run('sam', ['build', '--template', template]);
-    if (build.error) {
-      ctx.err('The SAM CLI was not found. Install it from https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-sam-cli.html\n');
-      return EXIT.problems;
-    }
-    if (build.status !== 0) return EXIT.problems;
-    const stack = typeof ctx.flags['stack-name'] === 'string' ? ['--stack-name', ctx.flags['stack-name']] : [];
-    const extra = ctx.args;
-    // First create the change set without executing it, so it can be shown.
-    const staged = run('sam', ['deploy', '--no-execute-changeset', '--no-fail-on-empty-changeset', ...stack, ...extra], true);
-    ctx.out(staged.stdout ?? '');
-    if (staged.status !== 0) return EXIT.problems;
-    const arn = /arn:[a-z-]+:cloudformation:[^\s"']+:changeSet\/[^\s"']+/.exec(staged.stdout ?? '')?.[0];
-    if (!arn) {
-      ctx.out('No changes to deploy.\n');
-      return EXIT.ok;
-    }
-    const described = run('aws', ['cloudformation', 'describe-change-set', '--change-set-name', arn, '--output', 'json'], true);
-    let risky: string[] = [];
-    if (described.status === 0) {
-      try {
-        const changes = (JSON.parse(described.stdout) as { Changes?: Array<{ ResourceChange?: { Action?: string; Replacement?: string; LogicalResourceId?: string; ResourceType?: string } }> }).Changes ?? [];
-        risky = changes
-          .map((c) => c.ResourceChange ?? {})
-          .filter((c) => STATEFUL_CFN.has(c.ResourceType ?? '') && (c.Action === 'Remove' || c.Replacement === 'True'))
-          .map((c) => `${c.Action === 'Remove' ? 'DELETE' : 'REPLACE'} ${c.LogicalResourceId} (${c.ResourceType})`);
-      } catch {
-        risky = [];
-      }
-    } else ctx.err('The change set could not be read with the AWS CLI, so stateful changes could not be checked.\n');
-    if (risky.length > 0) {
-      ctx.out(`\nThis deployment would affect data:\n${risky.map((r) => `  ! ${r}`).join('\n')}\n`);
-      if (!(ctx.flags['yes'] && ctx.flags['allow-data-loss']) && !(ctx.interactive && (await ctx.confirm('Deploy anyway?')))) {
-        ctx.err('Not deployed. The change set was left in place for you to inspect or delete.\n');
-        return EXIT.pending;
-      }
-    } else if (!ctx.flags['yes'] && !(ctx.interactive && (await ctx.confirm('Deploy this change set?')))) {
-      ctx.err('Not deployed. Pass --yes to deploy without being asked.\n');
-      return EXIT.pending;
-    }
-    const executed = run('aws', ['cloudformation', 'execute-change-set', '--change-set-name', arn]);
-    if (executed.status !== 0) return EXIT.problems;
-    const stackName = /stack\/([^/]+)\//.exec(arn)?.[1] ?? '';
-    const waited = run('aws', ['cloudformation', 'wait', 'stack-update-complete', '--stack-name', stackName]);
-    if (waited.status !== 0) run('aws', ['cloudformation', 'wait', 'stack-create-complete', '--stack-name', stackName]);
-    ctx.out('Deployed.\n');
-    return EXIT.ok;
   },
 };
 

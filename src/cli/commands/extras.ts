@@ -2,12 +2,12 @@ import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { buildHistory, formatHistory, HistoryVersion, renderHistoryHtml } from '../../core/history/index.js';
-import { defaultCatalog } from '../../core/kinds/index.js';
+import { formatDiagnostics } from '../../core/diagnostics.js';
 import type { AppModel } from '../../core/model.js';
 import { extractDrawioFromPng } from '../../core/parser/drawio.js';
 import { formatPatterns, getPattern, listPatterns } from '../../core/patterns/index.js';
 import { pageOrder } from '../../core/render/index.js';
-import { findDiagrams, loadConfig, planProject, ProjectError, resolveInside, toPosix } from '../../node/project.js';
+import { findDiagrams, loadCatalog, loadConfig, planProject, ProjectError, resolveInside, toPosix } from '../../node/project.js';
 import { Command, CommandContext, EXIT } from '../command.js';
 
 const patterns: Command = {
@@ -80,6 +80,7 @@ const history: Command = {
     max: { type: 'string', value: 'n', doc: `Show the most recent n versions. Default ${DEFAULT_MAX}.` },
     out: { type: 'string', value: 'file', doc: 'Write one self-contained HTML page with a timeline, instead of printing text.' },
     json: { type: 'boolean', doc: 'Print machine-readable JSON.' },
+    plugins: { type: 'boolean', doc: 'Load the plugins named in the config. Plugins run code.' },
   },
   help: 'Reads every commit that changed the diagram (following renames), oldest first, and says what changed in each:\nresources, arrows and permissions. Versions that cannot be read are left out, with a note.',
   run(ctx: CommandContext) {
@@ -121,7 +122,10 @@ const history: Command = {
     }
 
     const notes: string[] = [];
-    const catalog = defaultCatalog();
+    const { catalog, diagnostics } = loadCatalog(ctx.cwd, ctx.flags['plugins'] === true);
+    // Without a plugin its resources are in no version, so a change to them would not show.
+    if (diagnostics.length > 0) ctx.err(formatDiagnostics(diagnostics) + '\n');
+    if (diagnostics.some((d) => d.severity === 'error')) return EXIT.problems;
     const isPng = diagram.toLowerCase().endsWith('.png');
     let latestText: string | undefined;
     /** The model of the diagram as it was at a commit, or undefined (with a note) if that version cannot be read. */

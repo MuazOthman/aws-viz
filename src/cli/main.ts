@@ -23,6 +23,23 @@ export interface Io {
   answer?: (question: string) => Promise<boolean>;
 }
 
+/** Asks on a terminal. Closing the question with Ctrl+C or Ctrl+D means no. */
+export async function askYesNo(question: string, input: NodeJS.ReadableStream, output: NodeJS.WritableStream): Promise<boolean> {
+  const rl = readline.createInterface({ input, output });
+  const answer = await new Promise<string>((resolve) => {
+    rl.on('close', () => {
+      output.write('\n');
+      resolve('');
+    });
+    rl.question(`${question} [y/N] `, (text) => {
+      rl.removeAllListeners('close');
+      rl.close();
+      resolve(text);
+    });
+  });
+  return /^y(es)?$/i.test(answer.trim());
+}
+
 function overview(): string {
   const width = Math.max(...commands.map((c) => c.name.length));
   return (
@@ -98,10 +115,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
     confirm: async (question) => {
       if (io.answer) return io.answer(question);
       if (!io.isTTY) return false;
-      const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-      const answer = await new Promise<string>((resolve) => rl.question(`${question} [y/N] `, resolve));
-      rl.close();
-      return /^y(es)?$/i.test(answer.trim());
+      return askYesNo(question, process.stdin, process.stdout);
     },
   };
   try {
