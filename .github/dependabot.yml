@@ -1,0 +1,30 @@
+# Weekly updates, grouped so that there is one pull request for each kind instead of one for each package.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      packages:
+        update-types: [minor, patch]
+    ignore:
+      # Follows the oldest Node.js version in "engines", not the newest one.
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
+  - package-ecosystem: github-actions
+    directories:
+      - /
+      - /action/post-comment
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ['*']
+  - package-ecosystem: pip
+    directory: /scripts
+    schedule:
+      interval: weekly
+    groups:
+      python-tools:
+        patterns: ['*']

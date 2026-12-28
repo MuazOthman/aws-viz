@@ -1,0 +1,83 @@
+# aws-viz on pull requests, including pull requests from forks.
+#
+# A pull request from a fork is untrusted: its diagram, its config and its workflow files can hold
+# anything. So the work is split over TWO workflows. GitHub needs them in two files; this example holds
+# both, as two YAML documents. Copy each part to the file named above it, in the default branch of your
+# repository.
+#
+#   1. "aws-viz report" runs on `pull_request`. It can read the repository and nothing else: no secrets,
+#      no permission to write. It checks out the pull request, makes the report and keeps
+#      it as an artifact. Plugins, which are code, are loaded for branches of this repository and not
+#      for forks. Its result is the check you see on the pull request.
+#   2. "aws-viz comment" runs on `workflow_run`, from your default branch, when the first has finished.
+#      It may write comments. It never checks out or runs anything from the pull request: it downloads
+#      the artifact, checks it (see action/post-comment.js) and creates or updates one comment.
+#
+# The name under `workflows:` in the second file must be the `name:` of the first.
+
+# ─────────────────────────────── .github/workflows/aws-viz-report.yml ───────────────────────────────
+name: aws-viz report
+
+on:
+  pull_request:
+    # labeled and unlabeled: so that adding the allow-remove label runs the check again.
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aws-viz-report-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The base commit is needed as well as the pull request.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: MuazOthman/aws-viz@v1
+        with:
+          # The comment is written by the second workflow.
+          comment: 'false'
+          # working-directory: services/api
+          # fail-on: errors,stale,stateful-removal
+          # plugins: auto    # 'false' for never; 'true' also runs the plugins of pull requests from forks
+
+---
+# ─────────────────────────────── .github/workflows/aws-viz-comment.yml ──────────────────────────────
+name: aws-viz comment
+
+on:
+  workflow_run:
+    workflows: ['aws-viz report']
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  comment:
+    # A cancelled run has no report.
+    if: ${{ github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion != 'cancelled' }}
+    runs-on: ubuntu-latest
+    permissions:
+      # To download the artifact of the other run.
+      actions: read
+      # To write the comment.
+      pull-requests: write
+    steps:
+      # No checkout: nothing from the pull request is ever on this machine except the artifact.
+      - uses: actions/download-artifact@v8
+        with:
+          name: aws-viz-report
+          path: ${{ runner.temp }}/aws-viz-report
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+      - uses: MuazOthman/aws-viz/action/post-comment@v1
+        with:
+          artifact-dir: ${{ runner.temp }}/aws-viz-report
+          # The comment goes only to a pull request whose head is the commit the report was made for.
+          expected-head-sha: ${{ github.event.workflow_run.head_sha }}

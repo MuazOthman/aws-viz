@@ -1,0 +1,10 @@
+{
+  "name": "aws-viz",
+  "version": "0.1.0",
+  "description": "Design AWS serverless applications as draw.io diagrams: aws-viz checks the diagram, shows the plan, and generates the SAM application once you approve.",
+  "author": { "name": "Muaz Othman" },
+  "homepage": "https://github.com/MuazOthman/aws-viz",
+  "repository": "https://github.com/MuazOthman/aws-viz",
+  "license": "MIT",
+  "keywords": ["aws", "sam", "draw.io", "serverless", "diagram", "infrastructure-as-code"]
+}

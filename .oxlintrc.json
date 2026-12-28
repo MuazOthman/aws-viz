@@ -1,0 +1,233 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": [
+    "typescript",
+    "eslint"
+  ],
+  "categories": {
+    "correctness": "error"
+  },
+  "ignorePatterns": [
+    "node_modules",
+    "dist"
+  ],
+  "rules": {
+    "typescript/no-explicit-any": "error",
+    "no-unused-vars": [
+      "error",
+      {
+        "argsIgnorePattern": "^_",
+        "varsIgnorePattern": "^_"
+      }
+    ],
+    "typescript/no-require-imports": "error",
+    "typescript/ban-ts-comment": "error",
+    "typescript/no-empty-object-type": "error",
+    "typescript/no-unsafe-function-type": "error",
+    "no-control-regex": "off",
+    "no-array-constructor": "error",
+    "no-unused-expressions": "error",
+    "no-var": "error",
+    "prefer-const": "error",
+    "prefer-rest-params": "error",
+    "prefer-spread": "error",
+    "typescript/no-duplicate-enum-values": "error",
+    "typescript/no-extra-non-null-assertion": "error",
+    "typescript/no-misused-new": "error",
+    "typescript/no-namespace": "error",
+    "typescript/no-non-null-asserted-optional-chain": "error",
+    "typescript/no-this-alias": "error",
+    "typescript/no-unnecessary-type-constraint": "error",
+    "typescript/no-unsafe-declaration-merging": "error",
+    "typescript/no-wrapper-object-types": "error",
+    "typescript/prefer-as-const": "error",
+    "typescript/prefer-namespace-keyword": "error",
+    "typescript/triple-slash-reference": "error",
+    "no-restricted-globals": [
+      "error",
+      {
+        "name": "require",
+        "message": "ES modules do not have this, and TypeScript does not report it. Use import, import.meta.dirname or createRequire."
+      },
+      {
+        "name": "module",
+        "message": "ES modules do not have this, and TypeScript does not report it. Use import, import.meta.dirname or createRequire."
+      },
+      {
+        "name": "exports",
+        "message": "ES modules do not have this, and TypeScript does not report it. Use import, import.meta.dirname or createRequire."
+      },
+      {
+        "name": "__dirname",
+        "message": "ES modules do not have this, and TypeScript does not report it. Use import, import.meta.dirname or createRequire."
+      },
+      {
+        "name": "__filename",
+        "message": "ES modules do not have this, and TypeScript does not report it. Use import, import.meta.dirname or createRequire."
+      }
+    ]
+  },
+  "overrides": [
+    {
+      "files": [
+        "src/core/**/*.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "fs",
+                "message": "src/core must stay free of Node.js APIs. Put file and process access in src/node."
+              },
+              {
+                "name": "node:fs",
+                "message": "src/core must stay free of Node.js APIs. Put file and process access in src/node."
+              },
+              {
+                "name": "path",
+                "message": "src/core must stay free of Node.js APIs. Put file and process access in src/node."
+              },
+              {
+                "name": "node:path",
+                "message": "src/core must stay free of Node.js APIs. Put file and process access in src/node."
+              },
+              {
+                "name": "os",
+                "message": "src/core must stay free of Node.js APIs. Put file and process access in src/node."
+              },
+              {
+                "name": "node:os",
+                "message": "src/core must stay free of Node.js APIs. Put file and process access in src/node."
+              },
+              {
+                "name": "child_process",
+                "message": "src/core must stay free of Node.js APIs. Put file and process access in src/node."
+              },
+              {
+                "name": "node:child_process",
+                "message": "src/core must stay free of Node.js APIs. Put file and process access in src/node."
+              },
+              {
+                "name": "crypto",
+                "message": "src/core must stay free of Node.js APIs. Put file and process access in src/node."
+              },
+              {
+                "name": "node:crypto",
+                "message": "src/core must stay free of Node.js APIs. Put file and process access in src/node."
+              },
+              {
+                "name": "http",
+                "message": "src/core must stay free of Node.js APIs. Put file and process access in src/node."
+              },
+              {
+                "name": "node:http",
+                "message": "src/core must stay free of Node.js APIs. Put file and process access in src/node."
+              },
+              {
+                "name": "https",
+                "message": "src/core must stay free of Node.js APIs. Put file and process access in src/node."
+              },
+              {
+                "name": "node:https",
+                "message": "src/core must stay free of Node.js APIs. Put file and process access in src/node."
+              },
+              {
+                "name": "net",
+                "message": "src/core must stay free of Node.js APIs. Put file and process access in src/node."
+              },
+              {
+                "name": "node:net",
+                "message": "src/core must stay free of Node.js APIs. Put file and process access in src/node."
+              },
+              {
+                "name": "url",
+                "message": "src/core must stay free of Node.js APIs. Put file and process access in src/node."
+              },
+              {
+                "name": "node:url",
+                "message": "src/core must stay free of Node.js APIs. Put file and process access in src/node."
+              },
+              {
+                "name": "util",
+                "message": "src/core must stay free of Node.js APIs. Put file and process access in src/node."
+              },
+              {
+                "name": "node:util",
+                "message": "src/core must stay free of Node.js APIs. Put file and process access in src/node."
+              },
+              {
+                "name": "stream",
+                "message": "src/core must stay free of Node.js APIs. Put file and process access in src/node."
+              },
+              {
+                "name": "node:stream",
+                "message": "src/core must stay free of Node.js APIs. Put file and process access in src/node."
+              },
+              {
+                "name": "zlib",
+                "message": "src/core must stay free of Node.js APIs. Put file and process access in src/node."
+              },
+              {
+                "name": "node:zlib",
+                "message": "src/core must stay free of Node.js APIs. Put file and process access in src/node."
+              },
+              {
+                "name": "readline",
+                "message": "src/core must stay free of Node.js APIs. Put file and process access in src/node."
+              },
+              {
+                "name": "node:readline",
+                "message": "src/core must stay free of Node.js APIs. Put file and process access in src/node."
+              }
+            ],
+            "patterns": [
+              {
+                "group": [
+                  "**/node/*",
+                  "**/cli/*"
+                ],
+                "message": "src/core must not depend on src/node or src/cli."
+              }
+            ]
+          }
+        ],
+        "no-restricted-globals": [
+          "error",
+          "process",
+          "Buffer",
+          {
+            "name": "require",
+            "message": "ES modules do not have this, and TypeScript does not report it. Use import, import.meta.dirname or createRequire."
+          },
+          {
+            "name": "module",
+            "message": "ES modules do not have this, and TypeScript does not report it. Use import, import.meta.dirname or createRequire."
+          },
+          {
+            "name": "exports",
+            "message": "ES modules do not have this, and TypeScript does not report it. Use import, import.meta.dirname or createRequire."
+          },
+          {
+            "name": "__dirname",
+            "message": "ES modules do not have this, and TypeScript does not report it. Use import, import.meta.dirname or createRequire."
+          },
+          {
+            "name": "__filename",
+            "message": "ES modules do not have this, and TypeScript does not report it. Use import, import.meta.dirname or createRequire."
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "src/**/*.spec.ts",
+        "src/__tests__/**"
+      ],
+      "rules": {
+        "typescript/no-explicit-any": "off"
+      }
+    }
+  ]
+}

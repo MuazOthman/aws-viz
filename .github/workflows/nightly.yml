@@ -1,0 +1,33 @@
+# Longer random tests, and the generated-output checks against the newest cfn-lint and AWS schemas.
+name: Nightly
+
+on:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  nightly:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.15'
+      - run: pip install --upgrade cfn-lint aws-sam-translator
+      - run: cfn-lint --update-specs
+      - run: pnpm install --frozen-lockfile
+      - name: Random tests, many more cases
+        run: pnpm test src/__tests__/properties
+        env:
+          FC_RUNS: 2000
+      - run: pnpm build
+      - run: pnpm check:output --strict

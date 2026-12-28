@@ -1,0 +1,3 @@
+# Packages that may run a script when they are installed. pnpm refuses all others.
+allowBuilds:
+  esbuild: true

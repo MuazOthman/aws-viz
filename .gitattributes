@@ -1,0 +1,6 @@
+# Text files are checked out with LF on every platform. Generated files are compared byte for byte
+# with what the code produces, and diagrams, templates and lock files must not change with the machine.
+* text=auto eol=lf
+*.png binary
+*.ico binary
+*.vsix binary

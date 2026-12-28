@@ -1,0 +1,40 @@
+# aws-viz on pull requests: the SIMPLE variant, for repositories that do NOT accept pull requests
+# from forks.
+#
+# One workflow makes the report and writes the comment, so its token may write to pull requests. That is
+# only safe when everyone who can open a pull request is trusted to write to the repository anyway.
+# The job below skips pull requests from forks. If you accept those, use aws-viz-pr.yml instead.
+#
+# Copy to .github/workflows/aws-viz.yml.
+name: aws-viz
+
+on:
+  pull_request:
+    # labeled and unlabeled: so that adding the allow-remove label runs the check again.
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions: {}
+
+concurrency:
+  group: aws-viz-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  report:
+    # Pull requests from forks are skipped: see aws-viz-pr.yml for those.
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The base commit is needed as well as the pull request.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: MuazOthman/aws-viz@v1
+        # with:
+        #   working-directory: services/api
+        #   fail-on: errors,stale,stateful-removal
+        #   plugins: 'false'    # plugins named in aws-viz.config.json are loaded unless you say this
