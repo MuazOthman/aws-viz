@@ -294,7 +294,7 @@ Other `key=value` pairs are the event pattern: `source=orders; detail-type=Order
 | Option | Value | Default | Meaning |
 |---|---|---|---|
 | `batch` | number |  | Records in each delivery. |
-| `window` | time (`90`, `5m`, `14d`) |  | Longest wait to fill a batch. |
+| `window` | time (`90`, `5m`, `14d`) |  | Longest wait to fill a batch. For a batch over 10 from a queue that is not FIFO, one second is the default. |
 | `start` | `LATEST`, `TRIM_HORIZON` | `LATEST` | Where to start reading. |
 
 ### Kinesis data stream → Lambda function
@@ -484,7 +484,7 @@ Verbs: `consume` (Receive messages.)
 |---|---|---|---|
 | `schema` | text |  | Path of a JSON Schema file for the events this carries, relative to the project. aws-viz generates a type and a check from it for every function that sends or receives them. |
 | `batch` | number |  | Records in each delivery. |
-| `window` | time (`90`, `5m`, `14d`) |  | Longest wait to fill a batch. |
+| `window` | time (`90`, `5m`, `14d`) |  | Longest wait to fill a batch. For a batch over 10 from a queue that is not FIFO, one second is the default. |
 
 ### SQS queue → Lambda function
 

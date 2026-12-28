@@ -3,7 +3,7 @@ import { deepEqual } from '../../util.js';
 import { ConnectionRule, defineConnection, defineKind, EmitContext, ModelContext, Plugin } from '../registry.js';
 import { BUCKET, BUS, FUNCTION, QUEUE, SCHEDULE, TOPIC, eventPattern, grant, namedQueue, tagsOf, words } from './helpers.js';
 import { KINESIS_READ } from './kinesis.js';
-import { PIPE, STREAM, WORKFLOW, Statement, busRuleArn, busRuleId, checkS3DetailTypes, emitServiceRole, externalOf, grantsOf, isFifo, pairId, problem, pushPolicyStatement, s3DeliveryStatement, s3DetailTypes, servicePrincipalStatement, statementOf } from './common.js';
+import { PIPE, STREAM, WORKFLOW, Statement, busRuleArn, busRuleId, checkS3DetailTypes, emitServiceRole, externalOf, grantsOf, isFifo, pairId, problem, pushPolicyStatement, s3DeliveryStatement, s3EventMatch, servicePrincipalStatement, statementOf } from './common.js';
 
 // ============================================================================================
 // EventBridge rules to more targets, S3 notifications to queues and topics, Scheduler and Pipes (E-17)
@@ -78,7 +78,7 @@ function busRule(to: string): ConnectionRule {
           emitServiceRole(ctx, b.id, `${rule}Role`, 'events.amazonaws.com', c.grants.map((g) => statementOf(g, ctx)));
           t['RoleArn'] = { 'Fn::GetAtt': [`${rule}Role`, 'Arn'] };
         } else allowDelivery(ctx, target, 'events.amazonaws.com', ctx.sub(busRuleArn(ctx, c)));
-        if (target.kind === QUEUE && target.settings['fifo'] === true) t['SqsParameters'] = { MessageGroupId: groupOf(c, b.logicalId) };
+        if (target.kind === QUEUE && isFifo(target)) t['SqsParameters'] = { MessageGroupId: groupOf(c, b.logicalId) };
         if (typeof c.options['retries'] === 'number') t['RetryPolicy'] = { MaximumRetryAttempts: c.options['retries'] };
         const dlq = typeof c.options['dlq'] === 'string' ? ctx.byName(c.options['dlq'], QUEUE) : undefined;
         if (dlq) t['DeadLetterConfig'] = { Arn: ctx.arn(dlq) };
@@ -185,8 +185,8 @@ const bucketToBus = defineConnection({
       ctx.t.merge(['Resources', b.logicalId, 'Properties', 'NotificationConfiguration', 'EventBridgeConfiguration'], { EventBridgeEnabled: true });
       if (isDefaultBus(bus) || c.grants.length === 0) return;
       const rule = busRuleId(ctx, c);
-      const types = [...new Set(s3Events(c).flatMap(s3DetailTypes))];
-      const detail: Record<string, unknown> = { bucket: { name: [ctx.ref(b)] } };
+      const { types, narrowed } = s3EventMatch(s3Events(c));
+      const detail: Record<string, unknown> = { bucket: { name: [ctx.ref(b)] }, ...narrowed };
       const prefix = c.options['prefix'] as string | undefined;
       const suffix = c.options['suffix'] as string | undefined;
       if (prefix && suffix) detail['object'] = { key: [{ wildcard: `${prefix}*${suffix}` }] };
@@ -242,7 +242,7 @@ function scheduleRule(to: string): ConnectionRule {
         emitServiceRole(ctx, s.id, role, 'scheduler.amazonaws.com', c.grants.map((g) => statementOf(g, ctx)), { sourceAccount: true });
         const t: Record<string, unknown> = { Arn: ctx.arn(target), RoleArn: { 'Fn::GetAtt': [role, 'Arn'] } };
         if (typeof c.options['input'] === 'string') t['Input'] = inputText(c.options['input']);
-        if (target.kind === QUEUE && target.settings['fifo'] === true) t['SqsParameters'] = { MessageGroupId: groupOf(c, s.logicalId) };
+        if (target.kind === QUEUE && isFifo(target)) t['SqsParameters'] = { MessageGroupId: groupOf(c, s.logicalId) };
         const props: Record<string, unknown> = { FlexibleTimeWindow: { Mode: 'OFF' }, State: 'ENABLED', Target: t };
         if (typeof s.settings['expression'] === 'string') props['ScheduleExpression'] = s.settings['expression'];
         else {
@@ -310,7 +310,7 @@ const pipe = defineKind({
       if (target.kind === WORKFLOW) props['TargetParameters'] = { StepFunctionStateMachineParameters: { InvocationType: 'FIRE_AND_FORGET' } };
       else if (target.kind === FUNCTION) props['TargetParameters'] = { LambdaFunctionParameters: { InvocationType: 'REQUEST_RESPONSE' } };
       else if (target.kind === BUS) props['TargetParameters'] = { EventBridgeEventBusParameters: { Source: String(to.options['source'] ?? r.logicalId), DetailType: String(to.options['detailType'] ?? `${r.logicalId}Event`) } };
-      else if (target.kind === QUEUE && target.settings['fifo'] === true) props['TargetParameters'] = { SqsQueueParameters: { MessageGroupId: groupOf(to, r.logicalId) } };
+      else if (target.kind === QUEUE && isFifo(target)) props['TargetParameters'] = { SqsQueueParameters: { MessageGroupId: groupOf(to, r.logicalId) } };
       if (typeof r.settings['description'] === 'string') props['Description'] = r.settings['description'];
       const tags = tagsOf(r);
       if (tags) props['Tags'] = Object.fromEntries(tags.map((t) => [t.Key, t.Value]));
@@ -323,7 +323,7 @@ const pipe = defineKind({
 
 const BATCHING = {
   batch: { type: 'number' as const, integer: true, min: 1, max: 10000, doc: 'Records in each delivery.' },
-  window: { type: 'duration' as const, min: 0, max: 300, doc: 'Longest wait to fill a batch.' },
+  window: { type: 'duration' as const, min: 0, max: 300, doc: 'Longest wait to fill a batch. For a batch over 10 from a queue that is not FIFO, one second is the default.' },
 };
 
 function pipeTarget(to: string, options: ConnectionRule['options'] = {}): ConnectionRule {
@@ -351,7 +351,12 @@ const rules: ConnectionRule[] = [
   defineConnection({
     from: QUEUE, to: PIPE, intent: 'consume', options: { ...BATCHING }, since: '0.2',
     defaultDoc: 'Every message', creates: 'Source of the pipe; its role may receive from that queue only',
-    resolve: (c, ctx) => grant(c, ctx.resource(c.to), ctx.resource(c.from), ['sqs:ReceiveMessage', 'sqs:DeleteMessage', 'sqs:GetQueueAttributes'], [ctx.arnSub(ctx.resource(c.from))]),
+    resolve(c, ctx) {
+      const q = ctx.resource(c.from);
+      // SQS hands over at most 10 messages at a time, so a larger batch only fills while the pipe waits.
+      if (Number(c.options['batch']) > 10 && c.options['window'] === undefined && !isFifo(q)) c.options['window'] = 1;
+      grant(c, ctx.resource(c.to), q, ['sqs:ReceiveMessage', 'sqs:DeleteMessage', 'sqs:GetQueueAttributes'], [ctx.arnSub(q)]);
+    },
   }),
   defineConnection({
     from: STREAM, to: PIPE, intent: 'stream', since: '0.2',

@@ -2,7 +2,7 @@ import { Connection, Resource } from '../../model.js';
 import { routeOf } from '../../labels.js';
 import { ConnectionRule, defineConnection, defineKind, EmitContext, ModelContext, Plugin } from '../registry.js';
 import { BUS, ENDPOINT, FUNCTION, QUEUE, TABLE, TOPIC, fromTemplate, grant, setEnv, tagsOf } from './helpers.js';
-import { MODEL, WORKFLOW, emitServiceRole, externalOf, grantsOf, problem, statementOf } from './common.js';
+import { MODEL, WORKFLOW, emitServiceRole, externalOf, grantsOf, isFifo, problem, statementOf } from './common.js';
 
 // ============================================================================================
 // Step Functions (E-11)
@@ -98,12 +98,12 @@ function taskState(w: Resource, c: Connection, ctx: EmitContext): { name: string
     }
     case QUEUE: {
       const parameters: Record<string, unknown> = { QueueUrl: value, 'MessageBody.$': '$' };
-      if (target.settings['fifo'] === true) parameters['MessageGroupId'] = w.logicalId;
+      if (isFifo(target)) parameters['MessageGroupId'] = w.logicalId;
       return { name: `SendTo${target.logicalId}`, state: { Type: 'Task', Resource: integration('sqs:sendMessage'), Parameters: parameters, ResultPath: null } };
     }
     case TOPIC: {
       const parameters: Record<string, unknown> = { TopicArn: value, 'Message.$': '$' };
-      if (target.settings['fifo'] === true) parameters['MessageGroupId'] = w.logicalId;
+      if (isFifo(target)) parameters['MessageGroupId'] = w.logicalId;
       return { name: `PublishTo${target.logicalId}`, state: { Type: 'Task', Resource: integration('sns:publish'), Parameters: parameters, ResultPath: null } };
     }
     case BUS:

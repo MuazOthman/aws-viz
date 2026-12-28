@@ -1,4 +1,4 @@
-import { DEFAULT_RUNTIME } from '../../config.js';
+import { Config, DEFAULT_RUNTIME } from '../../config.js';
 import type { LanguageDefinition } from '../../languages/types.js';
 import { AppModel, Connection, Grant, Resource } from '../../model.js';
 import { resourceByName } from '../../names.js';
@@ -63,14 +63,31 @@ export function grant(c: Connection, principal: Resource, target: Resource, acti
 /** `Resource.id` of every queue that another queue or an arrow names as its dead-letter queue, found as the template finds them. */
 export function deadLetterQueues(model: AppModel): Set<string> {
   const out = new Set<string>();
+  const queues = model.resources.filter((r) => r.kind === QUEUE);
   const note = (name: unknown, by?: Resource) => {
     if (typeof name !== 'string' || name === '') return;
-    const target = resourceByName(model.resources, name);
-    if (target?.kind === QUEUE && target !== by) out.add(target.id);
+    const target = resourceByName(queues, name);
+    if (target && target !== by) out.add(target.id);
   };
   for (const r of model.resources) note(r.settings['dlq'], r);
   for (const c of model.connections) note(c.options['dlq']);
   return out;
+}
+
+/**
+ * The Lambda Insights layer for a function. The layers for x86_64 and arm64 are different ones, each with version
+ * numbers of its own. Undefined when Insights is off, or when the version for arm64 is not in the config.
+ */
+export function insightsLayer(fn: Resource, config: Config): string | undefined {
+  if (config.lambdaInsightsLayerVersion === false) return undefined;
+  const arm = fn.settings['architecture'] === 'arm64';
+  const version = arm ? config.lambdaInsightsArm64LayerVersion : config.lambdaInsightsLayerVersion;
+  return version === undefined ? undefined : `arn:\${AWS::Partition}:lambda:\${AWS::Region}:580247275435:layer:LambdaInsightsExtension${arm ? '-Arm64' : ''}:${version}`;
+}
+
+/** True when functions need different Insights layers. SAM adds the layers of Globals to those of a function, so then none can be there. */
+export function insightsLayersDiffer(model: AppModel, config: Config): boolean {
+  return new Set(model.resources.filter((r) => r.kind === FUNCTION).map((r) => insightsLayer(r, config))).size > 1;
 }
 
 export function setEnv(ctx: EmitContext, fn: Resource, name: string, value: unknown): void {

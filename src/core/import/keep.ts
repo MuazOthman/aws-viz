@@ -40,7 +40,7 @@ const EXPRESSED: Record<string, string[]> = {
   EventBridgeRule: ['EventBusName', 'Pattern', 'State', 'RetryPolicy', 'DeadLetterConfig', 'Name', 'Description'],
   CloudWatchEvent: ['EventBusName', 'Pattern', 'State', 'Enabled'],
   Schedule: ['Schedule', 'Enabled', 'State', 'Name', 'Description'],
-  ScheduleV2: ['ScheduleExpression', 'ScheduleExpressionTimezone', 'State', 'Name', 'Description'],
+  ScheduleV2: ['ScheduleExpression', 'ScheduleExpressionTimezone', 'State', 'Name', 'OmitName', 'Description'],
   HttpApi: ['Path', 'Method', 'ApiId'],
   'AWS::Lambda::EventSourceMapping': ['FunctionName', 'EventSourceArn', 'Tags', ...POLLING, ...STREAM],
   'AWS::SNS::Subscription': ['TopicArn', 'Protocol', 'Endpoint', 'FilterPolicy', 'FilterPolicyScope', 'RawMessageDelivery'],

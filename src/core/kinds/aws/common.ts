@@ -191,10 +191,56 @@ export function s3DetailTypes(event: string): string[] {
   return action === '*' ? [...new Set(Object.keys(S3_DETAIL_TYPES).filter((k) => k.startsWith(`${group}:`)).flatMap((k) => S3_DETAIL_TYPES[k]))] : [];
 }
 
+/** `detail.reason` of 'Object Created', by the last part of the S3 event. */
+const CREATED_REASONS: Record<string, string> = { Put: 'PutObject', Post: 'POST Object', Copy: 'CopyObject', CompleteMultipartUpload: 'CompleteMultipartUpload' };
+/** `detail.reason` of 'Object Deleted', by the group of the S3 event. */
+const DELETED_REASONS: Record<string, string> = { ObjectRemoved: 'DeleteObject', LifecycleExpiration: 'Lifecycle Expiration' };
+/** `detail.deletion-type` of 'Object Deleted', by the last part of the S3 event. */
+const DELETION_TYPES: Record<string, string> = { Delete: 'Permanently Deleted', DeleteMarkerCreated: 'Delete Marker Created' };
+
+/**
+ * What an EventBridge rule matches for S3 events. EventBridge has one detail type for every way to create an object,
+ * and one for every way to delete it; `narrowed` holds the fields of the detail that tell them apart.
+ * `exact` is false when the events can't be told apart from others in one pattern, which then matches more.
+ */
+export function s3EventMatch(events: string[]): { types: string[]; narrowed: Record<string, string[]>; exact: boolean } {
+  const types = [...new Set(events.flatMap(s3DetailTypes))];
+  const all = { types, narrowed: {}, exact: true };
+  const created = new Set<string>();
+  const deleted = new Map<string, Set<string>>();
+  for (const event of events) {
+    const [group, action = '*'] = event.replace(/^s3:/, '').split(':');
+    const chosen = (values: Record<string, string>) => (Object.hasOwn(values, action) ? [values[action]] : Object.values(values));
+    if (group === 'ObjectCreated') for (const reason of chosen(CREATED_REASONS)) created.add(reason);
+    if (Object.hasOwn(DELETED_REASONS, group)) {
+      const kinds = deleted.get(DELETED_REASONS[group]) ?? new Set<string>();
+      for (const kind of chosen(DELETION_TYPES)) kinds.add(kind);
+      deleted.set(DELETED_REASONS[group], kinds);
+    }
+  }
+  const everyCreated = created.size === 0 || created.size === Object.keys(CREATED_REASONS).length;
+  const everyReason = deleted.size === 0 || deleted.size === Object.keys(DELETED_REASONS).length;
+  const kinds = [...new Set([...deleted.values()].flatMap((x) => [...x]))];
+  const everyKind = [...deleted.values()].every((x) => x.size === Object.keys(DELETION_TYPES).length);
+  if (everyCreated && everyReason && everyKind) return all;
+  // Other detail types have other reasons, or none, so a condition on the reason would leave them out.
+  if (types.some((t) => t !== 'Object Created' && t !== 'Object Deleted')) return { ...all, exact: false };
+  const narrowed: Record<string, string[]> = {};
+  if (!everyCreated || !everyReason) narrowed['reason'] = [...created, ...deleted.keys()];
+  if (everyKind) return { types, narrowed, exact: true };
+  // Only deletions have a deletion type, and one pattern can't ask for another type with each reason.
+  const single = created.size === 0 && kinds.length === 1;
+  if (single) narrowed['deletion-type'] = kinds;
+  return { types, narrowed, exact: single };
+}
+
 /** Reports the events of an arrow from a bucket that S3 does not send to EventBridge. */
 export function checkS3DetailTypes(ctx: ModelContext, c: Connection, events: string[]): void {
   for (const e of events.filter((x) => s3DetailTypes(x).length === 0)) {
     ctx.diag('AVZ302', `The event ${e} on the arrow '${ctx.resource(c.from).label}' → '${ctx.resource(c.to).label}' does not reach EventBridge, which carries the events of this arrow.`, [c], 'Use an event that S3 sends to EventBridge, such as s3:ObjectCreated:*, or a separate function for this event.');
+  }
+  if (!s3EventMatch(events).exact) {
+    ctx.diag('AVZ303', `The events on the arrow '${ctx.resource(c.from).label}' → '${ctx.resource(c.to).label}' can't be told apart from similar ones in one EventBridge rule, so more events arrive than the label asks for.`, [c], "Draw a separate arrow for each group of events, or check 'detail.reason' and 'detail.deletion-type' of the event in your code.");
   }
 }
 

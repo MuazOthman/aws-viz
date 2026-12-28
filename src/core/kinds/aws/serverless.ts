@@ -3,12 +3,12 @@ import { cleanString } from '../../names.js';
 import { parseHttpRoute, routeOf } from '../../labels.js';
 import { clone, isPlainObject, shortHash } from '../../util.js';
 import { NODE_RUNTIME } from '../../emit/versions.js';
-import { FIREHOSE, USERPOOL, WORKFLOW, busRuleArn, checkS3DetailTypes, distinctNames, externalOf, isFifo, plainText, problem, s3DeliveryStatement, s3DetailTypes, subText } from './common.js';
+import { FIREHOSE, USERPOOL, WORKFLOW, busRuleArn, checkS3DetailTypes, distinctNames, externalOf, isFifo, plainText, problem, s3DeliveryStatement, s3EventMatch, subText } from './common.js';
 import { recordedValue } from '../../lock.js';
 import { Catalog, ConnectionRule, defineConnection, defineKind, EmitContext, KindDefinition, ModelContext, Plugin } from '../registry.js';
 import {
   BUCKET, BUS, CLIENT, ENDPOINT, FUNCTION, QUEUE, SCHEDULE, TABLE, TOPIC,
-  deadLetterQueues, DEFAULT_MEMORY, eventKey, eventPattern, fromTemplate, grant, languageOf, namedQueue, runtimeOf, setEnv, setEvent, tagsOf, timeoutOf, words,
+  deadLetterQueues, DEFAULT_MEMORY, eventKey, eventPattern, fromTemplate, grant, insightsLayer, insightsLayersDiffer, languageOf, namedQueue, runtimeOf, setEnv, setEvent, tagsOf, timeoutOf, words,
 } from './helpers.js';
 
 /** The date runtime retirement is judged against. Fixed per release so the same input gives the same output. */
@@ -126,6 +126,9 @@ const lambdaFunction = defineKind({
       problem(ctx, 'AVZ352', `Function '${r.label}' is marked external, but aws-viz can only create functions.`, [r], 'Remove the property external. To call a function that already exists, add the permission and the variable to the calling function in the template; aws-viz keeps them.');
     }
     checkVariables(r, ctx);
+    if (ctx.config.lambdaInsightsLayerVersion !== false && insightsLayer(r, ctx.config) === undefined) {
+      ctx.diag('AVZ233', `'${r.label}' runs on arm64, and the version of the Lambda Insights layer for arm64 is not in aws-viz.config.json, so the function gets no Insights layer.`, [r], 'Set lambdaInsightsArm64LayerVersion. The layer for arm64 has version numbers of its own; the CloudWatch documentation lists them.');
+    }
     const runtime = runtimeOf(r, ctx);
     const state = runtimeState(runtime, ctx.catalog);
     if (!state) return;
@@ -153,6 +156,10 @@ const lambdaFunction = defineKind({
       // Unlike memory and timeout, a default from the config has no place in Globals, so it is written here.
       if ('concurrency' in s) props['ReservedConcurrentExecutions'] = s['concurrency'];
       if (own('architecture')) props['Architectures'] = [s['architecture']];
+      if (insightsLayersDiffer(ctx.model, ctx.config)) {
+        const layer = insightsLayer(r, ctx.config);
+        if (layer !== undefined) props['Layers'] = [ctx.sub(layer)];
+      }
       if (typeof s['description'] === 'string') props['Description'] = s['description'];
       if (isPlainObject(s['tags'])) props['Tags'] = Object.fromEntries(Object.entries(s['tags']).map(([k, v]) => [k, String(v)]));
       if (isPlainObject(s['env']) && (src['env'] !== 'config' || varies('env'))) {
@@ -982,8 +989,8 @@ const rules: ConnectionRule[] = [
         const prefix = c.options['prefix'] as string | undefined;
         const suffix = c.options['suffix'] as string | undefined;
         if (c.options['via'] === 'eventbridge') {
-          const types = [...new Set(events.flatMap(s3DetailTypes))];
-          const detail: Record<string, unknown> = { bucket: { name: [ctx.ref(b)] } };
+          const { types, narrowed } = s3EventMatch(events);
+          const detail: Record<string, unknown> = { bucket: { name: [ctx.ref(b)] }, ...narrowed };
           if (prefix && suffix) detail['object'] = { key: [{ wildcard: `${prefix}*${suffix}` }] };
           else if (prefix) detail['object'] = { key: [{ prefix }] };
           else if (suffix) detail['object'] = { key: [{ suffix }] };
@@ -1087,6 +1094,11 @@ const rules: ConnectionRule[] = [
     verbs: { subscribe: { intent: 'subscribe', doc: 'Receive messages.' } },
     options: { raw: { type: 'boolean', doc: 'Deliver the message body without the SNS envelope.' } },
     defaultDoc: 'All messages', creates: 'Subscription and queue policy',
+    resolve(c, ctx) {
+      const q = ctx.resource(c.to);
+      if (externalOf(q) === undefined) return;
+      problem(ctx, 'AVZ353', `'${q.label}' already exists (external=), so aws-viz can't add the policy that lets sns.amazonaws.com deliver to it.`, [c], `Add a statement to its policy that allows sqs:SendMessage for the service sns.amazonaws.com, with the ARN of the topic '${ctx.resource(c.from).label}' as aws:SourceArn.`);
+    },
     emit: {
       sam(c, ctx) {
         if (!isPrimary(c, ctx)) return;
@@ -1139,7 +1151,8 @@ const rules: ConnectionRule[] = [
           setEvent(ctx, fn, key, { Type: 'Schedule', Properties: { Schedule: { Ref: `${s.logicalId}Expression` } } });
         } else if (usesScheduler(s)) {
           const timezone = s.settings['timezone'];
-          setEvent(ctx, fn, key, { Type: 'ScheduleV2', Properties: { ScheduleExpression: expression, ...(typeof timezone === 'string' ? { ScheduleExpressionTimezone: timezone } : {}) } });
+          setEvent(ctx, fn, key, { Type: 'ScheduleV2', // SAM would name the schedule after the function and the event only, the same in every environment.
+            Properties: { ScheduleExpression: expression, OmitName: true, ...(typeof timezone === 'string' ? { ScheduleExpressionTimezone: timezone } : {}) } });
         } else {
           setEvent(ctx, fn, key, { Type: 'Schedule', Properties: { Schedule: expression } });
         }

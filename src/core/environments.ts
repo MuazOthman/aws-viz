@@ -9,7 +9,12 @@ export function configFor(config: Config, environment: string | undefined): Conf
   const env = environment ? config.environments[environment] : undefined;
   if (!env) return config;
   const defaults: Record<string, Record<string, unknown>> = { ...config.defaults };
-  for (const [kind, values] of Object.entries(env.defaults ?? {})) defaults[kind] = { ...(defaults[kind] ?? {}), ...values };
+  for (const [kind, values] of Object.entries(env.defaults ?? {})) {
+    const merged: Record<string, unknown> = { ...(defaults[kind] ?? {}) };
+    // One key of a map, such as one variable, leaves the others as they are.
+    for (const [k, v] of Object.entries(values)) merged[k] = isPlainObject(v) && isPlainObject(merged[k]) ? { ...merged[k], ...v } : v;
+    defaults[kind] = merged;
+  }
   return { ...config, defaults };
 }
 

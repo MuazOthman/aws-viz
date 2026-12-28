@@ -30,6 +30,8 @@ export const CODES: Record<string, { severity: Severity; meaning: string }> = {
   AVZ230: { severity: 'error', meaning: 'A diagram of this project was left out of the run, so what it added would be removed' },
   AVZ231: { severity: 'warning', meaning: 'An existing event bus is used by the name on its shape' },
   AVZ232: { severity: 'warning', meaning: 'A function keeps the code location of an older project, which does not fit its language' },
+  AVZ233: { severity: 'warning', meaning: 'A function on arm64 gets no Lambda Insights layer, because its version is not in the config' },
+  AVZ234: { severity: 'warning', meaning: 'Settings for an environment name a resource that is not in the diagram' },
   AVZ301: { severity: 'error', meaning: "These two kinds can't be connected in this direction" },
   AVZ302: { severity: 'error', meaning: 'Label could not be understood' },
   AVZ303: { severity: 'info', meaning: 'Bucket events go through EventBridge to avoid a cycle' },

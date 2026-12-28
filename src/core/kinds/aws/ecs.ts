@@ -592,7 +592,9 @@ const rules: ConnectionRule[] = [
         const svc = ctx.resource(c.to);
         const net = vpcOf(svc, ctx);
         if (!net || !deployable(svc, ctx)) return;
-        const queueName = externalOf(q) !== undefined ? ctx.refSub(q) : { 'Fn::GetAtt': [q.logicalId, 'QueueName'] };
+        // The metric is kept under the name of the queue, and external= can also be its ARN or URL.
+        const external = externalOf(q);
+        const queueName = external !== undefined ? external.slice(Math.max(external.lastIndexOf('/'), external.lastIndexOf(':')) + 1) : { 'Fn::GetAtt': [q.logicalId, 'QueueName'] };
         ctx.t.resource(svc.id, `${pairId(ctx, c)}ScalingPolicy`, {
           Type: 'AWS::ApplicationAutoScaling::ScalingPolicy',
           Properties: {

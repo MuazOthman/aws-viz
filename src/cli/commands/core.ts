@@ -382,14 +382,39 @@ const rename: Command = {
         return EXIT.problems;
       }
     }
-    for (const [file, text] of Object.entries(preview.diagramText)) writeDiagram(resolveInside(ctx.cwd, file), text);
-    move?.run();
-    const after = planWith({ allowRemove: [target.logicalId] });
-    if (after.blocked) {
-      ctx.err(formatDiagnostics(after.changeSet.diagnostics.filter((d) => d.severity === 'error')) + '\n');
-      return exitCodeFor(after);
+    // Each step says how to take it back, so that a rename that fails half way leaves the project as it was.
+    const undo: Array<() => void> = [];
+    const takeBack = () => {
+      const failed = undo.reverse().filter((step) => {
+        try {
+          step();
+          return false;
+        } catch {
+          return true; // Go on with the rest.
+        }
+      });
+      if (failed.length > 0) ctx.err("Part of the rename could not be taken back. Check the diagram and the function's folder, for example with 'git status'.\n");
+    };
+    let after: ReturnType<typeof planWith>;
+    try {
+      for (const [file, text] of Object.entries(preview.diagramText)) {
+        const full = resolveInside(ctx.cwd, file);
+        const old = fs.readFileSync(full);
+        undo.push(() => fs.writeFileSync(full, old));
+        writeDiagram(full, text);
+      }
+      move?.run(undo);
+      after = planWith({ allowRemove: [target.logicalId] });
+      if (after.blocked) {
+        takeBack();
+        ctx.err(formatDiagnostics(after.changeSet.diagnostics.filter((d) => d.severity === 'error')) + '\n');
+        return exitCodeFor(after);
+      }
+      applyPlan(ctx.cwd, after);
+    } catch (e) {
+      takeBack();
+      throw e;
     }
-    applyPlan(ctx.cwd, after);
     ctx.out(`Renamed. Wrote ${after.changeSet.files.length} files.\n`);
     const pictures = Object.keys(preview.diagramText).filter((f) => /\.(svg|png)$/i.test(f));
     if (pictures.length > 0) ctx.out(`The picture in ${pictures.join(' and ')} still shows the old name until you save it in draw.io.\n`);
@@ -397,8 +422,8 @@ const rename: Command = {
   },
 };
 
-/** Moves a function's handler folder and sample event to a new name, and updates what refers to them. */
-function handlerMove(cwd: string, handlers: string, oldId: string, newId: string): { inTheWay: string[]; run(): void } {
+/** Moves a function's handler folder and sample event to a new name, and updates what refers to them. `run` adds how to take each step back. */
+function handlerMove(cwd: string, handlers: string, oldId: string, newId: string): { inTheWay: string[]; run(undo: Array<() => void>): void } {
   const [oldDir, newDir] = [oldId, newId].map((id) => path.join(cwd, handlers, id));
   const [oldEvent, newEvent] = [oldId, newId].map((id) => path.join(cwd, 'events', `${id}.json`));
   // Where upper and lower case are the same, a name that differs only in case is the file itself.
@@ -408,28 +433,35 @@ function handlerMove(cwd: string, handlers: string, oldId: string, newId: string
   if (fs.existsSync(oldDir)) {
     for (const name of fs.readdirSync(oldDir)) if (renamed(name) !== name && taken(path.join(oldDir, renamed(name)), path.join(oldDir, name))) inTheWay.push(path.join(oldDir, renamed(name)));
   }
-  const update = (dir: string) => {
+  const moveFile = (from: string, to: string, undo: Array<() => void>) => {
+    fs.renameSync(from, to);
+    undo.push(() => fs.renameSync(to, from));
+  };
+  const update = (dir: string, undo: Array<() => void>) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
-      if (entry.isDirectory() && entry.name !== 'node_modules') update(full);
+      if (entry.isDirectory() && entry.name !== 'node_modules') update(full, undo);
       if (!entry.isFile() || !/\.([cm]?[jt]sx?|py|json)$/.test(entry.name)) continue;
       const text = fs.readFileSync(full, 'utf-8');
       const updated = text
         .replace(new RegExp(`((?:\\bgenerated|["'\`]\\.)/)${oldId}(?=(?:\\.[cm]?[jt]s)?["'\`])`, 'g'), `$1${newId}`)
         // The Python starter test builds the path of the event from its parts.
         .replace(new RegExp(`(\\bevents/|["'])${oldId}\\.json(?!\\w)`, 'g'), `$1${newId}.json`);
-      if (updated !== text) fs.writeFileSync(full, updated);
+      if (updated === text) continue;
+      const old = fs.readFileSync(full);
+      undo.push(() => fs.writeFileSync(full, old));
+      fs.writeFileSync(full, updated);
     }
   };
   return {
     inTheWay: inTheWay.map((f) => toPosix(path.relative(cwd, f))),
-    run() {
+    run(undo) {
       if (fs.existsSync(oldDir)) {
-        fs.renameSync(oldDir, newDir);
-        for (const name of fs.readdirSync(newDir)) if (renamed(name) !== name) fs.renameSync(path.join(newDir, name), path.join(newDir, renamed(name)));
-        update(newDir);
+        moveFile(oldDir, newDir, undo);
+        for (const name of fs.readdirSync(newDir)) if (renamed(name) !== name) moveFile(path.join(newDir, name), path.join(newDir, renamed(name)), undo);
+        update(newDir, undo);
       }
-      if (fs.existsSync(oldEvent)) fs.renameSync(oldEvent, newEvent);
+      if (fs.existsSync(oldEvent)) moveFile(oldEvent, newEvent, undo);
     },
   };
 }

@@ -78,7 +78,12 @@
         "integer",
         "boolean"
       ],
-      "description": "Version of the Lambda Insights layer to add to every function, or false for none."
+      "description": "Version of the Lambda Insights layer to add to every function, or false for none. Functions on arm64 use lambdaInsightsArm64LayerVersion."
+    },
+    "lambdaInsightsArm64LayerVersion": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Version of the Lambda Insights layer for functions on arm64, which has version numbers of its own. Used when lambdaInsightsLayerVersion is set."
     },
     "alarms": {
       "type": "boolean",

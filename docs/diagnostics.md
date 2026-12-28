@@ -50,6 +50,8 @@ A rule can also be set to `error`, `warning` or `info` in the config.
 | [AVZ230](diagnostics/AVZ230.md) | Error | A diagram of this project was left out of the run, so what it added would be removed |
 | [AVZ231](diagnostics/AVZ231.md) | Warning | An existing event bus is used by the name on its shape |
 | [AVZ232](diagnostics/AVZ232.md) | Warning | A function keeps the code location of an older project, which does not fit its language |
+| [AVZ233](diagnostics/AVZ233.md) | Warning | A function on arm64 gets no Lambda Insights layer, because its version is not in the config |
+| [AVZ234](diagnostics/AVZ234.md) | Warning | Settings for an environment name a resource that is not in the diagram |
 
 ## Connections
 

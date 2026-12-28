@@ -2,7 +2,7 @@ import type { Config } from '../config.js';
 import { createContext, createEmitContext } from '../context.js';
 import { Diagnostics } from '../diagnostics.js';
 import type { Catalog } from '../kinds/registry.js';
-import { DEFAULT_MEMORY, DEFAULT_TIMEOUT, defaultRuntimeOf, FUNCTION } from '../kinds/aws/helpers.js';
+import { DEFAULT_MEMORY, DEFAULT_TIMEOUT, defaultRuntimeOf, FUNCTION, insightsLayer, insightsLayersDiffer } from '../kinds/aws/helpers.js';
 import { managedModel } from '../managed.js';
 import { AppModel } from '../model.js';
 import { configuredAlarms } from '../ops/alarms.js';
@@ -46,7 +46,8 @@ export function emitSam(whole: AppModel, config: Config, catalog: Catalog, diagn
     for (const [k, v] of Object.entries(config.legacy.additionalGlobalEnvironmentVariables ?? {})) variables[k] = clone(v);
     if (config.lambdaInsightsLayerVersion !== false) {
       fn['Tracing'] = 'Active';
-      fn['Layers'] = [{ 'Fn::Sub': `arn:\${AWS::Partition}:lambda:\${AWS::Region}:580247275435:layer:LambdaInsightsExtension:${config.lambdaInsightsLayerVersion}` }];
+      const layer = insightsLayer(model.resources.find((r) => r.kind === FUNCTION)!, config);
+      if (layer !== undefined && !insightsLayersDiffer(model, config)) fn['Layers'] = [{ 'Fn::Sub': layer }];
     } else if (config.legacy.lambdaXRayTracingLayer !== undefined) {
       fn['Tracing'] = 'Active';
       fn['Layers'] = [clone(config.legacy.lambdaXRayTracingLayer)];

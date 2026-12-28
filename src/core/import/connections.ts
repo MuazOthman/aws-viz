@@ -1,4 +1,5 @@
 import { BUCKET, BUS, CLIENT, ENDPOINT, FUNCTION, QUEUE, SCHEDULE, TABLE, TOPIC } from '../kinds/aws/helpers.js';
+import { s3EventMatch } from '../kinds/aws/common.js';
 import { hookError } from '../kinds/hooks.js';
 import { parseHttpRoute } from '../labels.js';
 import { cleanString, toLogicalId } from '../names.js';
@@ -117,8 +118,8 @@ function deliveryOptions(s: ImportState, props: Record<string, unknown>, at: str
 /** True when an S3 event pattern says no more than an arrow with events, a prefix and a suffix can. */
 function plainS3Pattern(pattern: Record<string, unknown>): boolean {
   const detail = pattern['detail'];
-  if (!isPlainObject(detail) || Object.keys(pattern).some((k) => !['source', 'detail-type', 'detail'].includes(k)) || Object.keys(detail).some((k) => k !== 'bucket' && k !== 'object')) return false;
-  if (asList(pattern['source']).length !== 1 || asList(pattern['detail-type']).length === 0 || !asList(pattern['detail-type']).every((t) => t === 'Object Created' || (typeof t === 'string' && t in S3_EVENT_OF_DETAIL))) return false;
+  if (!isPlainObject(detail) || Object.keys(pattern).some((k) => !['source', 'detail-type', 'detail'].includes(k)) || Object.keys(detail).some((k) => !['bucket', 'object', 'reason', 'deletion-type'].includes(k))) return false;
+  if (asList(pattern['source']).length !== 1 || s3EventsOf(pattern) === undefined) return false;
   const bucket = detail['bucket'];
   if (!isPlainObject(bucket) || Object.keys(bucket).join() !== 'name' || asList(bucket['name']).length !== 1) return false;
   const object = detail['object'];
@@ -132,7 +133,33 @@ function plainS3Pattern(pattern: Record<string, unknown>): boolean {
   return (kind === 'prefix' || kind === 'suffix') && labelValue(value) !== undefined;
 }
 
-const S3_EVENT_OF_DETAIL: Record<string, string> = { 'Object Deleted': 's3:ObjectRemoved:*', 'Object Restore Completed': 's3:ObjectRestore:*' };
+/** The S3 events a label can name that EventBridge has a detail type for. */
+const S3_EVENTS = [
+  's3:ObjectCreated:*', 's3:ObjectRemoved:*', 's3:LifecycleExpiration:*', 's3:ObjectRestore:Completed',
+  's3:ObjectCreated:Put', 's3:ObjectCreated:Post', 's3:ObjectCreated:Copy', 's3:ObjectCreated:CompleteMultipartUpload',
+  's3:ObjectRemoved:Delete', 's3:ObjectRemoved:DeleteMarkerCreated', 's3:LifecycleExpiration:Delete', 's3:LifecycleExpiration:DeleteMarkerCreated',
+];
+
+/** The S3 events for which aws-viz writes this pattern, or undefined if there are none. */
+function s3EventsOf(pattern: Record<string, unknown>): string[] | undefined {
+  const detail = isPlainObject(pattern['detail']) ? pattern['detail'] : {};
+  const text = (v: unknown) => asList(v).map(String).sort();
+  const wanted = { types: text(pattern['detail-type']), reason: text(detail['reason']), kind: text(detail['deletion-type']) };
+  const matches = (events: string[]) => {
+    const { types, narrowed, exact } = s3EventMatch(events);
+    return exact && deepEqual({ types: text(types), reason: text(narrowed['reason']), kind: text(narrowed['deletion-type']) }, wanted);
+  };
+  // Everything the pattern lets through, with whole groups before single events.
+  const chosen: string[] = [];
+  for (const event of S3_EVENTS) {
+    if (chosen.some((c) => c.endsWith('*') && event.startsWith(c.slice(0, -1)))) continue;
+    const { types, narrowed } = s3EventMatch([event]);
+    const within = (values: string[] | undefined, limit: string[]) => limit.length === 0 || (values ?? []).length > 0 && values!.every((v) => limit.includes(v));
+    const reasons = event === 's3:ObjectCreated:*' ? ['PutObject', 'POST Object', 'CopyObject', 'CompleteMultipartUpload'] : narrowed['reason'];
+    if (types.every((t) => wanted.types.includes(t)) && within(reasons, wanted.reason) && within(narrowed['deletion-type'], wanted.kind)) chosen.push(event);
+  }
+  return chosen.length > 0 && matches(chosen) ? chosen : undefined;
+}
 
 function functionEvents(s: ImportState): void {
   for (const { shape: fn, raw } of functions(s)) {
@@ -208,7 +235,8 @@ function functionEvents(s: ImportState): void {
           const detail = isPlainObject(pattern['detail']) ? pattern['detail'] : {};
           const bucket = asList(pattern['source']).includes('aws.s3') && isPlainObject(detail['bucket']) ? s.target(detail['bucket']['name']) : undefined;
           if (bucket?.kind === BUCKET) {
-            for (const t of asList(pattern['detail-type']).map(String)) if (S3_EVENT_OF_DETAIL[t]) parts.words.push(S3_EVENT_OF_DETAIL[t]);
+            const names = s3EventsOf(pattern) ?? [];
+            if (!deepEqual(names, ['s3:ObjectCreated:*'])) parts.words.push(...names);
             const keyRule = isPlainObject(detail['object']) ? asList(detail['object']['key'])[0] : undefined;
             if (isPlainObject(keyRule)) {
               const wildcard = typeof keyRule['wildcard'] === 'string' ? /^([^*]*)\*([^*]*)$/.exec(keyRule['wildcard']) : null;

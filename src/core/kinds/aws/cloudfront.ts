@@ -100,6 +100,11 @@ const distribution = defineKind({
     if (contenders.length > 1) {
       problem(ctx, 'AVZ350', `Distribution '${r.label}' has ${contenders.length} arrows to buckets without a path, but only one origin can be the default.`, [r, ...contenders.map((b) => b.c)], 'Give all but one of them a path, such as path=/assets/*.');
     }
+    // The default behaviour is asked last, so a path that matches everything leaves it nothing.
+    const everything = fallback?.target.kind === BUCKET ? all.find((b) => b !== fallback && b.path !== undefined && /^\/?\*+$/.test(b.path)) : undefined;
+    if (everything) {
+      problem(ctx, 'AVZ350', `Distribution '${r.label}' sends every path to '${everything.target.label}', so nothing is served from '${fallback!.target.label}'.`, [everything.c, fallback!.c], `Give the arrow to '${everything.target.label}' a path, such as path=/api/*.`);
+    }
     const seen = new Map<string, Behaviour>();
     for (const b of all) {
       if (b === fallback || b.path === undefined) continue;

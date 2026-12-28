@@ -32,6 +32,8 @@ export interface Config {
   cors: boolean;
   /** Lambda Insights layer version to add to every function, or false for none. */
   lambdaInsightsLayerVersion: number | false;
+  /** The layer for arm64 has version numbers of its own. */
+  lambdaInsightsArm64LayerVersion?: number;
   /** Add CloudWatch alarms and a dashboard for functions and queues. */
   alarms: boolean;
   /** ARN of an SNS topic that alarms notify. */
@@ -175,6 +177,7 @@ const KNOWN_KEYS = [
   'build',
   'cors',
   'lambdaInsightsLayerVersion',
+  'lambdaInsightsArm64LayerVersion',
   'alarms',
   'alarmTopic',
   'defaults',
@@ -285,6 +288,9 @@ export function normaliseConfig(input: unknown, diagnostics?: Diagnostics, file 
   const insights = raw['lambdaInsightsLayerVersion'];
   if (insights === false || (typeof insights === 'number' && Number.isInteger(insights) && insights > 0)) config.lambdaInsightsLayerVersion = insights;
   else if (insights !== undefined) must('lambdaInsightsLayerVersion', 'the version of the layer, as a whole number, or false');
+  const insightsArm64 = raw['lambdaInsightsArm64LayerVersion'];
+  if (typeof insightsArm64 === 'number' && Number.isInteger(insightsArm64) && insightsArm64 > 0) config.lambdaInsightsArm64LayerVersion = insightsArm64;
+  else if (insightsArm64 !== undefined) must('lambdaInsightsArm64LayerVersion', 'the version of the layer for arm64, as a whole number');
   if (typeof raw['alarms'] === 'boolean') config.alarms = raw['alarms'];
   else if (raw['alarms'] !== undefined) must('alarms', 'true or false, without quotes');
   if (typeof raw['alarmTopic'] === 'string') config.alarmTopic = raw['alarmTopic'];

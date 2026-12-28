@@ -76,7 +76,10 @@ function looksSecret(key: string, value: string): boolean {
   const name = key.includes('.') ? key.slice(key.lastIndexOf('.') + 1) : key;
   if (!SECRET_KEY.test(name)) return false;
   // A reference to a secret is fine; a literal value is not.
-  return value !== '' && !/^(arn:|\{\{resolve:|\$\{|true$|false$|\d+$)/i.test(value) && !/(Name|Arn|Id|Path|Ref)$/.test(name);
+  if (value === '' || /^(arn:|\{\{resolve:|\$\{|true$|false$|\d+$)/i.test(value)) return false;
+  // Where to find a secret is no secret: tokenUrl, SECRET_NAME. An address can still hold a password.
+  const pointsAtOne = /(Name|Arn|Id|Path|Ref|Ur[li])$/.test(name) || /[-_](name|arn|id|path|ref|ur[li])$/i.test(name);
+  return !pointsAtOne || /\/\/[^/@\s]*:[^/@\s]+@/.test(value);
 }
 
 /** Secrets in the config would reach the template just as those on a shape would. */
@@ -652,6 +655,15 @@ export function buildModel(input: BuildInput): AppModel {
         (r: Resource) => identityOf(r.kind, r.label) === identityOf(r.kind, name),
         (r: Resource) => normaliseLabel(r.label) === normaliseLabel(name),
       ].map((matches) => model.resources.filter(matches)).find((list) => list.length > 0);
+      if (!found && !input.environment) {
+        const guess = nearest(name, model.resources.flatMap((r) => [r.logicalId, r.label]));
+        diagnostics.add({
+          code: 'AVZ234',
+          file: 'aws-viz.config.json',
+          message: `aws-viz.config.json, environment ${environment}: no resource is called '${name}', so its settings are not used.`,
+          hint: guess !== undefined ? `Did you mean '${guess}'?` : 'Use the label or the logical ID of a resource in the diagram, or remove the entry.',
+        });
+      }
       for (const r of found ?? []) byResource.set(r, [...(byResource.get(r) ?? []), [name, values]]);
     }
     overrides.set(environment, byResource);

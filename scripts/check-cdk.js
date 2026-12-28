@@ -104,7 +104,7 @@ const EVERYTHING = {
 /** Extra diagrams and configurations, checked after the samples. */
 const EXTRA = [
   { name: 'everything (built in)', spec: EVERYTHING },
-  { name: 'everything, with Lambda Insights and no CORS', spec: EVERYTHING, config: { lambdaInsightsLayerVersion: 21, cors: false } },
+  { name: 'everything, with Lambda Insights and no CORS', spec: EVERYTHING, config: { lambdaInsightsLayerVersion: 21, lambdaInsightsArm64LayerVersion: 7, cors: false } },
   // For a stack that was deployed with SAM: the HTTP API stays an OpenAPI document, so it is not created again.
   { name: 'everything, HTTP API as OpenAPI', spec: EVERYTHING, cdkOptions: { httpApi: 'openapi' } },
   { name: 'web-app1.drawio, HTTP API as OpenAPI', sample: 'web-app1.drawio', cdkOptions: { httpApi: 'openapi' } },

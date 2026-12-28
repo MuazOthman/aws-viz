@@ -38,7 +38,7 @@ export interface LiveDeps {
   sleep?: (ms: number) => Promise<void>;
   /** Stop `--watch` after this many refreshes. Without it, it runs until interrupted. */
   maxCycles?: number;
-  /** Folder for the short-lived cache. Defaults to a folder under the temp folder of the system. */
+  /** Folder for the short-lived cache. Defaults to a folder in the cache folder of the user. */
   cacheDir?: string;
 }
 

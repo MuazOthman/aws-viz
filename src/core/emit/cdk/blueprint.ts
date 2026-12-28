@@ -16,9 +16,9 @@ import type { CodeArtifact } from '../../languages/types.js';
 import { TemplateBuilder } from '../template.js';
 import {
   BUCKET, BUS, CLIENT, DEFAULT_MEMORY, ENDPOINT, FUNCTION, QUEUE, SCHEDULE, TABLE, TOPIC,
-  eventKey, eventPattern, languageOf, runtimeOf, timeoutOf, words,
+  eventKey, eventPattern, insightsLayer, languageOf, runtimeOf, timeoutOf, words,
 } from '../../kinds/aws/helpers.js';
-import { s3DetailTypes } from '../../kinds/aws/common.js';
+import { s3EventMatch } from '../../kinds/aws/common.js';
 import { combineFilters, isWebSocket, routeNames, usesScheduler } from '../../kinds/aws/serverless.js';
 import { routeOf } from '../../labels.js';
 import { managedModel } from '../../managed.js';
@@ -341,6 +341,8 @@ export function buildBlueprint(whole: AppModel, config: Config, catalog: Catalog
     diagnostics.add({ code: UNSUPPORTED_CODE, severity: 'warning', message: reason, shapes: c.shapes });
   }
   const connections: Connection[] = [];
+  /** Routes whose authoriser this output can't write. Without it they would be open to everyone, so they are left out. */
+  const unprotected = new Set<string>();
   for (const c of model.connections) {
     const from = ctx.resource(c.from);
     const to = ctx.resource(c.to);
@@ -351,6 +353,13 @@ export function buildBlueprint(whole: AppModel, config: Config, catalog: Catalog
     if (!skippedResources.has(from.id) && !skippedResources.has(to.id) && carries(catalog.rule(from.kind, to.kind)?.emit)) {
       connections.push(c);
       bp.serviceArrows.push(c);
+      continue;
+    }
+    if (c.intent === 'authorize' && to.kind === ENDPOINT) {
+      unprotected.add(to.id);
+      const reason = `'${from.label}' authorises '${to.label}', which is not part of the ${target} output yet. Without it, anyone could call this route, so the route is left out.`;
+      bp.unsupported.push({ resourceId: to.id, connectionId: c.id, reason });
+      diagnostics.add({ code: UNSUPPORTED_CODE, severity: 'error', message: reason, hint: `Use target 'sam' for this diagram. To write the route in your own ${target} code instead, take the endpoint out of the diagram.`, shapes: c.shapes });
       continue;
     }
     const reason = `The arrow from '${from.label}' to '${to.label}' is not part of the ${target} output yet, so its permissions and triggers are left out.`;
@@ -485,8 +494,9 @@ export function buildBlueprint(whole: AppModel, config: Config, catalog: Catalog
     if (typeof s['concurrency'] === 'number') spec.concurrency = s['concurrency'];
     if (typeof s['description'] === 'string') spec.description = s['description'];
     if (isPlainObject(s['env'])) for (const [k, v] of Object.entries(s['env'])) setIn(spec.env, k, literalSub(String(v)));
-    if (insights !== false) spec.layers.push(`arn:\${AWS::Partition}:lambda:\${AWS::Region}:580247275435:layer:LambdaInsightsExtension:${insights}`);
-    else if (typeof xrayLayer === 'string') spec.layers.push(literalSub(xrayLayer));
+    const layer = insightsLayer(r, config);
+    if (layer !== undefined) spec.layers.push(layer);
+    else if (insights === false && typeof xrayLayer === 'string') spec.layers.push(literalSub(xrayLayer));
     // The SAM transform numbers inline policies by their place in the list, managed policies included.
     let index = 0;
     if (spec.tracing) {
@@ -579,7 +589,7 @@ export function buildBlueprint(whole: AppModel, config: Config, catalog: Catalog
     if (from.kind === ENDPOINT) {
       if (isWebSocket(from)) continue; // Routes are listed with the API.
       const route = routeOf(from);
-      if (!route) continue;
+      if (!route || unprotected.has(from.id)) continue;
       if (!bp.httpApi || !httpEndpoints.includes(from)) {
         leftOut(c, 'the endpoint already exists outside this application');
         continue;
@@ -591,8 +601,8 @@ export function buildBlueprint(whole: AppModel, config: Config, catalog: Catalog
       const suffix = typeof c.options['suffix'] === 'string' && c.options['suffix'] !== '' ? c.options['suffix'] : undefined;
       const id = `${fn}${eventKey(ctx, c, `${from.logicalId}Bucket`)}`;
       if (c.options['via'] === 'eventbridge') {
-        const types = [...new Set(events.flatMap(s3DetailTypes))];
-        const detail: Record<string, unknown> = { bucket: { name: [new SubRef(ctx.refSub(from))] } };
+        const { types, narrowed } = s3EventMatch(events);
+        const detail: Record<string, unknown> = { bucket: { name: [new SubRef(ctx.refSub(from))] }, ...narrowed };
         if (prefix && suffix) detail['object'] = { key: [{ wildcard: `${prefix}*${suffix}` }] };
         else if (prefix) detail['object'] = { key: [{ prefix }] };
         else if (suffix) detail['object'] = { key: [{ suffix }] };

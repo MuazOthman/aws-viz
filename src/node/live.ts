@@ -194,8 +194,11 @@ export interface LiveCacheEntry {
   trace?: unknown;
 }
 
-export function liveCacheDir(): string {
-  return path.join(os.tmpdir(), 'aws-viz-live');
+/** A folder of the user, not the shared temp folder: there, someone else could make it first and choose what is read. */
+export function liveCacheDir(env: NodeJS.ProcessEnv = process.env): string {
+  const given = process.platform === 'win32' ? env['LOCALAPPDATA'] : env['XDG_CACHE_HOME'];
+  // The XDG specification says to ignore a path that is not absolute.
+  return path.join(given && path.isAbsolute(given) ? given : path.join(os.homedir(), '.cache'), 'aws-viz', 'live');
 }
 
 /** Settings from the environment that decide which account and region the AWS CLI asks. */
@@ -232,7 +235,11 @@ export function readLiveCache(file: string, now: Date, maxAgeSeconds: number = L
 export function writeLiveCache(file: string, entry: LiveCacheEntry): void {
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-    fs.writeFileSync(file, JSON.stringify(entry), { mode: 0o600 });
+    // A new file under another name first: that never follows a link, and nobody reads half an answer.
+    const temp = `${file}.${process.pid}.tmp`;
+    fs.rmSync(temp, { force: true });
+    fs.writeFileSync(temp, JSON.stringify(entry), { mode: 0o600, flag: 'wx' });
+    fs.renameSync(temp, file);
   } catch {
     // The cache only saves calls.
   }

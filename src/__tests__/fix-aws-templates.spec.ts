@@ -339,7 +339,7 @@ describe('settings AWS refuses', () => {
 test('at(...) on a function uses EventBridge Scheduler, also without a time zone', () => {
   const shapes: S[] = [['s', 'schedule', 'Once', { expression: 'at(2027-03-01T09:00:00)' }], ['f', 'function', 'Work']];
   const { plan } = generated(shapes, [['s', 'f']]);
-  expect(resources(plan)['Work'].Properties.Events.OnceTimerRule).toEqual({ Type: 'ScheduleV2', Properties: { ScheduleExpression: 'at(2027-03-01T09:00:00)' } });
+  expect(resources(plan)['Work'].Properties.Events.OnceTimerRule).toEqual({ Type: 'ScheduleV2', Properties: { ScheduleExpression: 'at(2027-03-01T09:00:00)', OmitName: true } });
   expect(generated(shapes, [['s', 'f']], { target: 'cdk' }).files['lib/generated/stack.ts']).toContain('new scheduler.CfnSchedule');
   const tf = Object.values(generated(shapes, [['s', 'f']], { target: 'terraform' }).files).join('\n');
   expect(tf).toContain('aws_scheduler_schedule');

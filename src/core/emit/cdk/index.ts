@@ -585,7 +585,6 @@ function writeStack(bp: Blueprint, options: CdkOptions): string {
     w.add(
       `${I}keepLogicalId(new scheduler.CfnSchedule(this, ${tsString(s.id)}, ${ts(
         {
-          name: s.id,
           scheduleExpression: s.expression,
           scheduleExpressionTimezone: s.timezone,
           flexibleTimeWindow: { mode: 'OFF' },

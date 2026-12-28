@@ -133,11 +133,32 @@ export async function getStackTemplate(stack: string, options: AwsOptions = {}):
 }
 
 /** Properties that packaging rewrites on the way to AWS. They always differ, and say nothing about drift. */
-const PACKAGED = new Set(['CodeUri', 'Code', 'ContentUri', 'DefinitionUri', 'TemplateURL', 'Location']);
+const PACKAGED = new Set(['CodeUri', 'Code', 'ContentUri', 'DefinitionUri', 'TemplateURL', 'Location', 'DefinitionS3Location']);
 
-function comparable(resource: unknown): unknown {
+const SOURCE_MAPS = '--enable-source-maps';
+
+/** What `sam build` makes of a function that esbuild bundles: the handler without its folder, and an option for source maps. */
+function builtByEsbuild(resource: Record<string, unknown>, metadata: unknown): Record<string, unknown> {
+  if (!isPlainObject(metadata) || metadata['BuildMethod'] !== 'esbuild' || !isPlainObject(resource['Properties'])) return resource;
+  const props = { ...resource['Properties'] };
+  if (typeof props['Handler'] === 'string') props['Handler'] = props['Handler'].slice(props['Handler'].lastIndexOf('/') + 1);
+  const environment = props['Environment'];
+  const build = metadata['BuildProperties'];
+  if (isPlainObject(build) && build['Sourcemap'] === true && isPlainObject(environment) && isPlainObject(environment['Variables'])) {
+    const { NODE_OPTIONS: options, ...variables } = environment['Variables'];
+    const left = typeof options === 'string' ? options.split(/\s+/).filter((o) => o !== '' && o !== SOURCE_MAPS).join(' ') : options;
+    if (left !== undefined && left !== '') variables['NODE_OPTIONS'] = left;
+    const { Environment: _environment, ...others } = props;
+    const whole = { ...environment, Variables: variables };
+    return { ...resource, Properties: Object.keys(variables).length === 0 && Object.keys(environment).length === 1 ? others : { ...others, Environment: whole } };
+  }
+  return { ...resource, Properties: props };
+}
+
+/** `metadata` is that of the local template, which says how the function is built. */
+function comparable(resource: unknown, metadata: unknown): unknown {
   if (!isPlainObject(resource)) return resource;
-  const { Metadata: _metadata, ...rest } = resource;
+  const { Metadata: _metadata, ...rest } = builtByEsbuild(resource, metadata);
   if (isPlainObject(rest['Properties'])) rest['Properties'] = Object.fromEntries(Object.entries(rest['Properties']).filter(([k]) => !PACKAGED.has(k)));
   return rest;
 }
@@ -146,6 +167,10 @@ function comparable(resource: unknown): unknown {
 export function compareTemplates(local: unknown, deployed: unknown): NonNullable<DeployedState['template']> {
   const a = isPlainObject(local) && isPlainObject(local['Resources']) ? local['Resources'] : {};
   const b = isPlainObject(deployed) && isPlainObject(deployed['Resources']) ? deployed['Resources'] : {};
+  const same = (x: unknown, y: unknown) => {
+    const metadata = isPlainObject(x) ? x['Metadata'] : undefined;
+    return deepEqual(comparable(x, metadata), comparable(y, metadata));
+  };
   const sections: string[] = [];
   for (const section of ['Globals', 'Parameters', 'Mappings', 'Conditions', 'Outputs']) {
     // Something that is not a template says nothing about its parts.
@@ -157,7 +182,7 @@ export function compareTemplates(local: unknown, deployed: unknown): NonNullable
   return {
     onlyLocal: Object.keys(a).filter((k) => !(k in b)).sort(),
     onlyDeployed: Object.keys(b).filter((k) => !(k in a)).sort(),
-    changed: Object.keys(a).filter((k) => k in b && !deepEqual(comparable(a[k]), comparable(b[k]))).sort(),
+    changed: Object.keys(a).filter((k) => k in b && !same(a[k], b[k])).sort(),
     ...(sections.length > 0 ? { sections } : {}),
   };
 }
